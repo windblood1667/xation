@@ -1,0 +1,7 @@
+{
+  "name": "intro",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "setup": "1.0.0" },
+  "requires": { "settings": "^1.0.0" }
+}

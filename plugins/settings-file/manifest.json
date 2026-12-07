@@ -1,0 +1,6 @@
+{
+  "name": "settings-file",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "settings": "1.0.0" }
+}

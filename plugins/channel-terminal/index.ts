@@ -21,29 +21,10 @@ interface Verdict {
   readonly reason: string
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+interface SetupField {
+  readonly key: string
+  readonly label: string
 }
-
-let loop: Client
-let tools: Client
-let policy: Client
-let host: Client
-let mode = 'unknown'
-
-const runtime = await serve({
-  name: 'channel-terminal',
-  version: '0.0.1',
-  provides: { channel: '1.0.0' },
-  requires: { 'chat-loop': '^1.0.0', tool: '^1.0.0', policy: '^1.0.0', host: '^1.0.0' },
-  methods: {},
-})
-
-loop = runtime.client('chat-loop')
-tools = runtime.client('tool')
-policy = runtime.client('policy')
-host = runtime.client('host')
-mode = String(await policy.call('getMode', {}))
 
 interface PluginStatus {
   readonly name: string
@@ -52,6 +33,43 @@ interface PluginStatus {
   readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
 }
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function needsConfig(error: string): boolean {
+  return /未配置模型|XATION_BASE_URL|XATION_API_KEY|XATION_MODEL/.test(error)
+}
+
+let loop: Client
+let tools: Client
+let policy: Client
+let host: Client
+let setup: Client
+let mode = 'unknown'
+
+const runtime = await serve({
+  name: 'channel-terminal',
+  version: '0.0.1',
+  provides: { channel: '1.0.0' },
+  requires: {
+    'chat-loop': '^1.0.0',
+    tool: '^1.0.0',
+    policy: '^1.0.0',
+    host: '^1.0.0',
+    setup: '^1.0.0',
+  },
+  methods: {},
+})
+
+loop = runtime.client('chat-loop')
+tools = runtime.client('tool')
+policy = runtime.client('policy')
+host = runtime.client('host')
+setup = runtime.client('setup')
+mode = String(await policy.call('getMode', {}))
+const startPlugins = await pluginLines()
 
 async function pluginStatus(): Promise<PluginStatus[]> {
   return (await host.call('status', {})) as PluginStatus[]
@@ -82,10 +100,17 @@ async function pluginDetails(): Promise<string[]> {
   })
 }
 
-const startPlugins = await pluginLines()
+async function setupFields(): Promise<SetupField[]> {
+  const fields = (await setup.call('fields', {})) as SetupField[]
+  return fields.map((field) => ({ key: field.key, label: field.label }))
+}
 
 async function decide(name: string, kind: string): Promise<Verdict> {
   return (await policy.call('decide', { tool: { name, kind } })) as Verdict
+}
+
+async function runTool(name: string, args: Record<string, unknown>): Promise<string> {
+  return String(await tools.call('call', { name, args }))
 }
 
 async function readPrevious(path: string): Promise<string | null> {
@@ -110,21 +135,11 @@ function previewDiff(previous: string | null, next: string): string[] {
   return lines
 }
 
-async function runTool(name: string, args: Record<string, unknown>): Promise<string> {
-  return String(await tools.call('call', { name, args }))
-}
-
 async function turn(text: string, onText: (chunk: string) => void, signal?: AbortSignal): Promise<void> {
   const options = signal === undefined ? {} : { signal }
 
   for await (const event of loop.stream('turn', { text }, options)) {
-    const chunk = event as {
-      readonly type?: string
-      readonly text?: string
-      readonly name?: string
-      readonly output?: string
-    }
-
+    const chunk = event as { readonly type?: string; readonly text?: string }
     if (chunk.type === 'text') onText(chunk.text ?? '')
   }
 }
@@ -137,7 +152,17 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /plugins  /tui'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /plugins  /session  /tui'
+
+    case '/mode': {
+      if (rest.length === 0) return `当前模式：${mode}`
+      try {
+        mode = String(await policy.call('setMode', { mode: rest }))
+        return `模式已切到 ${mode}`
+      } catch (error) {
+        return messageOf(error)
+      }
+    }
 
     case '/plugins':
       return (await pluginDetails()).join('\n')
@@ -149,16 +174,6 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
         messages: number
       }
       return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
-    }
-
-    case '/mode': {
-      if (rest.length === 0) return `当前模式：${mode}`
-      try {
-        mode = String(await policy.call('setMode', { mode: rest }))
-        return `模式已切到 ${mode}`
-      } catch (error) {
-        return messageOf(error)
-      }
     }
 
     case '/ls':
@@ -205,10 +220,15 @@ if (process.stdin.isTTY) {
 function runInteractive(): void {
   let state = applyEvent(initialState(readMode()), { type: 'status', status: { mode } })
   state = applyEvent(state, { type: 'plugins', plugins: startPlugins })
+
   let editor = createEditor()
   let active: AbortController | null = null
   let approval: ((approved: boolean) => void) | null = null
   let modalClose = false
+
+  let waiting: SetupField[] = []
+  let answers: Record<string, string> = {}
+  let retryText: string | null = null
 
   const terminal = {
     write: (text: string): void => {
@@ -251,7 +271,70 @@ function runInteractive(): void {
     })
   }
 
+  async function runTurn(text: string): Promise<void> {
+    const id = `a-${Date.now()}`
+    set({ type: 'user', text })
+    set({ type: 'busy', busy: true })
+
+    const controller = new AbortController()
+    active = controller
+
+    try {
+      await turn(
+        text,
+        (chunk) => set({ type: 'assistant.delta', id, text: chunk }),
+        controller.signal,
+      )
+      set({ type: 'assistant.end', id })
+    } catch (error) {
+      const message = messageOf(error)
+
+      if (needsConfig(message)) {
+        waiting = await setupFields()
+        answers = {}
+        retryText = text
+        set({ type: 'notice', text: `需要配置：${waiting[0]?.label ?? ''}（输入后回车）` })
+        return
+      }
+
+      set({ type: 'notice', text: `出错了：${message}` })
+    } finally {
+      active = null
+      set({ type: 'busy', busy: false })
+      void refreshPlugins()
+    }
+  }
+
+  async function answerSetup(text: string): Promise<void> {
+    const field = waiting[0]
+    if (field === undefined) return
+
+    answers[field.key] = text
+    waiting = waiting.slice(1)
+
+    if (waiting.length > 0) {
+      set({ type: 'notice', text: `还需要：${waiting[0]?.label ?? ''}` })
+      return
+    }
+
+    try {
+      await setup.call('submit', answers)
+      set({ type: 'notice', text: '配置已保存' })
+      const retry = retryText
+      retryText = null
+      if (retry !== null) void runTurn(retry)
+    } catch (error) {
+      set({ type: 'notice', text: messageOf(error) })
+      waiting = []
+    }
+  }
+
   async function submit(text: string): Promise<void> {
+    if (waiting.length > 0) {
+      await answerSetup(text)
+      return
+    }
+
     if (text === '/tui') {
       const next = state.mode === 'inline' ? 'fullscreen' : 'inline'
       set({ type: 'mode', mode: next })
@@ -283,27 +366,7 @@ function runInteractive(): void {
       return
     }
 
-    const id = `a-${Date.now()}`
-    set({ type: 'user', text })
-    set({ type: 'busy', busy: true })
-
-    const controller = new AbortController()
-    active = controller
-
-    try {
-      await turn(
-        text,
-        (chunk) => set({ type: 'assistant.delta', id, text: chunk }),
-        controller.signal,
-      )
-      set({ type: 'assistant.end', id })
-    } catch (error) {
-      set({ type: 'notice', text: `出错了：${messageOf(error)}` })
-    } finally {
-      active = null
-      set({ type: 'busy', busy: false })
-      void refreshPlugins()
-    }
+    await runTurn(text)
   }
 
   function handleKey(key: Key): void {
@@ -358,23 +421,61 @@ function runInteractive(): void {
 
 async function runPipe(): Promise<void> {
   const lines = readline.createInterface({ input: process.stdin, terminal: false })
+  const iterator = lines[Symbol.asyncIterator]()
   const noApproval: Ask = async () => false
 
-  for await (const line of lines) {
-    const text = line.trim()
-    if (text.length === 0) continue
+  async function nextText(): Promise<string | null> {
+    for (;;) {
+      const next = await iterator.next()
+      if (next.done === true) return null
+      const text = String(next.value).trim()
+      if (text.length > 0) return text
+    }
+  }
 
-    try {
-      if (text.startsWith('/')) {
+  for (;;) {
+    const text = await nextText()
+    if (text === null) break
+
+    if (text.startsWith('/')) {
+      try {
         const output = await executeCommand(text, noApproval)
         if (output !== null) process.stdout.write(`${output}\n`)
-        continue
+      } catch (error) {
+        process.stderr.write(`${messageOf(error)}\n`)
       }
+      continue
+    }
 
+    try {
       await turn(text, (chunk) => process.stdout.write(chunk))
       process.stdout.write('\n')
     } catch (error) {
-      process.stderr.write(`${messageOf(error)}\n`)
+      const message = messageOf(error)
+
+      if (needsConfig(message)) {
+        const fields = await setupFields()
+        const answers: Record<string, string> = {}
+
+        for (const field of fields) {
+          process.stdout.write(`${field.label}：`)
+          const answer = await nextText()
+          if (answer === null) {
+            process.stderr.write('配置没填完。下一步：重新运行并按提示依次输入\n')
+            runtime.close()
+            process.exit(1)
+          }
+          answers[field.key] = answer
+        }
+
+        await setup.call('submit', answers)
+        process.stdout.write('配置已保存\n')
+        await turn(text, (chunk) => process.stdout.write(chunk))
+        process.stdout.write('\n')
+        continue
+      }
+
+      process.stderr.write(`${message}\n`)
     }
   }
 

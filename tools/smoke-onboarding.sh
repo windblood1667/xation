@@ -1,0 +1,66 @@
+#!/bin/sh
+set -e
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN=$(mktemp -t xation-onboarding.XXXXXX)
+WORK=$(mktemp -d -t xation-onboarding.XXXXXX)
+SERVER_PID=""
+
+cleanup() {
+  if [ -n "$SERVER_PID" ]; then
+    kill "$SERVER_PID" 2>/dev/null
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  rm -f "$BIN"
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+
+ASSEMBLY="$WORK/assembly"
+mkdir -p "$ASSEMBLY"
+for plugin in policy-basic session-jsonl settings-file intro tool-fs loop-basic channel-terminal; do
+  ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
+done
+ln -s "$ROOT/plugins-official/model-openai" "$ASSEMBLY/model-openai"
+
+cat > "$WORK/fake.mjs" <<'JS'
+import { createServer } from 'node:http'
+const server = createServer((request, response) => {
+  request.resume()
+  response.writeHead(200, { 'content-type': 'text/event-stream' })
+  response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '配置成功，我在。' } }] })}\n\n`)
+  response.write('data: [DONE]\n\n')
+  response.end()
+})
+server.listen(0, '127.0.0.1', () => console.log(server.address().port))
+JS
+
+node "$WORK/fake.mjs" > "$WORK/port.txt" 2>&1 &
+SERVER_PID=$!
+sleep 1
+PORT=$(head -1 "$WORK/port.txt")
+
+SETTINGS="$WORK/settings.json"
+SESSIONS="$WORK/sessions"
+
+INPUT=$(printf '你好\nhttp://127.0.0.1:%s/v1\nsk-test\nfake-model\n' "$PORT")
+OUT1=$(printf '%s\n' "$INPUT" | XATION_SETTINGS_FILE="$SETTINGS" XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
+printf '%s\n' "$OUT1"
+
+printf '%s' "$OUT1" | grep -q 'API 地址：'
+printf '%s' "$OUT1" | grep -q '配置已保存'
+printf '%s' "$OUT1" | grep -q '配置成功，我在。'
+printf '首次运行完成引导并对话\n'
+
+grep -q 'model.baseUrl' "$SETTINGS"
+printf '配置已写入设置文件\n'
+
+OUT2=$(printf '你好\n' | XATION_SETTINGS_FILE="$SETTINGS" XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
+printf '%s' "$OUT2" | grep -q '配置成功，我在。'
+if printf '%s' "$OUT2" | grep -q 'API 地址：'; then
+  printf '第二次运行仍然要求配置\n' >&2
+  exit 1
+fi
+printf '第二次运行直接可用，无需环境变量\n'

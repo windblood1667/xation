@@ -44,6 +44,12 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/tui` —— 普通视图 / 全屏视图切换
 - `/help`
 
+## 首次运行
+
+第一次用真模型时不需要环境变量：发一句话，模型会说"未配置"，终端接着依次问你 API 地址、密钥、模型名，保存到 `~/.xation/settings.json`，然后自动重试刚才那句话。
+
+也可以用环境变量覆盖（`XATION_BASE_URL` / `XATION_API_KEY` / `XATION_MODEL`），设置文件作为兜底。
+
 ## 会话续接
 
 会话默认写到 `~/.xation/sessions/<id>.jsonl`。下次启动带上环境变量即可续接：

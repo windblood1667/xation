@@ -1,24 +1,51 @@
 import { serve } from '../../sdk/src/index.ts'
+import type { Client } from '../../sdk/src/index.ts'
 import { createModel } from './model.ts'
-import type { ModelRequest } from './types.ts'
+import type { ModelRequest } from '../../contracts/chat-model/types.ts'
+
+let settings: Client | undefined
+
+function env(name: string): string {
+  return process.env[name] ?? ''
+}
 
 function timeoutFromEnv(): number {
-  const parsed = Number(process.env['XATION_TIMEOUT_MS'] ?? '')
+  const parsed = Number(env('XATION_TIMEOUT_MS'))
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000
 }
 
-const model = createModel({
-  baseUrl: process.env['XATION_BASE_URL'] ?? '',
-  apiKey: process.env['XATION_API_KEY'] ?? '',
-  model: process.env['XATION_MODEL'] ?? '',
-  timeoutMs: timeoutFromEnv(),
-})
+async function currentOptions(): Promise<{
+  baseUrl: string
+  apiKey: string
+  model: string
+  timeoutMs: number
+}> {
+  const client = settings
+  if (client === undefined) {
+    throw new Error('设置还没接好。下一步：确认宿主已启动')
+  }
 
-await serve({
+  const stored = (await client.call('all', {})) as Record<string, string>
+
+  return {
+    baseUrl: env('XATION_BASE_URL') || stored['model.baseUrl'] || '',
+    apiKey: env('XATION_API_KEY') || stored['model.apiKey'] || '',
+    model: env('XATION_MODEL') || stored['model.model'] || '',
+    timeoutMs: timeoutFromEnv(),
+  }
+}
+
+const runtime = await serve({
   name: 'model-openai',
   version: '0.0.1',
   provides: { 'chat-model': '1.0.0' },
+  requires: { settings: '^1.0.0' },
   methods: {
-    stream: (payload, context) => model.stream(payload as ModelRequest, { signal: context.signal }),
+    stream: async function* (payload, context) {
+      const options = await currentOptions()
+      yield* createModel(options).stream(payload as ModelRequest, { signal: context.signal })
+    },
   },
 })
+
+settings = runtime.client('settings')
