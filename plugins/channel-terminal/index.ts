@@ -9,6 +9,8 @@ import {
   createRenderer,
   initialState,
   parseKeys,
+  readMode,
+  writeMode,
 } from '../../tui/src/index.ts'
 import type { Key, Renderer, ViewEvent } from '../../tui/src/index.ts'
 
@@ -117,7 +119,7 @@ if (process.stdin.isTTY) {
 }
 
 function runInteractive(): void {
-  let state = applyEvent(initialState(), { type: 'status', status: { mode } })
+  let state = applyEvent(initialState(readMode()), { type: 'status', status: { mode } })
   let editor = createEditor()
   let active: AbortController | null = null
   let pending: { readonly onYes: () => void } | null = null
@@ -149,7 +151,9 @@ function runInteractive(): void {
 
   async function submit(text: string): Promise<void> {
     if (text === '/tui') {
-      set({ type: 'mode', mode: state.mode === 'inline' ? 'fullscreen' : 'inline' })
+      const next = state.mode === 'inline' ? 'fullscreen' : 'inline'
+      set({ type: 'mode', mode: next })
+      writeMode(next)
       return
     }
 
