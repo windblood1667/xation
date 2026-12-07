@@ -28,6 +28,8 @@
     "packages/*/test/**/*.ts",
     "apps/*/src/**/*.ts",
     "tests/**/*.ts",
-    "tools/**/*.ts"
+    "tools/**/*.ts",
+    "sdk/**/*.ts",
+    "plugins/**/*.ts"
   ]
 }

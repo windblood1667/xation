@@ -192,6 +192,18 @@ func (s *Supervisor) shutdownLocked() {
 	}
 }
 
+func (s *Supervisor) WaitConsole() {
+	s.mu.Lock()
+	process := s.byName[s.console]
+	s.mu.Unlock()
+
+	if process == nil {
+		return
+	}
+
+	<-process.exited
+}
+
 func (s *Supervisor) StateOf(name string) PluginState {
 	s.mu.Lock()
 	process, found := s.byName[name]

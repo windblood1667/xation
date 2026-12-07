@@ -93,6 +93,10 @@ func runBoot(runtime, console, root string) {
 		fmt.Printf("%s %s@%s（%s）\n", mark, plugin.Manifest.Name, plugin.Manifest.Version, state)
 	}
 
+	if console != "" {
+		supervisor.WaitConsole()
+	}
+
 	supervisor.Shutdown()
 	fmt.Println("已全部退出")
 }

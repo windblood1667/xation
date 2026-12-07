@@ -6,6 +6,25 @@
 
 > 当前是最小切片（MVP）：能多轮对话、能流式输出、能中途取消。工具、会话续接、权限模式、依赖地图还没做。
 
+## 新内核（Go）
+
+三个插件跑在独立进程里：终端、循环、模型（现在是一个回声模型）。宿主只牵线，不转发内容。
+
+```bash
+sh tools/smoke-plugins.sh
+```
+
+或者直接：
+
+```bash
+./tools/go.sh -C kernel build -o /tmp/xation-kernel .
+printf '你好\n' | /tmp/xation-kernel boot --runtime node --console channel-terminal plugins
+```
+
+## 旧内核（TypeScript，过渡中）
+
+下面的命令跑的是旧的那套，等真模型搬过去就删除。
+
 ## 试一试，不联网也不花钱
 
 ```bash

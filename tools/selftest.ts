@@ -19,6 +19,7 @@ const stages: readonly Stage[] = [
     implemented: true,
   },
   { name: 'smoke:cli', command: 'node --test tests/integration/smoke.test.ts', implemented: true },
+  { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh', implemented: true },
 ]
 
 let failed = false
