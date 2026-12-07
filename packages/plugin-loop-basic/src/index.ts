@@ -44,6 +44,13 @@ export function createBasicLoop(): BasicLoopPlugin {
       }
     } catch (error) {
       transcript.pop()
+
+      if (options.signal?.aborted === true) {
+        activeChannel.write('\n[已中断]')
+        activeChannel.endTurn()
+        return
+      }
+
       activeChannel.endTurn()
       throw error
     }
