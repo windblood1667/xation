@@ -10,7 +10,7 @@ interface Stage {
 const stages: readonly Stage[] = [
   { name: 'typecheck', command: 'tsc -p tsconfig.json --noEmit', implemented: true },
   { name: 'lint:kernel', command: 'node tools/lint-kernel.ts', implemented: true },
-  { name: 'test:unit', command: 'node --test "packages/kernel/test/*.test.ts"', implemented: false, pendingTask: 2 },
+  { name: 'test:unit', command: 'node --test packages/kernel/test/*.test.ts', implemented: true },
   { name: 'test:integration', command: 'node --test tests/integration/first-sentence.test.ts', implemented: false, pendingTask: 9 },
   { name: 'smoke:cli', command: 'node --test tests/integration/smoke.test.ts', implemented: false, pendingTask: 10 },
 ]
