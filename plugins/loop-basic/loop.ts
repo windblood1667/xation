@@ -3,7 +3,11 @@ import type { ChatMessage, ModelChunk, ToolCall } from '../../plugins-official/m
 
 export interface TurnPayload {
   readonly text: string
-  readonly allowEdits?: boolean
+}
+
+interface Verdict {
+  readonly decision: 'allow' | 'deny' | 'ask'
+  readonly reason: string
 }
 
 export interface TurnContext {
@@ -19,7 +23,7 @@ interface ToolInfo {
 
 const MAX_STEPS = 8
 
-export function createTurn(model: Client, tools: Client) {
+export function createTurn(model: Client, tools: Client, policy: Client) {
   const transcript: ChatMessage[] = []
 
   return async function* turn(
@@ -75,15 +79,21 @@ export function createTurn(model: Client, tools: Client) {
         let output: string
         if (info === undefined) {
           output = `没有这个工具：${call.name}。下一步：只调用列表里的工具`
-        } else if (info.kind === 'execute' && payload.allowEdits !== true) {
-          output = '执行被拒绝：当前权限模式不允许执行命令'
-        } else if (info.kind === 'edit' && payload.allowEdits !== true) {
-          output = '写入被拒绝：当前权限模式不允许修改文件'
         } else {
-          try {
-            output = String(await tools.call('call', { name: call.name, args: call.args }))
-          } catch (error) {
-            output = `工具执行失败：${error instanceof Error ? error.message : String(error)}`
+          const verdict = (await policy.call('decide', {
+            tool: { name: call.name, kind: info.kind },
+          })) as Verdict
+
+          if (verdict.decision === 'deny') {
+            output = `已拒绝：${verdict.reason}`
+          } else if (verdict.decision === 'ask') {
+            output = `需要确认：${verdict.reason}。下一步：在终端里切换权限模式，或对该工具授权`
+          } else {
+            try {
+              output = String(await tools.call('call', { name: call.name, args: call.args }))
+            } catch (error) {
+              output = `工具执行失败：${error instanceof Error ? error.message : String(error)}`
+            }
           }
         }
 

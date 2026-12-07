@@ -9,7 +9,7 @@
 ## 现状
 
 - 微内核（Go）+ 插件 SDK（TypeScript）
-- 三个插件：回声模型、对话循环、终端
+- 六个插件：回声模型、策略、文件工具、对话循环、终端（另有一个官方可选的真模型）
 - 端到端可用：输入一句话，回答流式逐字出现
 - 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）
 - 体检 4 段，全绿
@@ -38,7 +38,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 ## 交互命令
 
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>` —— 文件工具，限定在工作目录内
-- `/mode manual|acceptEdits|plan|auto` —— 权限模式；`manual` 写文件前会问
+- `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/tui` —— 普通视图 / 全屏视图切换
 - `/help`
 

@@ -14,13 +14,11 @@ import {
 } from '../../tui/src/index.ts'
 import type { Key, Renderer, ViewEvent } from '../../tui/src/index.ts'
 
-type Mode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
+type Ask = (reason: string) => Promise<boolean>
 
-const MODES: readonly Mode[] = ['manual', 'acceptEdits', 'plan', 'auto']
-
-function modeFromEnv(): Mode {
-  const value = process.env['XATION_MODE'] as Mode | undefined
-  return value !== undefined && MODES.includes(value) ? value : 'manual'
+interface Verdict {
+  readonly decision: 'allow' | 'deny' | 'ask'
+  readonly reason: string
 }
 
 function messageOf(error: unknown): string {
@@ -29,34 +27,34 @@ function messageOf(error: unknown): string {
 
 let loop: Client
 let tools: Client
-let mode: Mode = modeFromEnv()
+let policy: Client
+let mode = 'unknown'
 
 const runtime = await serve({
   name: 'channel-terminal',
   version: '0.0.1',
   provides: { channel: '1.0.0' },
-  requires: { 'chat-loop': '^1.0.0', tool: '^1.0.0' },
+  requires: { 'chat-loop': '^1.0.0', tool: '^1.0.0', policy: '^1.0.0' },
   methods: {},
 })
 
 loop = runtime.client('chat-loop')
 tools = runtime.client('tool')
+policy = runtime.client('policy')
+mode = String(await policy.call('getMode', {}))
 
-async function runTool(name: string, args: Record<string, unknown>): Promise<string> {
-  const output = await tools.call('call', { name, args })
-  return String(output)
+async function decide(name: string, kind: string): Promise<Verdict> {
+  return (await policy.call('decide', { tool: { name, kind } })) as Verdict
 }
 
-async function turn(
-  text: string,
-  onText: (chunk: string) => void,
-  onTool?: (name: string, output: string) => void,
-  signal?: AbortSignal,
-): Promise<void> {
-  const options = signal === undefined ? {} : { signal }
-  const editable = mode === 'acceptEdits' || mode === 'auto'
+async function runTool(name: string, args: Record<string, unknown>): Promise<string> {
+  return String(await tools.call('call', { name, args }))
+}
 
-  for await (const event of loop.stream('turn', { text, allowEdits: editable }, options)) {
+async function turn(text: string, onText: (chunk: string) => void, signal?: AbortSignal): Promise<void> {
+  const options = signal === undefined ? {} : { signal }
+
+  for await (const event of loop.stream('turn', { text }, options)) {
     const chunk = event as {
       readonly type?: string
       readonly text?: string
@@ -65,11 +63,10 @@ async function turn(
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
-    if (chunk.type === 'tool') onTool?.(chunk.name ?? '', chunk.output ?? '')
   }
 }
 
-async function executeCommand(text: string): Promise<string | null> {
+async function executeCommand(text: string, ask: Ask): Promise<string | null> {
   if (!text.startsWith('/')) return null
 
   const command = text.split(' ')[0] ?? ''
@@ -80,11 +77,13 @@ async function executeCommand(text: string): Promise<string | null> {
       return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /tui'
 
     case '/mode': {
-      if (!MODES.includes(rest as Mode)) {
-        return '模式只能是 manual / acceptEdits / plan / auto'
+      if (rest.length === 0) return `当前模式：${mode}`
+      try {
+        mode = String(await policy.call('setMode', { mode: rest }))
+        return `模式已切到 ${mode}`
+      } catch (error) {
+        return messageOf(error)
       }
-      mode = rest as Mode
-      return `模式已切到 ${mode}`
     }
 
     case '/ls':
@@ -97,13 +96,19 @@ async function executeCommand(text: string): Promise<string | null> {
     case '/write': {
       const space = rest.indexOf(' ')
       if (space === -1) return '用法：/write <文件> <内容>'
+
       const target = rest.slice(0, space)
       const content = rest.slice(space + 1)
+      const verdict = await decide('write', 'edit')
 
-      if (mode === 'plan') return 'plan 模式不允许写入'
-      if (mode === 'manual') {
-        return 'manual 模式下写入需要确认：交互界面里会问；管道模式请先 /mode acceptEdits'
+      if (verdict.decision === 'deny') return `已拒绝：${verdict.reason}`
+
+      if (verdict.decision === 'ask') {
+        const approved = await ask(verdict.reason)
+        if (!approved) return '已取消'
+        await policy.call('allowForSession', { name: 'write' })
       }
+
       return runTool('write', { path: target, content })
     }
 
@@ -122,7 +127,7 @@ function runInteractive(): void {
   let state = applyEvent(initialState(readMode()), { type: 'status', status: { mode } })
   let editor = createEditor()
   let active: AbortController | null = null
-  let pending: { readonly onYes: () => void } | null = null
+  let approval: ((approved: boolean) => void) | null = null
 
   const terminal = {
     write: (text: string): void => {
@@ -149,6 +154,13 @@ function runInteractive(): void {
     process.exit(0)
   }
 
+  function askApproval(reason: string): Promise<boolean> {
+    set({ type: 'notice', text: `${reason}：按 y 允许并记住本次会话，其它键取消` })
+    return new Promise((resolve) => {
+      approval = resolve
+    })
+  }
+
   async function submit(text: string): Promise<void> {
     if (text === '/tui') {
       const next = state.mode === 'inline' ? 'fullscreen' : 'inline'
@@ -157,32 +169,11 @@ function runInteractive(): void {
       return
     }
 
-    if (text.startsWith('/write ') && mode === 'manual') {
-      const rest = text.slice('/write '.length)
-      const space = rest.indexOf(' ')
-      if (space !== -1) {
-        const target = rest.slice(0, space)
-        const content = rest.slice(space + 1)
-        pending = {
-          onYes: () => {
-            void runTool('write', { path: target, content }).then(
-              (output) => set({ type: 'tool', text: output }),
-              (error: unknown) => set({ type: 'notice', text: `出错了：${messageOf(error)}` }),
-            )
-          },
-        }
-        set({ type: 'notice', text: `允许写入 ${target}？按 y 允许，其它键取消` })
-        return
-      }
-    }
-
     if (text.startsWith('/')) {
       try {
-        const output = await executeCommand(text)
-        if (output !== null) {
-          set({ type: 'tool', text: output })
-          set({ type: 'status', status: { mode } })
-        }
+        const output = await executeCommand(text, askApproval)
+        if (output !== null) set({ type: 'tool', text: output })
+        set({ type: 'status', status: { mode } })
       } catch (error) {
         set({ type: 'notice', text: `出错了：${messageOf(error)}` })
       }
@@ -205,7 +196,6 @@ function runInteractive(): void {
       await turn(
         text,
         (chunk) => set({ type: 'assistant.delta', id, text: chunk }),
-        (name, output) => set({ type: 'tool', text: `${name}：${output.slice(0, 120)}` }),
         controller.signal,
       )
       set({ type: 'assistant.end', id })
@@ -220,12 +210,12 @@ function runInteractive(): void {
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
 
-    if (pending !== null) {
+    if (approval !== null) {
+      const resolve = approval
+      approval = null
       const approved = key.type === 'text' && (key.text === 'y' || key.text === 'Y')
-      const callback = pending.onYes
-      pending = null
       set({ type: 'notice', text: approved ? '已允许' : '已取消' })
-      if (approved) callback()
+      resolve(approved)
       return
     }
 
@@ -261,6 +251,7 @@ function runInteractive(): void {
 
 async function runPipe(): Promise<void> {
   const lines = readline.createInterface({ input: process.stdin, terminal: false })
+  const noApproval: Ask = async () => false
 
   for await (const line of lines) {
     const text = line.trim()
@@ -268,7 +259,7 @@ async function runPipe(): Promise<void> {
 
     try {
       if (text.startsWith('/')) {
-        const output = await executeCommand(text)
+        const output = await executeCommand(text, noApproval)
         if (output !== null) process.stdout.write(`${output}\n`)
         continue
       }

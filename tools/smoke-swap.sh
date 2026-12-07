@@ -10,11 +10,13 @@ BEFORE=$(git -C "$ROOT" status --porcelain -- kernel)
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
 
 mkdir -p "$SERVERS/a" "$SERVERS/b"
+ln -s "$ROOT/plugins/policy-basic" "$SERVERS/a/policy-basic"
 ln -s "$ROOT/plugins/tool-fs" "$SERVERS/a/tool-fs"
 ln -s "$ROOT/plugins/loop-basic" "$SERVERS/a/loop-basic"
 ln -s "$ROOT/plugins/channel-terminal" "$SERVERS/a/channel-terminal"
 ln -s "$ROOT/plugins/model-echo" "$SERVERS/a/model-echo"
 
+ln -s "$ROOT/plugins/policy-basic" "$SERVERS/b/policy-basic"
 ln -s "$ROOT/plugins/tool-fs" "$SERVERS/b/tool-fs"
 ln -s "$ROOT/plugins/loop-basic" "$SERVERS/b/loop-basic"
 ln -s "$ROOT/plugins/channel-terminal" "$SERVERS/b/channel-terminal"

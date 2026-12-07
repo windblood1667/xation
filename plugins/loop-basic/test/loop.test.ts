@@ -22,6 +22,18 @@ function fakeModel(script: (request: ModelRequest) => ModelChunk[]): Client {
   }
 }
 
+function fakePolicy(decision: 'allow' | 'deny' | 'ask'): Client {
+  return {
+    async call() {
+      return { decision, reason: `策略说 ${decision}` }
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
 function fakeTools(executions: unknown[], output = 'FILE'): Client {
   return {
     async call(method: string, payload?: unknown) {
@@ -63,7 +75,7 @@ test('模型调用工具后，结果被喂回去继续生成', async () => {
     ]
   })
 
-  const turn = createTurn(model, fakeTools(executions))
+  const turn = createTurn(model, fakeTools(executions), fakePolicy('allow'))
   const events = await collect(turn({ text: '读 a.txt' }, { signal: new AbortController().signal }))
 
   assert.deepEqual(executions, [{ name: 'read', args: { path: 'a.txt' } }])
@@ -84,9 +96,9 @@ test('没有修改权限时，写工具不会被真的执行', async () => {
     ]
   })
 
-  const turn = createTurn(model, fakeTools(executions))
+  const turn = createTurn(model, fakeTools(executions), fakePolicy('deny'))
   const events = await collect(
-    turn({ text: '写文件', allowEdits: false }, { signal: new AbortController().signal }),
+    turn({ text: '写文件' }, { signal: new AbortController().signal }),
   )
 
   assert.deepEqual(executions, [])
@@ -107,8 +119,8 @@ test('允许修改时，写工具被真的执行', async () => {
     ]
   })
 
-  const turn = createTurn(model, fakeTools(executions))
-  await collect(turn({ text: '写文件', allowEdits: true }, { signal: new AbortController().signal }))
+  const turn = createTurn(model, fakeTools(executions), fakePolicy('allow'))
+  await collect(turn({ text: '写文件' }, { signal: new AbortController().signal }))
 
   assert.deepEqual(executions, [{ name: 'write', args: { path: 'x.txt', content: 'hi' } }])
 })

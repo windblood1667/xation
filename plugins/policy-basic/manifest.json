@@ -1,0 +1,6 @@
+{
+  "name": "policy-basic",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "policy": "1.0.0" }
+}

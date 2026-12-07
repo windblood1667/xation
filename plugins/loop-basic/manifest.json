@@ -3,5 +3,5 @@
   "version": "0.0.1",
   "main": "index.ts",
   "provides": { "chat-loop": "1.0.0" },
-  "requires": { "chat-model": "^1.0.0", "tool": "^1.0.0" }
+  "requires": { "chat-model": "^1.0.0", "tool": "^1.0.0", "policy": "^1.0.0" }
 }

@@ -24,7 +24,16 @@ if node "$ROOT/tools/lint-generic.ts" "$TMP/bad-generic" >/dev/null 2>&1; then
 fi
 printf '注入重复能力：被抓住\n'
 
-# 3. 写一个 any，代码规则检查必须失败
+# 3. 终端插件里塞一个模式名，策略归属检查必须失败
+mkdir -p "$TMP/bad-policy/plugins/channel-terminal"
+printf 'const leaked = "acceptEdits"\n' > "$TMP/bad-policy/plugins/channel-terminal/index.ts"
+if node "$ROOT/tools/check-policy.ts" "$TMP/bad-policy/plugins/channel-terminal/index.ts" >/dev/null 2>&1; then
+  printf '守卫失效：终端里的模式名没有被抓住\n' >&2
+  exit 1
+fi
+printf '注入模式名：被抓住\n'
+
+# 4. 写一个 any，代码规则检查必须失败
 mkdir -p "$TMP/bad-code/sdk"
 printf 'const value: any = 1\n' > "$TMP/bad-code/sdk/bad.ts"
 if node "$ROOT/tools/lint-code.ts" "$TMP/bad-code" >/dev/null 2>&1; then

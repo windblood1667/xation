@@ -10,6 +10,7 @@ const stages: readonly Stage[] = [
   { name: 'lint:code', command: 'node tools/lint-code.ts .' },
   { name: 'lint:generic', command: 'node tools/lint-generic.ts .' },
   { name: 'lint:errors', command: 'node tools/lint-errors.ts .' },
+  { name: 'check:policy', command: 'node tools/check-policy.ts' },
   { name: 'test:kernel', command: 'sh tools/go.sh -C kernel test ./...' },
   { name: 'test:contracts', command: 'node tools/test-contracts.ts' },
   {
@@ -46,7 +47,7 @@ for (const stage of stages) {
 }
 
 console.log(`已实现 ${stages.length} 阶段（本 MVP）`)
-console.log('15 个发布门禁阶段已全部接线')
+console.log('16 个阶段已全部接线（15 条发布门禁 + check:policy）')
 
 if (failed) {
   process.exitCode = 1
