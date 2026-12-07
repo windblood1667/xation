@@ -49,11 +49,11 @@ test('登记被撤销后不能再取', async () => {
   await assert.rejects(() => createKernel().boot([provider, consumer]), /chat-model/)
 })
 
-test('版本范围不满足时拒绝取用', async () => {
+test('取用时声明的范围不满足会被拒绝', async () => {
   const provider = makePlugin('provider', { provides: { 'chat-model': '1.0.0' } }, (ctx) => {
     ctx.provide('chat-model', {})
   })
-  const consumer = makePlugin('consumer', { requires: { 'chat-model': '^2.0.0' } }, (ctx) => {
+  const consumer = makePlugin('consumer', { requires: { 'chat-model': '^1.0.0' } }, (ctx) => {
     ctx.consume('chat-model', '^2.0.0')
   })
 
@@ -61,7 +61,7 @@ test('版本范围不满足时拒绝取用', async () => {
     () => createKernel().boot([provider, consumer]),
     (error: unknown) => {
       assert.ok(error instanceof PluginFailure)
-      assert.match(error.message, /\^2\.0\.0|2\.0\.0/)
+      assert.match(error.message, /2\.0\.0/)
       return true
     },
   )

@@ -1,3 +1,5 @@
+import semver from 'semver'
+
 import { DependencyError } from './errors.ts'
 import type { Plugin } from './types.ts'
 
@@ -41,6 +43,21 @@ export function planOrder(plugins: readonly Plugin[]): readonly Plugin[] {
       if (provider === plugin) {
         throw new DependencyError(plugin.manifest.name, capability, '不能依赖自己提供的能力')
       }
+
+      const required = plugin.manifest.requires?.[capability]
+      const provided = provider.manifest.provides?.[capability]
+      if (
+        required !== undefined &&
+        provided !== undefined &&
+        !semver.satisfies(provided, required)
+      ) {
+        throw new DependencyError(
+          plugin.manifest.name,
+          capability,
+          `要求 ${required}，但 ${provider.manifest.name} 提供的是 ${provided}`,
+        )
+      }
+
       indegree.set(plugin, (indegree.get(plugin) ?? 0) + 1)
       dependents.get(provider)?.push(plugin)
     }

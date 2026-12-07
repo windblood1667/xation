@@ -91,3 +91,40 @@ test('激活超时被当作失败并回滚', async () => {
   )
   assert.equal(kernel.stateOf('slow'), 'failed')
 })
+
+test('启动时校验清单，非法版本被拒绝', async () => {
+  const bad: Plugin = {
+    manifest: { name: 'bad', version: '1.0', provides: { a: '1.0.0' } },
+    activate() {},
+  }
+
+  await assert.rejects(() => createKernel().boot([bad]), /version/)
+})
+
+test('声明的版本范围不满足时启动即失败，即使没人取用', async () => {
+  const provider = makePlugin('provider', { provides: { a: '1.0.0' } })
+  const consumer = makePlugin('consumer', { requires: { a: '^2.0.0' } })
+
+  await assert.rejects(() => createKernel().boot([provider, consumer]), /2\.0\.0/)
+})
+
+test('启动失败的插件不会留下僵尸登记', async () => {
+  const zombie = makePlugin('zombie', { provides: { a: '1.0.0' } }, {
+    activate: (ctx) => {
+      ctx.provide('a', { zombie: true })
+      throw new Error('boom')
+    },
+  })
+  const healthy = makePlugin('healthy', { provides: { a: '1.0.0' } }, {
+    activate: (ctx) => {
+      ctx.provide('a', { healthy: true })
+    },
+  })
+
+  const kernel = createKernel()
+  await assert.rejects(() => kernel.boot([zombie]), PluginFailure)
+  await kernel.boot([healthy])
+  await kernel.shutdown()
+
+  assert.equal(kernel.stateOf('healthy'), 'stopped')
+})

@@ -1,4 +1,5 @@
 import { ContractError, PluginFailure } from './errors.ts'
+import { parseManifest } from './manifest.ts'
 import { planOrder } from './plan.ts'
 import { Registry } from './registry.ts'
 import type {
@@ -15,36 +16,23 @@ export interface KernelOptions {
   readonly activateTimeoutMs?: number
 }
 
-const consoleLogger: Logger = {
-  info: (text) => console.log(text),
-  warn: (text) => console.warn(text),
-  error: (text) => console.error(text),
-}
+const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} }
 
 function withTimeout(work: Promise<void>, milliseconds: number): Promise<void> {
   if (milliseconds <= 0) return work
 
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`${milliseconds} 毫秒内未完成`))
-    }, milliseconds)
-    timer.unref()
+    const timer = setTimeout(() => reject(new Error(`${milliseconds} 毫秒内未完成`)), milliseconds)
 
     work.then(
-      () => {
-        clearTimeout(timer)
-        resolve()
-      },
-      (error: unknown) => {
-        clearTimeout(timer)
-        reject(error)
-      },
+      () => { clearTimeout(timer); resolve() },
+      (error: unknown) => { clearTimeout(timer); reject(error) },
     )
   })
 }
 
 export function createKernel(options: KernelOptions = {}): Kernel {
-  const logger = options.logger ?? consoleLogger
+  const logger = options.logger ?? silentLogger
   const activateTimeoutMs = options.activateTimeoutMs ?? 10_000
   const registry = new Registry()
   const states = new Map<string, PluginState>()
@@ -61,12 +49,8 @@ export function createKernel(options: KernelOptions = {}): Kernel {
       provide(capability, impl) {
         const version = manifest.provides?.[capability]
         if (version === undefined) {
-          throw new ContractError(
-            capability,
-            `插件 ${manifest.name} 没有在清单里声明该能力`,
-          )
+          throw new ContractError(capability, `插件 ${manifest.name} 没有在清单里声明该能力`)
         }
-
         const registration = registry.provide(capability, version, impl)
         owned.push(registration)
         return registration
@@ -78,17 +62,21 @@ export function createKernel(options: KernelOptions = {}): Kernel {
     }
   }
 
+  async function releaseRegistrations(pluginName: string): Promise<void> {
+    for (const registration of registrations.get(pluginName) ?? []) {
+      try {
+        await registration.dispose()
+      } catch (error) {
+        logger.warn(`插件 ${pluginName} 撤销登记失败：${String(error)}`)
+      }
+    }
+    registrations.delete(pluginName)
+  }
+
   async function release(plugins: readonly Plugin[]): Promise<void> {
     for (const plugin of [...plugins].reverse()) {
       const name = plugin.manifest.name
-
-      for (const registration of registrations.get(name) ?? []) {
-        try {
-          await registration.dispose()
-        } catch (error) {
-          logger.warn(`插件 ${name} 撤销登记失败：${String(error)}`)
-        }
-      }
+      await releaseRegistrations(name)
 
       if (plugin.deactivate !== undefined) {
         try {
@@ -108,10 +96,12 @@ export function createKernel(options: KernelOptions = {}): Kernel {
         throw new ContractError('kernel', '已经启动过，不能重复启动')
       }
 
-      const ordered = planOrder(plugins)
       for (const plugin of plugins) {
+        parseManifest(plugin.manifest)
         states.set(plugin.manifest.name, 'pending')
       }
+
+      const ordered = planOrder(plugins)
 
       for (const plugin of ordered) {
         const name = plugin.manifest.name
@@ -123,6 +113,7 @@ export function createKernel(options: KernelOptions = {}): Kernel {
           activated.push(plugin)
         } catch (cause) {
           states.set(name, 'failed')
+          await releaseRegistrations(name)
           await release(activated)
           activated = []
           throw new PluginFailure(name, cause)
