@@ -37,6 +37,10 @@ func DefaultLauncher(runtime string) Launcher {
 	}
 }
 
+type Endpoint interface {
+	Binding() (address string, token string, ok bool)
+}
+
 type runningProcess struct {
 	mu       sync.Mutex
 	manifest *Manifest
@@ -47,6 +51,10 @@ type runningProcess struct {
 	state    PluginState
 	exitErr  error
 	exited   chan struct{}
+}
+
+func (p *runningProcess) Binding() (string, string, bool) {
+	return p.listen, p.token, p.listen != ""
 }
 
 func (p *runningProcess) State() PluginState {

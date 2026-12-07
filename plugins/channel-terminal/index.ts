@@ -28,20 +28,34 @@ function messageOf(error: unknown): string {
 let loop: Client
 let tools: Client
 let policy: Client
+let host: Client
 let mode = 'unknown'
 
 const runtime = await serve({
   name: 'channel-terminal',
   version: '0.0.1',
   provides: { channel: '1.0.0' },
-  requires: { 'chat-loop': '^1.0.0', tool: '^1.0.0', policy: '^1.0.0' },
+  requires: { 'chat-loop': '^1.0.0', tool: '^1.0.0', policy: '^1.0.0', host: '^1.0.0' },
   methods: {},
 })
 
 loop = runtime.client('chat-loop')
 tools = runtime.client('tool')
 policy = runtime.client('policy')
+host = runtime.client('host')
 mode = String(await policy.call('getMode', {}))
+
+interface PluginStatus {
+  readonly name: string
+  readonly state: string
+}
+
+async function pluginLines(): Promise<string[]> {
+  const status = (await host.call('status', {})) as PluginStatus[]
+  return status.map((plugin) => `${plugin.name} ${plugin.state === 'active' ? '✓' : plugin.state}`)
+}
+
+const startPlugins = await pluginLines()
 
 async function decide(name: string, kind: string): Promise<Verdict> {
   return (await policy.call('decide', { tool: { name, kind } })) as Verdict
@@ -96,7 +110,10 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /tui'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /plugins  /tui'
+
+    case '/plugins':
+      return (await pluginLines()).join(' · ')
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -151,6 +168,7 @@ if (process.stdin.isTTY) {
 
 function runInteractive(): void {
   let state = applyEvent(initialState(readMode()), { type: 'status', status: { mode } })
+  state = applyEvent(state, { type: 'plugins', plugins: startPlugins })
   let editor = createEditor()
   let active: AbortController | null = null
   let approval: ((approved: boolean) => void) | null = null
@@ -172,6 +190,14 @@ function runInteractive(): void {
   function set(event: ViewEvent): void {
     state = applyEvent(state, event)
     renderer.render(state)
+  }
+
+  async function refreshPlugins(): Promise<void> {
+    try {
+      set({ type: 'plugins', plugins: await pluginLines() })
+    } catch {
+      // 状态刷新失败不影响对话
+    }
   }
 
   function shutdown(): never {
@@ -231,6 +257,7 @@ function runInteractive(): void {
     } finally {
       active = null
       set({ type: 'busy', busy: false })
+      void refreshPlugins()
     }
   }
 

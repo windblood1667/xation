@@ -226,3 +226,23 @@ func TestFaultShutdownRevokesRegistrations(t *testing.T) {
 		t.Fatal("停机后能力仍然可用：登记没有回收")
 	}
 }
+
+func TestStatusListsRunningPlugins(t *testing.T) {
+	supervisor := testSupervisor("normal")
+	defer supervisor.Shutdown()
+
+	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	channel := plugin("channel", map[string]string{"channel": "1.0.0"}, map[string]string{"host": "^1.0.0"})
+
+	if err := supervisor.Boot([]*Plugin{model, channel}); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+
+	status := supervisor.Status()
+	if len(status) != 2 {
+		t.Fatalf("status = %v", status)
+	}
+	if status[0].Name != "channel" || status[0].State != StateActive {
+		t.Fatalf("first status = %+v", status[0])
+	}
+}

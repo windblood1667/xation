@@ -14,7 +14,7 @@ func TestLoadPluginsAndPlanFromDirectory(t *testing.T) {
 		t.Fatalf("loaded %d plugins, want 3", len(plugins))
 	}
 
-	order, err := PlanOrder(plugins)
+	order, err := PlanOrder(plugins, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

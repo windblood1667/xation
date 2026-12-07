@@ -39,6 +39,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>` —— 文件工具，限定在工作目录内
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
+- `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/tui` —— 普通视图 / 全屏视图切换
 - `/help`
 

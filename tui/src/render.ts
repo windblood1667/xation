@@ -125,7 +125,7 @@ export function createRenderer(terminal: Terminal): Renderer {
       }
     }
 
-    const bodyHeight = Math.max(1, height - 4)
+    const bodyHeight = Math.max(1, height - 5)
     const visible = body.slice(-bodyHeight)
     while (visible.length < bodyHeight) visible.unshift('')
 
@@ -136,10 +136,14 @@ export function createRenderer(terminal: Terminal): Renderer {
           ? '思考中…   Ctrl-C 中断'
           : `${state.notice ?? ''}   /tui 切换视图   Ctrl-D 退出`
 
+    const plugins =
+      state.plugins.length > 0 ? truncate(`插件 ${state.plugins.join(' · ')}`, width) : ''
+
     return [
       header,
       '─'.repeat(Math.max(0, width)),
       ...visible,
+      plugins,
       truncate(`> ${state.input}`, width),
       truncate(footer, width),
     ]

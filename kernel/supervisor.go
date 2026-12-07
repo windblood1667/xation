@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"io"
+	"sort"
 	"sync"
 	"time"
 )
@@ -20,6 +21,7 @@ type Supervisor struct {
 	running []*runningProcess
 	byName  map[string]*runningProcess
 	revokes []func()
+	host    *hostService
 }
 
 func NewSupervisor(launcher Launcher, handshakeTimeout time.Duration, log io.Writer) *Supervisor {
@@ -41,6 +43,10 @@ func (s *Supervisor) Registry() *Registry {
 	return s.registry
 }
 
+func builtinCapabilities() map[string]string {
+	return map[string]string{"host": "1.0.0"}
+}
+
 func newToken() string {
 	buffer := make([]byte, 16)
 	if _, err := rand.Read(buffer); err != nil {
@@ -50,7 +56,7 @@ func newToken() string {
 }
 
 func (s *Supervisor) Boot(plugins []*Plugin) error {
-	order, err := PlanOrder(plugins)
+	order, err := PlanOrder(plugins, builtinCapabilities())
 	if err != nil {
 		return err
 	}
@@ -64,6 +70,20 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 	defer s.mu.Unlock()
 
 	s.control = control
+
+	host, err := newHostService(s)
+	if err != nil {
+		s.shutdownLocked()
+		return err
+	}
+	s.host = host
+
+	revokeHost, err := s.registry.Provide("host", "1.0.0", host)
+	if err != nil {
+		s.shutdownLocked()
+		return err
+	}
+	s.revokes = append(s.revokes, revokeHost)
 
 	for _, plugin := range order {
 		cmd, err := spawnProcess(plugin, s.launcher, control.endpoint, plugin.Manifest.Name == s.console, s.log)
@@ -158,8 +178,17 @@ func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
 			return nil, err
 		}
 
-		provider, ok := endpoint.(*runningProcess)
-		if !ok || provider.listen == "" {
+		provider, ok := endpoint.(Endpoint)
+		if !ok {
+			return nil, &DependencyError{
+				Plugin:     plugin.Manifest.Name,
+				Capability: capability,
+				Reason:     "提供者不是可连接的端点",
+			}
+		}
+
+		address, token, ok := provider.Binding()
+		if !ok || address == "" {
 			return nil, &DependencyError{
 				Plugin:     plugin.Manifest.Name,
 				Capability: capability,
@@ -167,10 +196,7 @@ func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
 			}
 		}
 
-		bindings[capability] = Binding{
-			Address: provider.listen,
-			Token:   provider.token,
-		}
+		bindings[capability] = Binding{Address: address, Token: token}
 	}
 
 	return bindings, nil
@@ -198,6 +224,11 @@ func (s *Supervisor) shutdownLocked() {
 		s.control.Close()
 		s.control = nil
 	}
+
+	if s.host != nil {
+		s.host.Close()
+		s.host = nil
+	}
 }
 
 func (s *Supervisor) WaitConsole() {
@@ -210,6 +241,29 @@ func (s *Supervisor) WaitConsole() {
 	}
 
 	<-process.exited
+}
+
+type PluginStatus struct {
+	Name    string      `json:"name"`
+	Version string      `json:"version"`
+	State   PluginState `json:"state"`
+}
+
+func (s *Supervisor) Status() []PluginStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]PluginStatus, 0, len(s.running))
+	for _, process := range s.running {
+		out = append(out, PluginStatus{
+			Name:    process.manifest.Name,
+			Version: process.manifest.Version,
+			State:   process.State(),
+		})
+	}
+
+	sort.Slice(out, func(left, right int) bool { return out[left].Name < out[right].Name })
+	return out
 }
 
 func (s *Supervisor) StateOf(name string) PluginState {

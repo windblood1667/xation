@@ -36,7 +36,13 @@ function collect(root: string): Loaded[] {
 const root = process.argv[2] ?? '.'
 const plugins = collect(root)
 
+// 内核自带的只读能力：插件可以 requires，但不能 provides。
+const BUILTINS: Readonly<Record<string, string>> = { host: '1.0.0' }
+
 const providers = new Map<string, string[]>()
+for (const capability of Object.keys(BUILTINS)) {
+  providers.set(capability, ['(内核自带)'])
+}
 const providersByArea = new Map<string, Map<string, string[]>>()
 
 for (const plugin of plugins) {

@@ -127,3 +127,16 @@ test('全屏视图显示写入预览，而不是把内容混进对话', () => {
   assert.ok(visible.includes('+ 第一行'))
   assert.ok(visible.includes('按 y 允许'))
 })
+
+test('全屏视图显示插件状态行', () => {
+  const terminal = fakeTerminal(60, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'plugins', plugins: ['policy-basic ✓', 'tool-fs ✓'] })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('插件'))
+  assert.ok(visible.includes('policy-basic ✓'))
+})

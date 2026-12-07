@@ -13,11 +13,18 @@ type Plugin struct {
 	Manifest *Manifest
 }
 
-func PlanOrder(plugins []*Plugin) ([]*Plugin, error) {
+func PlanOrder(plugins []*Plugin, builtins map[string]string) ([]*Plugin, error) {
 	providers := make(map[string]*Plugin, len(plugins))
 
 	for _, plugin := range plugins {
 		for capability := range plugin.Manifest.Provides {
+			if _, builtin := builtins[capability]; builtin {
+				return nil, &DependencyError{
+					Plugin:     plugin.Manifest.Name,
+					Capability: capability,
+					Reason:     "该能力由内核自带，插件不能再提供",
+				}
+			}
 			if other, taken := providers[capability]; taken {
 				return nil, &DependencyError{
 					Plugin:     plugin.Manifest.Name,
@@ -44,6 +51,19 @@ func PlanOrder(plugins []*Plugin) ([]*Plugin, error) {
 		for capability, constraint := range plugin.Manifest.Requires {
 			provider, found := providers[capability]
 			if !found {
+				version, builtin := builtins[capability]
+				if builtin {
+					required, _ := semver.NewConstraint(constraint)
+					provided, _ := semver.StrictNewVersion(version)
+					if !required.Check(provided) {
+						return nil, &DependencyError{
+							Plugin:     plugin.Manifest.Name,
+							Capability: capability,
+							Reason:     "内核自带版本 " + version + " 不满足 " + constraint,
+						}
+					}
+					continue
+				}
 				return nil, &DependencyError{
 					Plugin:     plugin.Manifest.Name,
 					Capability: capability,

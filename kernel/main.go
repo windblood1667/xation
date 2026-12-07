@@ -65,7 +65,7 @@ func runList(root string) {
 		fail(err)
 	}
 
-	order, err := PlanOrder(plugins)
+	order, err := PlanOrder(plugins, builtinCapabilities())
 	if err != nil {
 		fail(err)
 	}
@@ -101,7 +101,7 @@ func runPlan(root string) {
 		fail(err)
 	}
 
-	order, err := PlanOrder(plugins)
+	order, err := PlanOrder(plugins, builtinCapabilities())
 	if err != nil {
 		fail(err)
 	}
@@ -125,7 +125,7 @@ func runBoot(runtime, console, root string) {
 		fail(err)
 	}
 
-	order, err := PlanOrder(plugins)
+	order, err := PlanOrder(plugins, builtinCapabilities())
 	if err != nil {
 		fail(err)
 	}

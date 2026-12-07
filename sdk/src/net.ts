@@ -41,6 +41,12 @@ export function connectEndpoint(endpoint: string): Promise<net.Socket> {
 }
 
 export function dial(address: string, port?: number): Promise<net.Socket> {
+  if (port === undefined && address.startsWith('tcp:')) {
+    const rest = address.slice('tcp:'.length)
+    const index = rest.lastIndexOf(':')
+    return dial(rest.slice(0, index), Number(rest.slice(index + 1)))
+  }
+
   return new Promise((resolve, reject) => {
     const socket = port === undefined ? net.connect(address) : net.connect(port, address)
 
