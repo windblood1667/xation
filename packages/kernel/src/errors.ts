@@ -1,10 +1,10 @@
 function describeCause(cause: unknown): string {
-  if (cause instanceof Error) return cause.message
+  if (cause instanceof Error) return String(cause)
   if (typeof cause === 'string') return cause
   return '未知原因'
 }
 
-function message(subject: string, what: string, next: string): string {
+function compose(subject: string, what: string, next: string): string {
   return `${subject}：${what}。下一步：${next}`
 }
 
@@ -22,7 +22,7 @@ export class ManifestError extends KernelError {
   readonly field: string
 
   constructor(field: string, what: string) {
-    super(message(`清单字段 ${field}`, what, '检查插件清单里的该字段'))
+    super(compose(`清单字段 ${field}`, what, '检查插件清单里的该字段'))
     this.field = field
   }
 }
@@ -33,7 +33,7 @@ export class DependencyError extends KernelError {
   readonly capability: string
 
   constructor(plugin: string, capability: string, what: string) {
-    super(message(`插件 ${plugin} 依赖 ${capability}`, what, '检查提供者是否已安装且版本范围匹配'))
+    super(compose(`插件 ${plugin} 依赖 ${capability}`, what, '检查提供者是否已安装且版本范围匹配'))
     this.plugin = plugin
     this.capability = capability
   }
@@ -44,7 +44,7 @@ export class ContractError extends KernelError {
   readonly capability: string
 
   constructor(capability: string, what: string) {
-    super(message(`能力 ${capability}`, what, '检查能力名与版本范围'))
+    super(compose(`能力 ${capability}`, what, '检查能力名与版本范围'))
     this.capability = capability
   }
 }
@@ -54,7 +54,7 @@ export class PluginFailure extends KernelError {
   readonly plugin: string
 
   constructor(plugin: string, cause: unknown) {
-    super(message(`插件 ${plugin}`, `激活失败：${describeCause(cause)}`, '按上面的原因修复插件后重试'), {
+    super(compose(`插件 ${plugin}`, `激活失败：${describeCause(cause)}`, '按上面的原因修复插件后重试'), {
       cause,
     })
     this.plugin = plugin

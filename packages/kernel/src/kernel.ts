@@ -16,9 +16,9 @@ export interface KernelOptions {
 }
 
 const consoleLogger: Logger = {
-  info: (message) => console.log(message),
-  warn: (message) => console.warn(message),
-  error: (message) => console.error(message),
+  info: (text) => console.log(text),
+  warn: (text) => console.warn(text),
+  error: (text) => console.error(text),
 }
 
 function withTimeout(work: Promise<void>, milliseconds: number): Promise<void> {

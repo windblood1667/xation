@@ -10,9 +10,9 @@ export interface Disposable {
 }
 
 export interface Logger {
-  info(message: string): void
-  warn(message: string): void
-  error(message: string): void
+  info(text: string): void
+  warn(text: string): void
+  error(text: string): void
 }
 
 export interface KernelContext {
