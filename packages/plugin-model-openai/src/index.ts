@@ -40,12 +40,22 @@ export class ModelRequestError extends ModelError {
 
 export interface OpenAIModelPlugin extends Plugin, ChatModel {}
 
+interface InterpretedEvent {
+  readonly finished: boolean
+  readonly text: string | undefined
+  readonly truncated: boolean
+}
+
 function missingFields(options: ModelOptions): string[] {
   const missing: string[] = []
   if (options.baseUrl.length === 0) missing.push('PLUGAGENT_BASE_URL')
   if (options.apiKey.length === 0) missing.push('PLUGAGENT_API_KEY')
   if (options.model.length === 0) missing.push('PLUGAGENT_MODEL')
   return missing
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
 function extractError(body: string): string {
@@ -63,24 +73,49 @@ function describe(error: unknown): string {
   return error instanceof Error ? String(error) : '未知原因'
 }
 
-function parseDelta(event: string): string | undefined {
+function interpretEvent(event: string): InterpretedEvent {
+  if (event === '[DONE]') {
+    return { finished: true, text: undefined, truncated: false }
+  }
+
   let parsed: unknown
   try {
     parsed = JSON.parse(event)
   } catch {
-    return undefined
+    throw new ModelRequestError(
+      '流式数据无法解析。下一步：确认端点兼容 OpenAI 流式格式，或反馈给提供方。',
+    )
   }
 
-  if (typeof parsed !== 'object' || parsed === null) return undefined
+  if (!isRecord(parsed)) {
+    return { finished: false, text: undefined, truncated: false }
+  }
 
-  const choices = (parsed as { choices?: unknown }).choices
-  if (!Array.isArray(choices) || choices.length === 0) return undefined
+  if ('error' in parsed) {
+    const detail = isRecord(parsed['error']) ? parsed['error']['message'] : parsed['error']
+    throw new ModelRequestError(
+      `服务端在流中报错：${typeof detail === 'string' ? detail : '未说明原因'}。下一步：检查配额或上下文长度后重试。`,
+    )
+  }
 
-  const delta = (choices[0] as { delta?: unknown }).delta
-  if (typeof delta !== 'object' || delta === null) return undefined
+  const choices = parsed['choices']
+  if (!Array.isArray(choices) || choices.length === 0) {
+    return { finished: false, text: undefined, truncated: false }
+  }
 
-  const content = (delta as { content?: unknown }).content
-  return typeof content === 'string' ? content : undefined
+  const choice = choices[0]
+  if (!isRecord(choice)) {
+    return { finished: false, text: undefined, truncated: false }
+  }
+
+  const delta = choice['delta']
+  const content = isRecord(delta) ? delta['content'] : undefined
+
+  return {
+    finished: false,
+    text: typeof content === 'string' ? content : undefined,
+    truncated: choice['finish_reason'] === 'length',
+  }
 }
 
 export function createOpenAIModel(options: ModelOptions): OpenAIModelPlugin {
@@ -101,7 +136,6 @@ export function createOpenAIModel(options: ModelOptions): OpenAIModelPlugin {
     streamOptions.signal.addEventListener('abort', forwardAbort, { once: true })
 
     const timer = setTimeout(() => controller.abort(), timeoutMs)
-    timer.unref()
 
     try {
       const response = await fetchImpl(url, {
@@ -131,8 +165,22 @@ export function createOpenAIModel(options: ModelOptions): OpenAIModelPlugin {
 
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
+      const texts: string[] = []
       let buffer = ''
       let finished = false
+      let truncated = false
+
+      const consume = (events: readonly string[]): void => {
+        for (const event of events) {
+          const interpreted = interpretEvent(event)
+          if (interpreted.finished) {
+            finished = true
+            return
+          }
+          if (interpreted.text !== undefined) texts.push(interpreted.text)
+          if (interpreted.truncated) truncated = true
+        }
+      }
 
       while (!finished) {
         if (streamOptions.signal.aborted) break
@@ -144,22 +192,40 @@ export function createOpenAIModel(options: ModelOptions): OpenAIModelPlugin {
         buffer += decoder.decode(value, { stream: true })
         const parsed = parseSseEvents(buffer)
         buffer = parsed.rest
+        consume(parsed.events)
 
-        for (const event of parsed.events) {
-          if (event === '[DONE]') {
-            finished = true
-            break
-          }
-          const text = parseDelta(event)
-          if (text !== undefined && text.length > 0) {
-            yield { type: 'text', text }
-          }
+        for (const text of texts.splice(0)) {
+          yield { type: 'text', text }
         }
-
-        if (streamOptions.signal.aborted) break
       }
 
-      yield { type: 'done', reason: streamOptions.signal.aborted ? 'aborted' : 'stop' }
+      if (!finished && !streamOptions.signal.aborted) {
+        buffer += decoder.decode()
+        const tail = parseSseEvents(`${buffer}\n\n`)
+        consume(tail.events)
+
+        if (tail.rest.trim().length > 0) {
+          for (const text of texts.splice(0)) {
+            yield { type: 'text', text }
+          }
+          throw new ModelRequestError(
+            '流在半个事件处断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
+          )
+        }
+      }
+
+      for (const text of texts.splice(0)) {
+        yield { type: 'text', text }
+      }
+
+      if (finished) {
+        await reader.cancel().catch(() => undefined)
+      }
+
+      yield {
+        type: 'done',
+        reason: streamOptions.signal.aborted ? 'aborted' : truncated ? 'length' : 'stop',
+      }
     } catch (error) {
       if (streamOptions.signal.aborted) {
         yield { type: 'done', reason: 'aborted' }

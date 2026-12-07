@@ -3,23 +3,29 @@ export interface SseSplit {
   readonly rest: string
 }
 
+const BOUNDARY = /\r?\n\r?\n/
+
+function dataPayload(block: string): string {
+  return block
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).trimStart())
+    .join('\n')
+}
+
 export function parseSseEvents(buffer: string): SseSplit {
   const events: string[] = []
   let rest = buffer
-  let boundary = rest.indexOf('\n\n')
 
-  while (boundary !== -1) {
-    const block = rest.slice(0, boundary)
-    rest = rest.slice(boundary + 2)
+  for (;;) {
+    const boundary = BOUNDARY.exec(rest)
+    if (boundary === null) break
 
-    const payload = block
-      .split('\n')
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trimStart())
-      .join('\n')
+    const block = rest.slice(0, boundary.index)
+    rest = rest.slice(boundary.index + boundary[0].length)
 
+    const payload = dataPayload(block)
     if (payload.length > 0) events.push(payload)
-    boundary = rest.indexOf('\n\n')
   }
 
   return { events, rest }

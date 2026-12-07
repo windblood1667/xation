@@ -31,3 +31,17 @@ test('只有半截事件时先不产出', () => {
   assert.deepEqual(parsed.events, [])
   assert.equal(parsed.rest, 'data: half')
 })
+
+test('CRLF 换行的服务端也能解析', () => {
+  const parsed = parseSseEvents('data: {"a":1}\r\n\r\ndata: {"b":2}\r\n\r\n')
+
+  assert.deepEqual(parsed.events, ['{"a":1}', '{"b":2}'])
+  assert.equal(parsed.rest, '')
+})
+
+test('最后一行没有空行结尾时保留在 rest 里等调用方收尾', () => {
+  const parsed = parseSseEvents('data: {"a":1}\n')
+
+  assert.deepEqual(parsed.events, [])
+  assert.equal(parsed.rest, 'data: {"a":1}\n')
+})

@@ -5,9 +5,8 @@ import { createOpenAIModel, type ModelChunk } from '../src/index.ts'
 
 const encoder = new TextEncoder()
 
-function bytes(...parts: string[]): Uint8Array {
-  const joined = parts.join('')
-  return encoder.encode(joined)
+function bytes(text: string): Uint8Array {
+  return encoder.encode(text)
 }
 
 function responseFrom(chunks: readonly Uint8Array[], status = 200): Response {
@@ -68,8 +67,10 @@ test('逐块产出文本并以正常结束收尾', async () => {
 })
 
 test('一个多字节字符被拆成两个网络包时不乱码', async () => {
+  const prefix = encoder.encode('data: {"choices":[{"delta":{"content":"你')
   const source = encoder.encode('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n')
-  const split = 46
+  const split = prefix.byteLength + 1
+
   const model = createOpenAIModel({
     ...options,
     fetchImpl: fakeFetch([source.slice(0, split), source.slice(split)]),
@@ -81,7 +82,7 @@ test('一个多字节字符被拆成两个网络包时不乱码', async () => {
 })
 
 test('非 200 响应给出可读错误并带状态码', async () => {
-  const body = encoder.encode(JSON.stringify({ error: { message: '密钥无效' } }))
+  const body = bytes(JSON.stringify({ error: { message: '密钥无效' } }))
   const model = createOpenAIModel({ ...options, fetchImpl: fakeFetch([body], 401) })
 
   await assert.rejects(
@@ -121,6 +122,73 @@ test('没有结束标记就断开时按正常结束处理', async () => {
 
   assert.equal(textOf(chunks), '半')
   assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'stop' })
+})
+
+test('最后一行没有空行结尾时仍然产出内容', async () => {
+  const model = createOpenAIModel({
+    ...options,
+    fetchImpl: fakeFetch([bytes('data: {"choices":[{"delta":{"content":"尾"}}]}')]),
+  })
+
+  const chunks = await collect(model)
+
+  assert.equal(textOf(chunks), '尾')
+  assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'stop' })
+})
+
+test('CRLF 分帧的服务端也能产出内容', async () => {
+  const model = createOpenAIModel({
+    ...options,
+    fetchImpl: fakeFetch([
+      bytes('data: {"choices":[{"delta":{"content":"好"}}]}\r\n\r\ndata: [DONE]\r\n\r\n'),
+    ]),
+  })
+
+  const chunks = await collect(model)
+
+  assert.equal(textOf(chunks), '好')
+})
+
+test('流里夹带错误时抛出可读错误，而不是当成正常结束', async () => {
+  const model = createOpenAIModel({
+    ...options,
+    fetchImpl: fakeFetch([
+      bytes('data: {"choices":[{"delta":{"content":"半"}}]}\n\n'),
+      bytes('data: {"error":{"message":"配额用尽"}}\n\n'),
+    ]),
+  })
+
+  await assert.rejects(
+    () => collect(model),
+    (error: unknown) => {
+      assert.ok(error instanceof Error)
+      assert.match(error.message, /配额用尽/)
+      assert.match(error.message, /下一步/)
+      return true
+    },
+  )
+})
+
+test('无法解析的流式数据报错，而不是静默丢弃', async () => {
+  const model = createOpenAIModel({
+    ...options,
+    fetchImpl: fakeFetch([bytes('data: not-json\n\n')]),
+  })
+
+  await assert.rejects(() => collect(model), /无法解析/)
+})
+
+test('长度被截断时结束原因是 length', async () => {
+  const model = createOpenAIModel({
+    ...options,
+    fetchImpl: fakeFetch([
+      bytes('data: {"choices":[{"delta":{"content":"半"},"finish_reason":"length"}]}\n\n'),
+    ]),
+  })
+
+  const chunks = await collect(model)
+
+  assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'length' })
 })
 
 test('取消时以 aborted 结束且不抛错', async () => {
