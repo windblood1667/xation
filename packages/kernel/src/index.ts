@@ -17,3 +17,5 @@ export {
 } from './errors.ts'
 
 export { parseManifest } from './manifest.ts'
+
+export { planOrder } from './plan.ts'
