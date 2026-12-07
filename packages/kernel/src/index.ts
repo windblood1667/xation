@@ -1,1 +1,17 @@
-export const KERNEL_PACKAGE = '@plugagent/kernel'
+export type {
+  Disposable,
+  Kernel,
+  KernelContext,
+  Logger,
+  Manifest,
+  Plugin,
+  PluginState,
+} from './types.ts'
+
+export {
+  ContractError,
+  DependencyError,
+  KernelError,
+  ManifestError,
+  PluginFailure,
+} from './errors.ts'
