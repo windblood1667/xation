@@ -1,5 +1,5 @@
 import { parseSseEvents } from './sse.ts'
-import type { ChatModel, ModelChunk, ModelRequest } from './types.ts'
+import type { ChatMessage, ChatModel, ModelChunk, ModelRequest, ToolCall } from './types.ts'
 
 export interface ModelOptions {
   readonly baseUrl: string
@@ -34,10 +34,19 @@ export class ModelRequestError extends ModelError {
   }
 }
 
+interface ToolDelta {
+  readonly index: number
+  readonly id: string | undefined
+  readonly name: string | undefined
+  readonly arguments: string | undefined
+}
+
 interface InterpretedEvent {
   readonly finished: boolean
   readonly text: string | undefined
   readonly truncated: boolean
+  readonly finishReason: string | undefined
+  readonly toolDeltas: readonly ToolDelta[]
 }
 
 function missingFields(options: ModelOptions): string[] {
@@ -67,9 +76,30 @@ function describe(error: unknown): string {
   return error instanceof Error ? String(error) : '未知原因'
 }
 
+function toolDeltasOf(choice: Record<string, unknown>): ToolDelta[] {
+  const delta = choice['delta']
+  if (!isRecord(delta)) return []
+
+  const calls = delta['tool_calls']
+  if (!Array.isArray(calls)) return []
+
+  const deltas: ToolDelta[] = []
+  for (const raw of calls) {
+    if (!isRecord(raw)) continue
+    const index = typeof raw['index'] === 'number' ? raw['index'] : 0
+    const callId = typeof raw['id'] === 'string' ? raw['id'] : undefined
+    const fn = raw['function']
+    const name = isRecord(fn) && typeof fn['name'] === 'string' ? fn['name'] : undefined
+    const args = isRecord(fn) && typeof fn['arguments'] === 'string' ? fn['arguments'] : undefined
+    deltas.push({ index, id: callId, name, arguments: args })
+  }
+
+  return deltas
+}
+
 function interpretEvent(event: string): InterpretedEvent {
   if (event === '[DONE]') {
-    return { finished: true, text: undefined, truncated: false }
+    return { finished: true, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
   }
 
   let parsed: unknown
@@ -82,7 +112,7 @@ function interpretEvent(event: string): InterpretedEvent {
   }
 
   if (!isRecord(parsed)) {
-    return { finished: false, text: undefined, truncated: false }
+    return { finished: false, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
   }
 
   if ('error' in parsed) {
@@ -94,22 +124,46 @@ function interpretEvent(event: string): InterpretedEvent {
 
   const choices = parsed['choices']
   if (!Array.isArray(choices) || choices.length === 0) {
-    return { finished: false, text: undefined, truncated: false }
+    return { finished: false, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
   }
 
   const choice = choices[0]
   if (!isRecord(choice)) {
-    return { finished: false, text: undefined, truncated: false }
+    return { finished: false, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
   }
 
   const delta = choice['delta']
   const content = isRecord(delta) ? delta['content'] : undefined
+  const finishReason = typeof choice['finish_reason'] === 'string' ? choice['finish_reason'] : undefined
 
   return {
     finished: false,
     text: typeof content === 'string' ? content : undefined,
-    truncated: choice['finish_reason'] === 'length',
+    truncated: finishReason === 'length',
+    finishReason,
+    toolDeltas: toolDeltasOf(choice),
   }
+}
+
+function requestBody(request: ModelRequest, model: string): string {
+  return JSON.stringify({
+    model,
+    messages: request.messages,
+    stream: true,
+    ...(request.tools === undefined || request.tools.length === 0
+      ? {}
+      : {
+          tools: request.tools.map((tool) => ({
+            type: 'function',
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters,
+            },
+          })),
+          tool_choice: 'auto',
+        }),
+  })
 }
 
 export function createModel(options: ModelOptions): ChatModel {
@@ -138,11 +192,7 @@ export function createModel(options: ModelOptions): ChatModel {
           'content-type': 'application/json',
           authorization: `Bearer ${options.apiKey}`,
         },
-        body: JSON.stringify({
-          model: options.model,
-          messages: request.messages,
-          stream: true,
-        }),
+        body: requestBody(request, options.model),
         signal: controller.signal,
       })
 
@@ -160,6 +210,7 @@ export function createModel(options: ModelOptions): ChatModel {
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       const texts: string[] = []
+      const toolCalls = new Map<number, { id: string; name: string; args: string }>()
       let buffer = ''
       let finished = false
       let truncated = false
@@ -173,6 +224,15 @@ export function createModel(options: ModelOptions): ChatModel {
           }
           if (interpreted.text !== undefined) texts.push(interpreted.text)
           if (interpreted.truncated) truncated = true
+
+          for (const delta of interpreted.toolDeltas) {
+            const current = toolCalls.get(delta.index) ?? { id: '', name: '', args: '' }
+            toolCalls.set(delta.index, {
+              id: delta.id ?? current.id,
+              name: delta.name ?? current.name,
+              args: current.args + (delta.arguments ?? ''),
+            })
+          }
         }
       }
 
@@ -212,13 +272,42 @@ export function createModel(options: ModelOptions): ChatModel {
         yield { type: 'text', text }
       }
 
+      const calls: ToolCall[] = []
+      for (const index of [...toolCalls.keys()].sort((left, right) => left - right)) {
+        const entry = toolCalls.get(index)
+        if (entry === undefined || entry.name.length === 0) continue
+
+        let args: unknown = {}
+        if (entry.args.length > 0) {
+          try {
+            args = JSON.parse(entry.args)
+          } catch {
+            throw new ModelRequestError(
+              `工具参数不是合法 JSON：${entry.args.slice(0, 120)}。下一步：检查模型输出或换一个模型`,
+            )
+          }
+        }
+
+        calls.push({ id: entry.id.length > 0 ? entry.id : `call-${index}`, name: entry.name, args })
+      }
+
+      for (const call of calls) {
+        yield { type: 'tool_call', call }
+      }
+
       if (finished) {
         await reader.cancel().catch(() => undefined)
       }
 
       yield {
         type: 'done',
-        reason: streamOptions.signal.aborted ? 'aborted' : truncated ? 'length' : 'stop',
+        reason: streamOptions.signal.aborted
+          ? 'aborted'
+          : truncated
+            ? 'length'
+            : calls.length > 0
+              ? 'tool_calls'
+              : 'stop',
       }
     } catch (error) {
       if (streamOptions.signal.aborted) {

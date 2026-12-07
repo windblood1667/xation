@@ -6,3 +6,4 @@ dist/
 .spike/
 .toolchain/
 /kernel/xation
+dist/

@@ -1,0 +1,114 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { Client } from '../../../sdk/src/index.ts'
+import type { ModelChunk, ModelRequest } from '../../../plugins-official/model-openai/types.ts'
+import { createTurn } from '../loop.ts'
+
+function fakeModel(script: (request: ModelRequest) => ModelChunk[]): Client {
+  return {
+    async call() {
+      throw new Error('not used')
+    },
+    stream(_method: string, payload?: unknown) {
+      const chunks = script(payload as ModelRequest)
+      return {
+        async *[Symbol.asyncIterator]() {
+          for (const chunk of chunks) yield chunk
+        },
+      }
+    },
+    close() {},
+  }
+}
+
+function fakeTools(executions: unknown[], output = 'FILE'): Client {
+  return {
+    async call(method: string, payload?: unknown) {
+      if (method === 'list') {
+        return [
+          { name: 'read', kind: 'read', description: '读', parameters: {} },
+          { name: 'write', kind: 'edit', description: '写', parameters: {} },
+        ]
+      }
+      executions.push(payload)
+      return output
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+async function collect(iterator: AsyncIterable<unknown>): Promise<unknown[]> {
+  const events: unknown[] = []
+  for await (const event of iterator) events.push(event)
+  return events
+}
+
+test('模型调用工具后，结果被喂回去继续生成', async () => {
+  const executions: unknown[] = []
+  const model = fakeModel((request) => {
+    const toolMessages = request.messages.filter((message) => message.role === 'tool')
+    if (toolMessages.length === 0) {
+      return [
+        { type: 'tool_call', call: { id: 'c1', name: 'read', args: { path: 'a.txt' } } },
+        { type: 'done', reason: 'tool_calls' },
+      ]
+    }
+    return [
+      { type: 'text', text: '内容是：FILE' },
+      { type: 'done', reason: 'stop' },
+    ]
+  })
+
+  const turn = createTurn(model, fakeTools(executions))
+  const events = await collect(turn({ text: '读 a.txt' }, { signal: new AbortController().signal }))
+
+  assert.deepEqual(executions, [{ name: 'read', args: { path: 'a.txt' } }])
+  assert.ok(events.some((event) => (event as { type?: string }).type === 'tool'))
+  assert.ok(
+    events.some((event) => (event as { type?: string; text?: string }).text === '内容是：FILE'),
+  )
+})
+
+test('没有修改权限时，写工具不会被真的执行', async () => {
+  const executions: unknown[] = []
+  const model = fakeModel((request) => {
+    const toolMessages = request.messages.filter((message) => message.role === 'tool')
+    if (toolMessages.length > 0) return [{ type: 'text', text: '好' }, { type: 'done', reason: 'stop' }]
+    return [
+      { type: 'tool_call', call: { id: 'c1', name: 'write', args: { path: 'x.txt', content: 'hi' } } },
+      { type: 'done', reason: 'tool_calls' },
+    ]
+  })
+
+  const turn = createTurn(model, fakeTools(executions))
+  const events = await collect(
+    turn({ text: '写文件', allowEdits: false }, { signal: new AbortController().signal }),
+  )
+
+  assert.deepEqual(executions, [])
+  const denied = events.find(
+    (event) => (event as { type?: string }).type === 'tool',
+  ) as { output?: string }
+  assert.match(String(denied.output), /拒绝/)
+})
+
+test('允许修改时，写工具被真的执行', async () => {
+  const executions: unknown[] = []
+  const model = fakeModel((request) => {
+    const toolMessages = request.messages.filter((message) => message.role === 'tool')
+    if (toolMessages.length > 0) return [{ type: 'text', text: '好' }, { type: 'done', reason: 'stop' }]
+    return [
+      { type: 'tool_call', call: { id: 'c1', name: 'write', args: { path: 'x.txt', content: 'hi' } } },
+      { type: 'done', reason: 'tool_calls' },
+    ]
+  })
+
+  const turn = createTurn(model, fakeTools(executions))
+  await collect(turn({ text: '写文件', allowEdits: true }, { signal: new AbortController().signal }))
+
+  assert.deepEqual(executions, [{ name: 'write', args: { path: 'x.txt', content: 'hi' } }])
+})

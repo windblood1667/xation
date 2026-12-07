@@ -13,6 +13,7 @@ const stages: readonly Stage[] = [
     command: 'node --test tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
   },
   { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
+  { name: 'smoke:dist', command: 'sh tools/smoke-dist.sh' },
 ]
 
 let failed = false
@@ -30,7 +31,7 @@ for (const stage of stages) {
   console.error(`  修复建议：先单独运行 \`${stage.command}\` 看第一条失败信息。`)
 }
 
-console.log(`已实现 ${stages.length} / 4 阶段（本 MVP）`)
+console.log(`已实现 ${stages.length} 阶段（本 MVP）`)
 console.log('距 v0.1 发布门禁还差 11 个阶段：契约一致性、换装、故障注入、安全、打包、文档、守卫自测等')
 
 if (failed) {

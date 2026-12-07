@@ -48,13 +48,22 @@ async function runTool(name: string, args: Record<string, unknown>): Promise<str
 async function turn(
   text: string,
   onText: (chunk: string) => void,
+  onTool?: (name: string, output: string) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
+  const editable = mode === 'acceptEdits' || mode === 'auto'
 
-  for await (const event of loop.stream('turn', { text }, options)) {
-    const chunk = event as { readonly type?: string; readonly text?: string }
+  for await (const event of loop.stream('turn', { text, allowEdits: editable }, options)) {
+    const chunk = event as {
+      readonly type?: string
+      readonly text?: string
+      readonly name?: string
+      readonly output?: string
+    }
+
     if (chunk.type === 'text') onText(chunk.text ?? '')
+    if (chunk.type === 'tool') onTool?.(chunk.name ?? '', chunk.output ?? '')
   }
 }
 
@@ -192,6 +201,7 @@ function runInteractive(): void {
       await turn(
         text,
         (chunk) => set({ type: 'assistant.delta', id, text: chunk }),
+        (name, output) => set({ type: 'tool', text: `${name}：${output.slice(0, 120)}` }),
         controller.signal,
       )
       set({ type: 'assistant.end', id })

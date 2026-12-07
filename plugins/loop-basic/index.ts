@@ -1,24 +1,19 @@
 import { serve } from '../../sdk/src/index.ts'
-import type { Client } from '../../sdk/src/index.ts'
+import { createTurn } from './loop.ts'
 
-let model: Client
+let turn: ReturnType<typeof createTurn> | undefined
 
 const runtime = await serve({
   name: 'loop-basic',
   version: '0.0.1',
   provides: { 'chat-loop': '1.0.0' },
-  requires: { 'chat-model': '^1.0.0' },
+  requires: { 'chat-model': '^1.0.0', tool: '^1.0.0' },
   methods: {
-    async *turn(payload, context) {
-      const { text } = payload as { text: string }
-      const request = { messages: [{ role: 'user', content: text }] }
-
-      for await (const chunk of model.stream('stream', request, { signal: context.signal })) {
-        if (context.signal.aborted) return
-        yield chunk
-      }
+    turn: (payload, context) => {
+      if (turn === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      return turn(payload as { text: string; allowEdits?: boolean }, context)
     },
   },
 })
 
-model = runtime.client('chat-model')
+turn = createTurn(runtime.client('chat-model'), runtime.client('tool'))

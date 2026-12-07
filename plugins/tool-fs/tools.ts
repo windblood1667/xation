@@ -9,6 +9,7 @@ export interface ToolDescriptor {
   readonly name: string
   readonly kind: ToolKind
   readonly description: string
+  readonly parameters: Record<string, unknown>
 }
 
 export interface ToolCall {
@@ -49,9 +50,38 @@ export function createTools(workspaceInput: string): Tools {
   return {
     list() {
       return [
-        { name: 'read', kind: 'read', description: '读取工作目录内的文件' },
-        { name: 'write', kind: 'edit', description: '写入工作目录内的文件' },
-        { name: 'list', kind: 'read', description: '列出目录内容' },
+        {
+          name: 'read',
+          kind: 'read',
+          description: '读取工作目录内的文件',
+          parameters: {
+            type: 'object',
+            properties: { path: { type: 'string', description: '相对工作目录的文件路径' } },
+            required: ['path'],
+          },
+        },
+        {
+          name: 'write',
+          kind: 'edit',
+          description: '写入工作目录内的文件',
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: '相对工作目录的文件路径' },
+              content: { type: 'string', description: '要写入的完整内容' },
+            },
+            required: ['path', 'content'],
+          },
+        },
+        {
+          name: 'list',
+          kind: 'read',
+          description: '列出目录内容',
+          parameters: {
+            type: 'object',
+            properties: { path: { type: 'string', description: '相对工作目录的目录路径，默认当前目录' } },
+          },
+        },
       ]
     },
 

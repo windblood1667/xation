@@ -4,13 +4,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
-		usage()
+		runBoot("", "", "")
+		return
 	}
 
 	switch args[0] {
@@ -67,6 +69,14 @@ func runPlan(root string) {
 }
 
 func runBoot(runtime, console, root string) {
+	if runtime == "" {
+		runtime = defaultRuntime()
+	}
+
+	if root == "" {
+		root = defaultPluginsDir()
+	}
+
 	plugins, err := LoadPlugins(root)
 	if err != nil {
 		fail(err)
@@ -75,6 +85,10 @@ func runBoot(runtime, console, root string) {
 	order, err := PlanOrder(plugins)
 	if err != nil {
 		fail(err)
+	}
+
+	if console == "" {
+		console = defaultConsole(plugins)
 	}
 
 	supervisor := NewSupervisor(DefaultLauncher(runtime), 5*time.Second, os.Stderr)
@@ -99,6 +113,50 @@ func runBoot(runtime, console, root string) {
 
 	supervisor.Shutdown()
 	fmt.Println("已全部退出")
+}
+
+func executableDir() string {
+	executable, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	return filepath.Dir(executable)
+}
+
+func defaultRuntime() string {
+	name := "node"
+	if runtime.GOOS == "windows" {
+		name = "node.exe"
+	}
+
+	candidate := filepath.Join(executableDir(), "data", "runtime", name)
+	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		return candidate
+	}
+
+	return "node"
+}
+
+func defaultPluginsDir() string {
+	candidate := filepath.Join(executableDir(), "plugins")
+	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+		return candidate
+	}
+	return "plugins"
+}
+
+func defaultConsole(plugins []*Plugin) string {
+	found := ""
+	for _, plugin := range plugins {
+		if _, provides := plugin.Manifest.Provides["channel"]; !provides {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = plugin.Manifest.Name
+	}
+	return found
 }
 
 func LoadPlugins(root string) ([]*Plugin, error) {

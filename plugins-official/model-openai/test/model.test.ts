@@ -224,3 +224,39 @@ test('取消时以 aborted 结束且不抛错', async () => {
   assert.equal(textOf(chunks), '你')
   assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'aborted' })
 })
+
+test('解析工具调用，并把分片参数拼起来', async () => {
+  const event = (payload: unknown): Uint8Array => bytes(`data: ${JSON.stringify(payload)}\n\n`)
+
+  const model = createModel({
+    ...options,
+    fetchImpl: fakeFetch([
+      event({
+        choices: [
+          {
+            delta: {
+              tool_calls: [{ index: 0, id: 'c1', function: { name: 'read', arguments: '{"pa' } }],
+            },
+          },
+        ],
+      }),
+      event({
+        choices: [
+          {
+            delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"a.txt"}' } }] },
+            finish_reason: 'tool_calls',
+          },
+        ],
+      }),
+      bytes('data: [DONE]\n\n'),
+    ]),
+  })
+
+  const chunks = await collect(model)
+  const call = chunks.find(
+    (chunk): chunk is Extract<ModelChunk, { type: 'tool_call' }> => chunk.type === 'tool_call',
+  )
+
+  assert.deepEqual(call?.call, { id: 'c1', name: 'read', args: { path: 'a.txt' } })
+  assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'tool_calls' })
+})
