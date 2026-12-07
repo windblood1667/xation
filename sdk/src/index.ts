@@ -152,6 +152,7 @@ function handleConnection(
 
           if (isAsyncIterable(result)) {
             for await (const chunk of result) {
+              if (controller.signal.aborted) break
               writeFrame(socket, { type: 'stream', id, payload: chunk })
             }
             writeFrame(socket, { type: 'end', id })

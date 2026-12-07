@@ -7,7 +7,13 @@ const runtime = await serve({
   name: 'loop-basic',
   version: '0.0.1',
   provides: { 'chat-loop': '1.0.0' },
-  requires: { 'chat-model': '^1.0.0', tool: '^1.0.0', policy: '^1.0.0', session: '^1.0.0' },
+  requires: {
+    'chat-model': '^1.0.0',
+    tool: '^1.0.0',
+    policy: '^1.0.0',
+    session: '^1.0.0',
+    events: '^1.0.0',
+  },
   methods: {
     turn: (payload, context) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
@@ -25,4 +31,5 @@ loop = createTurn(
   runtime.client('tool'),
   runtime.client('policy'),
   runtime.client('session'),
+  runtime.client('events'),
 )

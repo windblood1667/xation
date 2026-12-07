@@ -23,7 +23,13 @@ interface ToolInfo {
 
 const MAX_STEPS = 8
 
-export function createTurn(model: Client, tools: Client, policy: Client, session: Client) {
+export function createTurn(
+  model: Client,
+  tools: Client,
+  policy: Client,
+  session: Client,
+  events: Client,
+) {
   const transcript: ChatMessage[] = []
   let sessionId: string | null = null
   let resumed = false
@@ -130,6 +136,16 @@ export function createTurn(model: Client, tools: Client, policy: Client, session
 
       for (const call of calls) {
         const info = list.find((tool) => tool.name === call.name)
+        const startedAt = Date.now()
+
+        try {
+          await events.call('publish', {
+            topic: 'tool.before',
+            payload: { name: call.name, kind: info?.kind ?? 'unknown' },
+          })
+        } catch {
+          // 事件发不出去不该阻断工具执行
+        }
 
         let output: string
         if (info === undefined) {
@@ -150,6 +166,19 @@ export function createTurn(model: Client, tools: Client, policy: Client, session
               output = `工具执行失败：${error instanceof Error ? error.message : String(error)}`
             }
           }
+        }
+
+        try {
+          await events.call('publish', {
+            topic: 'tool.after',
+            payload: {
+              name: call.name,
+              output: output.slice(0, 200),
+              ms: Date.now() - startedAt,
+            },
+          })
+        } catch {
+          // 同上：诊断断线不影响主流程
         }
 
         yield { type: 'tool', name: call.name, output }

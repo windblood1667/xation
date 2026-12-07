@@ -47,6 +47,7 @@ let tools: Client
 let policy: Client
 let host: Client
 let setup: Client
+let diagnostics: Client
 let mode = 'unknown'
 
 const runtime = await serve({
@@ -59,6 +60,7 @@ const runtime = await serve({
     policy: '^1.0.0',
     host: '^1.0.0',
     setup: '^1.0.0',
+    diagnostics: '^1.0.0',
   },
   methods: {},
 })
@@ -68,6 +70,7 @@ tools = runtime.client('tool')
 policy = runtime.client('policy')
 host = runtime.client('host')
 setup = runtime.client('setup')
+diagnostics = runtime.client('diagnostics')
 mode = String(await policy.call('getMode', {}))
 const startPlugins = await pluginLines()
 
@@ -166,6 +169,15 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
     case '/plugins':
       return (await pluginDetails()).join('\n')
+
+    case '/events': {
+      const recent = (await diagnostics.call('recent', { limit: 10 })) as Array<{
+        topic: string
+        at: number
+      }>
+      if (recent.length === 0) return '还没有工具事件'
+      return recent.map((event) => `${new Date(event.at).toISOString()}  ${event.topic}`).join('\n')
+    }
 
     case '/session': {
       const info = (await loop.call('sessionInfo', {})) as {

@@ -1,0 +1,69 @@
+export interface Event {
+  readonly topic: string
+  readonly payload: unknown
+  readonly at: number
+}
+
+interface Subscriber {
+  readonly topics: readonly string[]
+  readonly queue: Event[]
+  wake: (() => void) | null
+}
+
+function matches(pattern: string, topic: string): boolean {
+  if (pattern === '*') return true
+  if (pattern.endsWith('.*')) return topic.startsWith(pattern.slice(0, -1))
+  return pattern === topic
+}
+
+export function createBus() {
+  const subscribers = new Set<Subscriber>()
+
+  return {
+    publish(input: { topic: string; payload?: unknown }): { delivered: number } {
+      const event: Event = {
+        topic: input.topic,
+        payload: input.payload ?? null,
+        at: Date.now(),
+      }
+
+      let delivered = 0
+      for (const subscriber of subscribers) {
+        if (!subscriber.topics.some((pattern) => matches(pattern, event.topic))) continue
+        subscriber.queue.push(event)
+        delivered += 1
+        const wake = subscriber.wake
+        subscriber.wake = null
+        wake?.()
+      }
+
+      return { delivered }
+    },
+
+    async *subscribe(input: { topics?: readonly string[] }): AsyncIterable<Event> {
+      const subscriber: Subscriber = {
+        topics: input.topics ?? ['*'],
+        queue: [],
+        wake: null,
+      }
+      subscribers.add(subscriber)
+
+      try {
+        for (;;) {
+          if (subscriber.queue.length === 0) {
+            await new Promise<void>((resolve) => {
+              subscriber.wake = resolve
+            })
+          }
+
+          while (subscriber.queue.length > 0) {
+            const next = subscriber.queue.shift()
+            if (next !== undefined) yield next
+          }
+        }
+      } finally {
+        subscribers.delete(subscriber)
+      }
+    },
+  }
+}
