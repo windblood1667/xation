@@ -84,7 +84,9 @@ dist/xation/xation            # 直接跑：内核、运行时、插件都在这
 
 发行目录里 `xation` 是内核本体，`data/runtime` 是给插件用的运行时，`plugins/` 是全部插件。复制即安装，删除即卸载。
 
-`build-dist-all.sh` 会下载对应平台的 Node 运行时，产出 `dist/xation-win`（PE32+ x64）和 `dist/xation-linux`（ELF x64）。**这两份在这台 macOS 上只验证了产物格式与目录结构，没有实际运行过。**
+`build-dist-all.sh` 会下载对应平台的 Node 运行时，产出 `dist/xation-win`（PE32+ x64）和 `dist/xation-linux`（ELF x64）。这两份只验证了产物格式与目录结构；Windows / Linux 的实机运行需要对应系统。
+
+macOS 构建会自动做 **ad-hoc 签名**（`codesign -s -`），不需要 Apple 开发者账号，本机可直接运行；如果分发给别人下载，首次打开需要右键打开，或 `xattr -dr com.apple.quarantine`。
 
 ## 结构
 

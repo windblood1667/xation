@@ -36,6 +36,11 @@ prepare "$OUT"
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation" .
 cp "$(command -v node)" "$OUT/data/runtime/node"
 chmod +x "$OUT/data/runtime/node"
+
+if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
+  codesign --force --sign - "$OUT/xation"
+fi
+
 printf '已生成 %s\n' "$OUT"
 
 # Windows

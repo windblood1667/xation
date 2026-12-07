@@ -32,6 +32,15 @@ check() {
 }
 
 check xation xation node
+
+if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1 && [ -f "$DIST/xation/xation" ]; then
+  if codesign --verify "$DIST/xation/xation" >/dev/null 2>&1; then
+    printf '✓ 本机发行版已签名（ad-hoc）\n'
+  else
+    printf '✗ 本机发行版签名无效\n' >&2
+    failures=$((failures + 1))
+  fi
+fi
 check xation-win xation.exe node.exe
 check xation-linux xation node
 
