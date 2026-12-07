@@ -141,13 +141,19 @@ func runBoot(runtime, console, root string) {
 		fail(err)
 	}
 
-	for _, plugin := range order {
-		state := supervisor.StateOf(plugin.Manifest.Name)
-		mark := "✗"
-		if state == StateActive {
-			mark = "✓"
+	// 控制台插件只有在真正接管终端时才独占屏幕；管道模式下仍要输出启动摘要，
+	// 否则脚本与冒烟测试拿不到插件状态和退出信息。
+	ownsTerminal := console != "" && stdoutIsTerminal()
+
+	if !ownsTerminal {
+		for _, plugin := range order {
+			state := supervisor.StateOf(plugin.Manifest.Name)
+			mark := "✗"
+			if state == StateActive {
+				mark = "✓"
+			}
+			fmt.Printf("%s %s@%s（%s）\n", mark, plugin.Manifest.Name, plugin.Manifest.Version, state)
 		}
-		fmt.Printf("%s %s@%s（%s）\n", mark, plugin.Manifest.Name, plugin.Manifest.Version, state)
 	}
 
 	if console != "" {
@@ -155,11 +161,20 @@ func runBoot(runtime, console, root string) {
 	}
 
 	supervisor.Shutdown()
-	fmt.Println("已全部退出")
+	if !ownsTerminal {
+		fmt.Println("已全部退出")
+	}
 }
 
-func executableDir() string {
-	executable, err := os.Executable()
+func stdoutIsTerminal() bool {
+	info, err := os.Stdout.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
+}
+
+func executableDir() string {	executable, err := os.Executable()
 	if err != nil {
 		return "."
 	}
