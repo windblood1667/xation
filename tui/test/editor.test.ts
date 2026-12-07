@@ -53,3 +53,23 @@ test('中文字符按整字解析', () => {
     { type: 'text', text: '好' },
   ])
 })
+
+test('cursor-aware editing inserts and deletes at the cursor', () => {
+  let editor = createEditor()
+  editor = applyKey(editor, { type: 'text', text: 'a' }).editor
+  editor = applyKey(editor, { type: 'text', text: 'c' }).editor
+  editor = applyKey(editor, { type: 'left' }).editor
+  editor = applyKey(editor, { type: 'text', text: 'b' }).editor
+
+  assert.equal(editor.text, 'abc')
+  assert.equal(editor.cursor, 2)
+
+  editor = applyKey(editor, { type: 'backspace' }).editor
+  assert.equal(editor.text, 'ac')
+
+  editor = applyKey(editor, { type: 'home' }).editor
+  assert.equal(editor.cursor, 0)
+
+  editor = applyKey(editor, { type: 'delete' }).editor
+  assert.equal(editor.text, 'c')
+})

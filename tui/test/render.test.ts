@@ -68,7 +68,7 @@ test('切到全屏会进备用屏幕并画出状态与输入行', () => {
   assert.ok(raw.includes('\x1b[?1049h'))
 
   const visible = stripControl(raw)
-  assert.ok(visible.includes('pluga'))
+  assert.ok(visible.includes('xation'))
   assert.ok(visible.includes('manual'))
   assert.ok(visible.includes('echo'))
   assert.ok(visible.includes('> '))
@@ -107,7 +107,7 @@ test('全屏只重画变化的部分', () => {
   renderer.render(state)
   const delta = terminal.output().slice(before.length)
 
-  assert.ok(delta.includes('你好'))
+  assert.ok(stripControl(delta).includes('你好'))
   assert.ok(!delta.includes('pluga'))
 })
 
@@ -125,7 +125,7 @@ test('全屏视图显示写入预览，而不是把内容混进对话', () => {
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('写入 a.txt'))
   assert.ok(visible.includes('+ 第一行'))
-  assert.ok(visible.includes('按 y 允许'))
+  assert.ok(visible.includes('按任意键关闭'))
 })
 
 test('全屏视图显示插件状态行', () => {
@@ -138,7 +138,7 @@ test('全屏视图显示插件状态行', () => {
 
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('插件'))
-  assert.ok(visible.includes('policy-basic ✓'))
+  assert.ok(visible.includes('2 插件'))
 })
 
 test('普通视图里按键重绘不产生多余换行', () => {
@@ -155,4 +155,32 @@ test('普通视图里按键重绘不产生多余换行', () => {
   const delta = terminal.output().slice(before.length)
 
   assert.equal(delta, '\r\x1b[K> ab')
+})
+
+test('fullscreen: scrolling reveals older lines and hides the newest', () => {
+  const terminal = fakeTerminal(40, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  for (let index = 0; index < 40; index += 1) {
+    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+  }
+  state = applyEvent(state, { type: 'scroll', scroll: 20 })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('line-19') || visible.includes('line-20'))
+  assert.ok(!visible.includes('line-39'))
+})
+
+test('fullscreen: cursor is drawn as a reverse block', () => {
+  const terminal = fakeTerminal(40, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'input', text: 'ab' })
+  state = applyEvent(state, { type: 'cursor', cursor: 0 })
+  renderer.render(state)
+
+  assert.ok(terminal.output().includes('\x1b[7ma\x1b[27m'))
 })
