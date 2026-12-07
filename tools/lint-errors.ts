@@ -56,14 +56,16 @@ for (const target of TARGETS) {
       }
     }
 
-    source.split('\n').forEach((line, index) => {
-      if (!line.includes('throw new Error(')) return
-      if (line.includes('下一步')) return
+    for (const match of source.matchAll(/throw\s+new\s+Error\(/g)) {
+      const start = match.index ?? 0
+      const window = source.slice(start, start + 240)
+      if (window.includes('下一步')) continue
 
+      const line = source.slice(0, start).split('\n').length
       failures += 1
-      console.error(`✗ 裸错误信息缺下一步 ${path.relative(root, file)}:${index + 1}`)
+      console.error(`✗ 裸错误信息缺下一步 ${path.relative(root, file)}:${line}`)
       console.error('  修复建议：写成「谁失败、失败什么、下一步怎么办」，或用具名错误类型')
-    })
+    }
   }
 }
 
