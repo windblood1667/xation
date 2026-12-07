@@ -5,6 +5,7 @@ import type { Client } from '../../sdk/src/index.ts'
 import {
   applyEvent,
   applyKey,
+  colorEnabled,
   createEditor,
   createRenderer,
   initialState,
@@ -232,6 +233,7 @@ if (process.stdin.isTTY) {
 
 function runInteractive(): void {
   let state = applyEvent(initialState(readMode()), { type: 'status', status: { mode } })
+  state = applyEvent(state, { type: 'cwd', text: process.cwd() })
   state = applyEvent(state, { type: 'plugins', plugins: startPlugins })
 
   let editor = createEditor()
@@ -255,7 +257,7 @@ function runInteractive(): void {
     },
   }
 
-  const renderer: Renderer = createRenderer(terminal)
+  const renderer: Renderer = createRenderer(terminal, { color: colorEnabled() })
 
   function set(event: ViewEvent): void {
     if (

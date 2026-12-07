@@ -43,8 +43,8 @@ test('普通视图只追加新增文字，重复渲染不会写两遍', () => {
   const output = stripControl(terminal.output())
   const occurrences = output.split('你好').length - 1
   assert.equal(occurrences, 2)
-  assert.ok(output.includes('你› 你好'))
-  assert.ok(output.includes('ai› 你好'))
+  assert.ok(output.includes('❯ 你好'))
+  assert.ok(output.includes('✻ 你好'))
 })
 
 test('中文按两列宽换行', () => {
@@ -72,8 +72,8 @@ test('切到全屏会进备用屏幕并画出状态与输入行', () => {
   assert.ok(visible.includes('manual'))
   assert.ok(visible.includes('echo'))
   assert.ok(visible.includes('> '))
-  assert.ok(visible.includes('你› 你好'))
-  assert.ok(visible.includes('ai› 在的'))
+  assert.ok(visible.includes('❯ 你好'))
+  assert.ok(visible.includes('✻ 在的'))
 })
 
 test('切回普通视图会离开备用屏幕并把历史重新打印', () => {
@@ -90,7 +90,7 @@ test('切回普通视图会离开备用屏幕并把历史重新打印', () => {
 
   const raw = terminal.output()
   assert.ok(raw.includes('\x1b[?1049l'))
-  assert.ok(stripControl(raw).includes('你› 第一句'))
+  assert.ok(stripControl(raw).includes('❯ 第一句'))
 })
 
 test('全屏只重画变化的部分', () => {
@@ -154,7 +154,8 @@ test('普通视图里按键重绘不产生多余换行', () => {
   renderer.render(state)
   const delta = terminal.output().slice(before.length)
 
-  assert.equal(delta, '\r\x1b[K> ab')
+  assert.ok(!delta.includes('\n'))
+  assert.ok(stripControl(delta).includes('> ab'))
 })
 
 test('fullscreen: scrolling reveals older lines and hides the newest', () => {
@@ -182,5 +183,23 @@ test('fullscreen: cursor is drawn as a reverse block', () => {
   state = applyEvent(state, { type: 'cursor', cursor: 0 })
   renderer.render(state)
 
-  assert.ok(terminal.output().includes('\x1b[7ma\x1b[27m'))
+  assert.ok(terminal.output().includes('\x1b[7ma'))
+})
+
+test('fullscreen: welcome box appears when there are no messages', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+  renderer.render(initialState('fullscreen'))
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('xation'))
+  assert.ok(visible.includes('模型'))
+})
+
+test('fullscreen: accent color is emitted when color is enabled', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, { color: true })
+  renderer.render(initialState('fullscreen'))
+
+  assert.ok(terminal.output().includes('\x1b[38;5;209m'))
 })

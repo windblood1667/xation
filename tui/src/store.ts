@@ -31,6 +31,7 @@ export interface ViewState {
   readonly notice: string | null
   readonly modal: ViewModal | null
   readonly plugins: readonly string[]
+  readonly cwd: string
 }
 
 export type ViewEvent =
@@ -48,6 +49,7 @@ export type ViewEvent =
   | { readonly type: 'busy'; readonly busy: boolean }
   | { readonly type: 'modal'; readonly modal: ViewModal | null }
   | { readonly type: 'plugins'; readonly plugins: readonly string[] }
+  | { readonly type: 'cwd'; readonly text: string }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -62,6 +64,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     notice: null,
     modal: null,
     plugins: [],
+    cwd: '',
   }
 }
 
@@ -127,5 +130,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, modal: event.modal }
     case 'plugins':
       return { ...state, plugins: event.plugins }
+    case 'cwd':
+      return { ...state, cwd: event.text }
   }
 }
