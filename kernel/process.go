@@ -40,6 +40,8 @@ type runningProcess struct {
 	manifest *Manifest
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
+	listen   string
+	token    string
 	state    PluginState
 	exitErr  error
 	exited   chan struct{}
@@ -117,11 +119,7 @@ func startProcess(plugin *Plugin, launcher Launcher, handshakeTimeout time.Durat
 		return nil, err
 	}
 
-	if err := WriteMessage(stdin, Message{Type: "welcome", Protocol: ProtocolVersion}); err != nil {
-		process.stop(2 * time.Second)
-		return nil, fmt.Errorf("插件 %s 无法接收欢迎消息：%v", plugin.Manifest.Name, err)
-	}
-
+	process.listen = hello.Listen
 	process.setState(StateActive)
 	return process, nil
 }

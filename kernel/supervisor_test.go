@@ -33,12 +33,18 @@ func TestHelperProcess(t *testing.T) {
 		name = "impostor"
 	}
 
+	listen := "127.0.0.1:1"
+	if mode == "no-listen" {
+		listen = ""
+	}
+
 	hello := Message{
 		Type:     "hello",
 		Protocol: ProtocolVersion,
 		Name:     name,
 		Version:  version,
 		Provides: provides,
+		Listen:   listen,
 	}
 	if err := WriteMessage(os.Stdout, hello); err != nil {
 		os.Exit(1)

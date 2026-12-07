@@ -19,7 +19,7 @@ go build -o xation .
 ./xation boot --runtime node testdata/node-plugins
 ```
 
-`testdata/node-plugins` 里是两个用 JavaScript 写的假插件，用来证明跨语言握手能通。
+`testdata/node-plugins` 里是两个用 JavaScript 写的假插件：模型插件开一个本地端口，循环插件拿到地址和一次性令牌后**直接连过去**发请求，宿主不在数据路径上。跑起来会看到插件打出的 `ROUTED pong`。
 
 ## 本机注意
 

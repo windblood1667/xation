@@ -12,14 +12,25 @@ const (
 	maxFrameSize    = 16 << 20
 )
 
+type Binding struct {
+	Address string `json:"address"`
+	Token   string `json:"token"`
+}
+
 type Message struct {
-	Type     string            `json:"type"`
-	Protocol int               `json:"protocol,omitempty"`
-	Name     string            `json:"name,omitempty"`
-	Version  string            `json:"version,omitempty"`
-	Provides map[string]string `json:"provides,omitempty"`
-	Requires map[string]string `json:"requires,omitempty"`
-	Reason   string            `json:"reason,omitempty"`
+	Type     string             `json:"type"`
+	Protocol int                `json:"protocol,omitempty"`
+	Name     string             `json:"name,omitempty"`
+	Version  string             `json:"version,omitempty"`
+	Provides map[string]string  `json:"provides,omitempty"`
+	Requires map[string]string  `json:"requires,omitempty"`
+	Listen   string             `json:"listen,omitempty"`
+	Token    string             `json:"token,omitempty"`
+	Bindings map[string]Binding `json:"bindings,omitempty"`
+	ID       string             `json:"id,omitempty"`
+	Method   string             `json:"method,omitempty"`
+	Payload  json.RawMessage    `json:"payload,omitempty"`
+	Reason   string             `json:"reason,omitempty"`
 }
 
 func WriteMessage(w io.Writer, message Message) error {

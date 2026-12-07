@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"io"
 	"sync"
 	"time"
@@ -32,6 +34,14 @@ func (s *Supervisor) Registry() *Registry {
 	return s.registry
 }
 
+func newToken() string {
+	buffer := make([]byte, 16)
+	if _, err := rand.Read(buffer); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(buffer)
+}
+
 func (s *Supervisor) Boot(plugins []*Plugin) error {
 	order, err := PlanOrder(plugins)
 	if err != nil {
@@ -44,6 +54,27 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 	for _, plugin := range order {
 		process, err := startProcess(plugin, s.launcher, s.handshakeTimeout, s.log)
 		if err != nil {
+			s.shutdownLocked()
+			return err
+		}
+
+		process.token = newToken()
+
+		bindings, err := s.bindingsFor(plugin)
+		if err != nil {
+			process.stop(2 * time.Second)
+			s.shutdownLocked()
+			return err
+		}
+
+		welcome := Message{
+			Type:     "welcome",
+			Protocol: ProtocolVersion,
+			Token:    process.token,
+			Bindings: bindings,
+		}
+		if err := WriteMessage(process.stdin, welcome); err != nil {
+			process.stop(2 * time.Second)
 			s.shutdownLocked()
 			return err
 		}
@@ -63,6 +94,33 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 	}
 
 	return nil
+}
+
+func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
+	bindings := make(map[string]Binding, len(plugin.Manifest.Requires))
+
+	for capability, constraint := range plugin.Manifest.Requires {
+		endpoint, err := s.registry.Consume(capability, constraint)
+		if err != nil {
+			return nil, err
+		}
+
+		provider, ok := endpoint.(*runningProcess)
+		if !ok || provider.listen == "" {
+			return nil, &DependencyError{
+				Plugin:     plugin.Manifest.Name,
+				Capability: capability,
+				Reason:     "提供者没有报告监听地址",
+			}
+		}
+
+		bindings[capability] = Binding{
+			Address: provider.listen,
+			Token:   provider.token,
+		}
+	}
+
+	return bindings, nil
 }
 
 func (s *Supervisor) Shutdown() {
