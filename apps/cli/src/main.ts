@@ -17,7 +17,9 @@ async function run(): Promise<number> {
     model: process.env['PLUGAGENT_MODEL'] ?? '',
   })
   const loop = createBasicLoop()
-  const kernel = createKernel()
+  const kernel = createKernel({
+    logger: { info: (text) => console.log(text), warn: (text) => console.warn(text), error: (text) => console.error(text) },
+  })
 
   let currentTurn: AbortController | undefined
   process.on('SIGINT', () => {
