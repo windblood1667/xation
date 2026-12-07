@@ -7,7 +7,11 @@ interface Stage {
 
 const stages: readonly Stage[] = [
   { name: 'typecheck', command: 'node_modules/.bin/tsc -p tsconfig.json --noEmit' },
+  { name: 'lint:code', command: 'node tools/lint-code.ts .' },
+  { name: 'lint:generic', command: 'node tools/lint-generic.ts .' },
+  { name: 'lint:errors', command: 'node tools/lint-errors.ts .' },
   { name: 'test:kernel', command: 'sh tools/go.sh -C kernel test ./...' },
+  { name: 'test:contracts', command: 'node tools/test-contracts.ts' },
   {
     name: 'test:plugins',
     command: 'node --test tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
@@ -19,8 +23,11 @@ const stages: readonly Stage[] = [
       'node --test plugins/tool-fs/test/security.test.ts plugins-official/model-openai/test/security.test.ts',
   },
   { name: 'test:swap', command: 'sh tools/smoke-swap.sh' },
+  { name: 'test:integration', command: 'sh tools/smoke-integration.sh' },
   { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
   { name: 'smoke:dist', command: 'sh tools/smoke-dist.sh' },
+  { name: 'check:docs', command: 'sh tools/check-docs.sh' },
+  { name: 'meta:guards', command: 'sh tools/meta-guards.sh' },
 ]
 
 let failed = false
@@ -39,7 +46,7 @@ for (const stage of stages) {
 }
 
 console.log(`已实现 ${stages.length} 阶段（本 MVP）`)
-console.log('距 v0.1 发布门禁还差 7 个阶段：lint:generic、lint:errors、lint:code、test:contracts、test:integration、check:docs、meta:guards')
+console.log('15 个发布门禁阶段已全部接线')
 
 if (failed) {
   process.exitCode = 1
