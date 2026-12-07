@@ -1,0 +1,6 @@
+{
+  "name": "tool-cmd",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "tool": "1.0.0" }
+}

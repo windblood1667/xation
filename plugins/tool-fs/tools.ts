@@ -3,24 +3,9 @@ import path from 'node:path'
 
 const MAX_READ_BYTES = 200_000
 
-export type ToolKind = 'read' | 'edit' | 'execute' | 'network'
+import type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
 
-export interface ToolDescriptor {
-  readonly name: string
-  readonly kind: ToolKind
-  readonly description: string
-  readonly parameters: Record<string, unknown>
-}
-
-export interface ToolCall {
-  readonly name: string
-  readonly args: Record<string, unknown>
-}
-
-export interface Tools {
-  list(): ToolDescriptor[]
-  call(call: ToolCall): string
-}
+export type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
 
 function inside(workspace: string, target: string): string {
   const absolute = path.resolve(workspace, target)

@@ -24,6 +24,15 @@ await serve({
         return
       }
 
+      if (content.trim() === '执行 pwd') {
+        yield {
+          type: 'tool_call',
+          call: { id: `call-${Date.now()}`, name: 'run', args: { command: 'pwd' } },
+        }
+        yield { type: 'done', reason: 'tool_calls' }
+        return
+      }
+
       const match = /^(?:读|read)\s+(.+)$/.exec(content.trim())
 
       if (match?.[1] !== undefined) {

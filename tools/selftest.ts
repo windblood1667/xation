@@ -27,6 +27,7 @@ const stages: readonly Stage[] = [
   { name: 'test:session', command: 'sh tools/smoke-session.sh' },
   { name: 'test:onboarding', command: 'sh tools/smoke-onboarding.sh' },
   { name: 'test:events', command: 'sh tools/smoke-events.sh' },
+  { name: 'test:tool', command: 'sh tools/smoke-tool.sh' },
   { name: 'test:integration', command: 'sh tools/smoke-integration.sh' },
   { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
   { name: 'smoke:dist', command: 'sh tools/smoke-dist.sh' },
@@ -51,7 +52,7 @@ for (const stage of stages) {
 }
 
 console.log(`已实现 ${stages.length} 阶段（本 MVP）`)
-console.log('20 个阶段已全部接线（15 条发布门禁 + check:policy + check:dist + test:session + test:onboarding + test:events）')
+console.log('21 个阶段已全部接线（15 条发布门禁 + check:policy + check:dist + test:session + test:onboarding + test:events + test:tool）')
 
 if (failed) {
   process.exitCode = 1
