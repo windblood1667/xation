@@ -44,8 +44,8 @@ test('普通视图只追加新增文字，重复渲染不会写两遍', () => {
   const output = stripControl(terminal.output())
   const occurrences = output.split('你好').length - 1
   assert.equal(occurrences, 2)
-  assert.ok(output.includes('❯ 你好'))
-  assert.ok(output.includes('✻ 你好'))
+  assert.ok(output.includes('> 你好'))
+  assert.ok(output.includes('· 你好'))
 })
 
 test('中文按两列宽换行', () => {
@@ -72,8 +72,8 @@ test('切到全屏会进备用屏幕并画出状态与输入行', () => {
   assert.ok(visible.includes('manual'))
   assert.ok(visible.includes('echo'))
   assert.ok(visible.includes('> '))
-  assert.ok(visible.includes('❯ 你好'))
-  assert.ok(visible.includes('✻ 在的'))
+  assert.ok(visible.includes('> 你好'))
+  assert.ok(visible.includes('· 在的'))
 })
 
 test('切回普通视图会离开备用屏幕并把历史重新打印', () => {
@@ -90,7 +90,7 @@ test('切回普通视图会离开备用屏幕并把历史重新打印', () => {
 
   const raw = terminal.output()
   assert.ok(raw.includes('\x1b[?1049l'))
-  assert.ok(stripControl(raw).includes('❯ 第一句'))
+  assert.ok(stripControl(raw).includes('> 第一句'))
 })
 
 test('全屏只重画变化的部分', () => {
@@ -247,7 +247,7 @@ test('fullscreen: finished turn appends a worked summary line', () => {
   renderer.render(state)
 
   const visible = stripControl(terminal.output())
-  assert.ok(visible.includes('✻ Worked for 3m 4s, took 3465 tok.'))
+  assert.ok(visible.includes('- Worked for 3m 4s, took 3465 tok.'))
   assert.ok(terminal.output().includes('\x1b[2mWorked for 3m 4s, took 3465 tok.\x1b[0m'))
 })
 
@@ -327,29 +327,29 @@ test('statusline: 宽屏显示上下文、effort、token、模型', () => {
   renderer.render(statusState())
 
   const visible = stripControl(terminal.output())
-  assert.ok(visible.includes('◔ 42%'))
-  assert.ok(visible.includes('✦ high'))
-  assert.ok(visible.includes('⟐ 1234'))
-  assert.ok(visible.includes('◈ m'))
+  assert.ok(visible.includes('ctx 42%'))
+  assert.ok(visible.includes('high'))
+  assert.ok(visible.includes('1234'))
+  assert.ok(visible.includes('m'))
 })
 
 test('statusline: 变窄时按上下文→effort→token→模型丢项', () => {
-  const narrow = fakeTerminal(34, 16)
+  const narrow = fakeTerminal(32, 16)
   const narrowRenderer = createRenderer(narrow)
   narrowRenderer.render(statusState())
   const visibleNarrow = stripControl(narrow.output())
-  assert.ok(visibleNarrow.includes('◔ 42%'))
-  assert.ok(visibleNarrow.includes('✦ high'))
-  assert.ok(visibleNarrow.includes('⟐ 1234'))
-  assert.ok(!visibleNarrow.includes('◈'))
+  assert.ok(visibleNarrow.includes('ctx 42%'))
+  assert.ok(visibleNarrow.includes('high'))
+  assert.ok(visibleNarrow.includes('1234'))
+  assert.ok(!visibleNarrow.includes('· m'))
 
-  const tiny = fakeTerminal(18, 16)
+  const tiny = fakeTerminal(16, 16)
   const tinyRenderer = createRenderer(tiny)
   tinyRenderer.render(statusState())
   const visibleTiny = stripControl(tiny.output())
-  assert.ok(visibleTiny.includes('◔ 42%'))
-  assert.ok(!visibleTiny.includes('✦'))
-  assert.ok(!visibleTiny.includes('⟐'))
+  assert.ok(visibleTiny.includes('ctx 42%'))
+  assert.ok(!visibleTiny.includes('high'))
+  assert.ok(!visibleTiny.includes('tok'))
 })
 
 test('statusline: 点模式与模型返回热区', () => {
@@ -359,7 +359,7 @@ test('statusline: 点模式与模型返回热区', () => {
 
   const lines = terminal.output().split('\x1b[15;1H')
   const statusText = stripControl(lines[1] ?? '')
-  const modelColumn = statusText.indexOf('◈')
+  const modelColumn = statusText.lastIndexOf('m')
 
   assert.equal(renderer.hit(2, 15), 'mode')
   assert.equal(renderer.hit(modelColumn + 1, 15), 'model')
@@ -379,5 +379,88 @@ test('settings: 选中行带指针与反色', () => {
 
   const raw = terminal.output()
   assert.ok(raw.includes('\x1b[7m'))
-  assert.ok(stripControl(raw).includes('▸ 间距'))
+  assert.ok(stripControl(raw).includes('> 间距'))
+})
+
+test('setup: 提供商页显示指针与选项', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('inline')
+  state = applyEvent(state, {
+    type: 'setup',
+    setup: {
+      phase: 'provider',
+      presets: [
+        { id: 'openai', label: 'OpenAI 兼容' },
+        { id: 'custom', label: '自定义' },
+      ],
+      presetIndex: 1,
+      fields: [],
+      fieldIndex: 0,
+      message: null,
+    },
+  })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  assert.ok(raw.includes('\x1b[?1049h'))
+  const visible = stripControl(raw)
+  assert.ok(visible.includes('连接模型'))
+  assert.ok(visible.includes('> 自定义'))
+  assert.ok(visible.includes('↑↓ 选择'))
+})
+
+test('setup: 凭据页遮住密钥并显示当前输入', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'setup',
+    setup: {
+      phase: 'credentials',
+      presets: [],
+      presetIndex: 0,
+      fields: [
+        { key: 'model.baseUrl', label: 'API 地址', value: 'https://a', secret: false },
+        { key: 'model.apiKey', label: 'API 密钥', value: 'secret-key', secret: true },
+        { key: 'model.model', label: '模型名', value: 'm', secret: false },
+      ],
+      fieldIndex: 1,
+      message: null,
+    },
+  })
+  state = applyEvent(state, { type: 'input', text: 'secret-key' })
+  state = applyEvent(state, { type: 'cursor', cursor: 10 })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('API 密钥'))
+  assert.ok(visible.includes('**********'))
+  assert.ok(!visible.includes('secret-key'))
+  assert.ok(visible.includes('API 地址'))
+})
+
+test('setup: 失败页显示原因和重试提示', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal)
+
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'setup',
+    setup: {
+      phase: 'failed',
+      presets: [],
+      presetIndex: 0,
+      fields: [],
+      fieldIndex: 0,
+      message: '401 密钥无效。下一步：检查密钥',
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('连接失败'))
+  assert.ok(visible.includes('密钥无效'))
+  assert.ok(visible.includes('Enter 重试'))
 })

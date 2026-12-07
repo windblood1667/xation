@@ -18,9 +18,10 @@ import {
   readMode,
   writeMode,
 } from '../../tui/src/index.ts'
-import type { Key, Renderer, ViewEvent, ViewModal } from '../../tui/src/index.ts'
+import type { Key, Renderer, ViewEvent, ViewModal, ViewSetup } from '../../tui/src/index.ts'
 import { fillTemplate, loadTuiConfig, saveTuiConfig, tuiConfigPath } from './config.ts'
 import type { TuiConfig } from './config.ts'
+import { testConnection } from './connectivity.ts'
 import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -33,6 +34,14 @@ interface Verdict {
 interface SetupField {
   readonly key: string
   readonly label: string
+  readonly secret?: boolean
+}
+
+interface Preset {
+  readonly id: string
+  readonly label: string
+  readonly baseUrl: string
+  readonly model: string
 }
 
 interface PluginStatus {
@@ -70,6 +79,7 @@ let host: Client
 let setup: Client
 let diagnostics: Client
 let settings: Client
+let model: Client
 let mode = 'unknown'
 let modes: string[] = []
 let effort: 'low' | 'medium' | 'high' | null = null
@@ -80,6 +90,7 @@ const runtime = await serve({
   provides: { channel: '1.0.0' },
   requires: {
     'chat-loop': '^1.0.0',
+    'chat-model': '^1.1.0',
     tool: '^1.0.0',
     policy: '^1.0.0',
     host: '^1.0.0',
@@ -97,6 +108,7 @@ host = runtime.client('host')
 setup = runtime.client('setup')
 settings = runtime.client('settings')
 diagnostics = runtime.client('diagnostics')
+model = runtime.client('chat-model')
 mode = String(await policy.call('getMode', {}))
 try {
   const listed = (await policy.call('modes', {})) as string[]
@@ -139,8 +151,16 @@ async function pluginDetails(): Promise<string[]> {
 }
 
 async function setupFields(): Promise<SetupField[]> {
-  const fields = (await setup.call('fields', {})) as SetupField[]
-  return fields.map((field) => ({ key: field.key, label: field.label }))
+  const fields = (await setup.call('fields', {})) as Array<{
+    key: string
+    label: string
+    secret?: boolean
+  }>
+  return fields.map((field) => ({
+    key: field.key,
+    label: field.label,
+    secret: field.secret === true,
+  }))
 }
 
 async function decide(name: string, kind: string): Promise<Verdict> {
@@ -309,9 +329,14 @@ function runInteractive(): void {
   let settingsIndex = 0
   let editing: { readonly key: keyof TuiConfig; readonly label: string } | null = null
 
-  let waiting: SetupField[] = []
-  let answers: Record<string, string> = {}
   let retryText: string | null = null
+  let setupPresets: Preset[] = []
+  let setupFieldsMeta: SetupField[] = []
+  let setupValues: Record<string, string> = {}
+  let setupPresetIndex = 0
+  let setupFieldIndex = 0
+  let setupPhase: 'provider' | 'credentials' | 'testing' | 'failed' = 'provider'
+  let setupMessage: string | null = null
 
   const terminal = {
     write: (text: string): void => {
@@ -433,10 +458,7 @@ function runInteractive(): void {
       const message = messageOf(error)
 
       if (needsConfig(message)) {
-        waiting = await setupFields()
-        answers = {}
-        retryText = text
-        set({ type: 'notice', text: `需要配置：${waiting[0]?.label ?? ''}（输入后回车）` })
+        await beginSetup(text)
         return
       }
 
@@ -458,30 +480,158 @@ function runInteractive(): void {
     }
   }
 
-  async function answerSetup(text: string): Promise<void> {
-    const field = waiting[0]
-    if (field === undefined) return
+  function setupView(): ViewSetup {
+    return {
+      phase: setupPhase,
+      presets: setupPresets.map((preset) => ({ id: preset.id, label: preset.label })),
+      presetIndex: setupPresetIndex,
+      fields: setupFieldsMeta.map((field) => ({
+        key: field.key,
+        label: field.label,
+        value: setupValues[field.key] ?? '',
+        secret: field.secret === true,
+      })),
+      fieldIndex: setupFieldIndex,
+      message: setupMessage,
+    }
+  }
 
-    answers[field.key] = text
-    waiting = waiting.slice(1)
+  function publishSetup(): void {
+    set({ type: 'setup', setup: setupView() })
+  }
 
-    if (waiting.length > 0) {
-      set({ type: 'notice', text: `还需要：${waiting[0]?.label ?? ''}` })
+  function loadSetupField(): void {
+    const field = setupFieldsMeta[setupFieldIndex]
+    const value = field === undefined ? '' : setupValues[field.key] ?? ''
+    editor = { ...createEditor(), text: value, cursor: value.length }
+    set({ type: 'input', text: value })
+    set({ type: 'cursor', cursor: value.length })
+  }
+
+  async function beginSetup(retryAfter: string | null = null): Promise<void> {
+    retryText = retryAfter
+    try {
+      const presets = (await setup.call('presets', {})) as Preset[]
+      setupPresets = Array.isArray(presets) && presets.length > 0 ? presets : [
+        { id: 'custom', label: '自定义', baseUrl: '', model: '' },
+      ]
+    } catch {
+      // 老版本引导没有预设；退回自定义输入
+      setupPresets = [{ id: 'custom', label: '自定义', baseUrl: '', model: '' }]
+    }
+
+    setupFieldsMeta = await setupFields()
+    const stored = (await settings.call('all', {})) as Record<string, string>
+    setupValues = {}
+    for (const field of setupFieldsMeta) setupValues[field.key] = stored[field.key] ?? ''
+    setupPresetIndex = 0
+    setupFieldIndex = 0
+    setupPhase = 'provider'
+    setupMessage = null
+    editor = createEditor()
+    set({ type: 'input', text: '' })
+    set({ type: 'cursor', cursor: 0 })
+    publishSetup()
+  }
+
+  function cancelSetup(): void {
+    retryText = null
+    set({ type: 'setup', setup: null })
+    set({ type: 'notice', text: '已跳过配置，随时 /setup 重新开始' })
+  }
+
+  function backSetup(): void {
+    if (setupPhase === 'provider') {
+      cancelSetup()
       return
     }
 
+    if (setupPhase === 'failed') {
+      setupPhase = 'credentials'
+      setupFieldIndex = Math.max(0, setupFieldsMeta.length - 1)
+      setupMessage = null
+      loadSetupField()
+      publishSetup()
+      return
+    }
+
+    if (setupPhase === 'credentials') {
+      if (setupFieldIndex > 0) {
+        setupFieldIndex -= 1
+        loadSetupField()
+        publishSetup()
+        return
+      }
+      setupPhase = 'provider'
+      setupMessage = null
+      editor = createEditor()
+      set({ type: 'input', text: '' })
+      publishSetup()
+    }
+  }
+
+  function choosePreset(): void {
+    const preset = setupPresets[setupPresetIndex]
+    if (preset !== undefined && preset.id !== 'custom') {
+      for (const field of setupFieldsMeta) {
+        if (field.key === 'model.baseUrl') setupValues[field.key] = preset.baseUrl
+        if (field.key === 'model.model') setupValues[field.key] = preset.model
+      }
+    }
+
+    setupPhase = 'credentials'
+    setupFieldIndex = 0
+    setupMessage = null
+    loadSetupField()
+    publishSetup()
+  }
+
+  function advanceSetupField(value: string): void {
+    const field = setupFieldsMeta[setupFieldIndex]
+    if (field === undefined) return
+
+    const trimmed = value.trim()
+    if (trimmed.length === 0) {
+      set({ type: 'notice', text: `${field.label} 不能为空` })
+      return
+    }
+
+    setupValues[field.key] = trimmed
+
+    if (setupFieldIndex < setupFieldsMeta.length - 1) {
+      setupFieldIndex += 1
+      loadSetupField()
+      publishSetup()
+      return
+    }
+
+    void startSetupTest()
+  }
+
+  async function startSetupTest(): Promise<void> {
+    setupPhase = 'testing'
+    setupMessage = '最多等 15 秒'
+    publishSetup()
+
     try {
-      await setup.call('submit', answers)
-      const stored = (await settings.call('all', {})) as Record<string, string>
-      modelName = process.env['XATION_MODEL'] ?? stored['model.model'] ?? ''
+      await setup.call('submit', setupValues)
+      const reply = await testConnection(model)
+      await settings.call('set', { key: 'model.verified', value: 'true' })
+      modelName = process.env['XATION_MODEL'] ?? setupValues['model.model'] ?? ''
+      set({ type: 'setup', setup: null })
       set({ type: 'status', status: { model: modelName } })
-      set({ type: 'notice', text: '配置已保存' })
+      set({
+        type: 'notice',
+        text: reply.length > 0 ? `连接成功 · ${reply.slice(0, 40)}` : '连接成功',
+      })
+
       const retry = retryText
       retryText = null
       if (retry !== null) void runTurn(retry)
     } catch (error) {
-      set({ type: 'notice', text: messageOf(error) })
-      waiting = []
+      setupPhase = 'failed'
+      setupMessage = messageOf(error)
+      publishSetup()
     }
   }
 
@@ -602,14 +752,12 @@ function runInteractive(): void {
     }
   }
 
-  async function beginSetup(): Promise<void> {
-    waiting = await setupFields()
-    answers = {}
-    retryText = null
-    set({ type: 'notice', text: `还没有配置模型：先填 ${waiting[0]?.label ?? '提供商信息'}（可选 OpenAI 兼容 / Anthropic / DeepSeek）` })
-  }
-
   async function submit(text: string): Promise<void> {
+    if (state.setup !== null && state.setup.phase === 'credentials') {
+      advanceSetupField(text)
+      return
+    }
+
     if (editing !== null) {
       const item = editing
       const value = text.trim()
@@ -622,11 +770,6 @@ function runInteractive(): void {
       editing = null
       saveSetting({ [item.key]: value } as Partial<TuiConfig>)
       settingsModal()
-      return
-    }
-
-    if (waiting.length > 0) {
-      await answerSetup(text)
       return
     }
 
@@ -722,19 +865,48 @@ function runInteractive(): void {
     if (key.type === 'ctrl-d') shutdown()
 
     if (key.type === 'mouse') {
-      if (state.modal !== null) return
+      if (state.modal !== null || state.setup !== null) return
       const target = renderer.hit(key.x, key.y)
       if (target === 'mode') void cycleMode()
       if (target === 'model') settingsModal()
       return
     }
 
-    if (waiting.length > 0 && key.type === 'escape') {
-      waiting = []
-      answers = {}
-      retryText = null
-      set({ type: 'notice', text: '已跳过配置，随时 /setup 重新开始' })
-      return
+    if (state.setup !== null) {
+      if (key.type === 'escape') {
+        backSetup()
+        return
+      }
+
+      if (state.setup.phase === 'provider') {
+        if (key.type === 'up') {
+          setupPresetIndex = Math.max(0, setupPresetIndex - 1)
+          publishSetup()
+        }
+        if (key.type === 'down') {
+          setupPresetIndex = Math.min(setupPresets.length - 1, setupPresetIndex + 1)
+          publishSetup()
+        }
+        if (key.type === 'enter') choosePreset()
+        return
+      }
+
+      if (state.setup.phase === 'failed') {
+        if (key.type === 'enter') void startSetupTest()
+        return
+      }
+
+      if (state.setup.phase === 'testing') return
+      if (key.type === 'shift-tab') return
+      if (
+        state.setup.phase === 'credentials' &&
+        key.type === 'enter' &&
+        editor.text.trim().length === 0
+      ) {
+        const field = setupFieldsMeta[setupFieldIndex]
+        set({ type: 'notice', text: `${field?.label ?? '这一项'} 不能为空` })
+        return
+      }
     }
 
     if (editing !== null && key.type === 'escape') {
@@ -891,7 +1063,14 @@ async function runPipe(): Promise<void> {
         }
 
         await setup.call('submit', answers)
-        process.stdout.write('配置已保存\n')
+        try {
+          await testConnection(model)
+          await settings.call('set', { key: 'model.verified', value: 'true' })
+          process.stdout.write('连接成功\n')
+        } catch (error) {
+          process.stderr.write(`连接失败：${messageOf(error)}\n`)
+          continue
+        }
         await turn(text, null, (chunk) => process.stdout.write(chunk), () => {})
         process.stdout.write('\n')
         continue

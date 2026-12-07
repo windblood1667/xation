@@ -56,7 +56,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 状态栏
 
-全屏底部一行按优先级装箱：**上下文百分比 → 思考强度 → 会话 token → 模型**。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度，上下文最后保留。上下文颜色按 65% / 85% 变黄变红。点模式循环权限模式，点模型打开设置页。
+全屏底部一行按优先级装箱：**上下文百分比 → 思考强度 → 会话 token → 模型**。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度，上下文最后保留。上下文颜色按 65% / 85% 变黄变红。点模式循环权限模式，点模型打开设置页。所有标记只用 `> - · /` 这类通用字符，不依赖特殊字体。
 
 ## 真实用量与思考强度
 
@@ -90,7 +90,13 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 首次运行
 
-第一次用真模型时不需要环境变量：启动后如果还没有配置，界面会直接开始引导，依次询问 API 地址、密钥、模型名（地址示例覆盖 OpenAI 兼容、Anthropic、DeepSeek），保存到 `~/.xation/settings.json`。之后也可以随时敲 `/setup` 重走。
+第一次启动如果没有可用配置，会进入整屏引导页，而不是在对话里逐条追问：
+
+1. 选择提供商（OpenAI 兼容 / Anthropic / DeepSeek / 自定义），↑↓ 选择、Enter 确认。
+2. 填 API 地址、密钥、模型名；密钥显示为 `*`。
+3. 自动发一条最小请求测试连接；成功才写入完成标记并进入主界面，失败会显示原因，Enter 重试、Esc 修改。
+
+之后可以随时敲 `/setup` 重走；Esc 可跳过。
 
 也可以用环境变量覆盖（`XATION_BASE_URL` / `XATION_API_KEY` / `XATION_MODEL` / `XATION_CONTEXT_WINDOW`），设置文件作为兜底。
 

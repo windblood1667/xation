@@ -21,6 +21,29 @@ export interface ViewModal {
   readonly selected?: number
 }
 
+export type ViewSetupPhase = 'provider' | 'credentials' | 'testing' | 'failed'
+
+export interface ViewSetupPreset {
+  readonly id: string
+  readonly label: string
+}
+
+export interface ViewSetupField {
+  readonly key: string
+  readonly label: string
+  readonly value: string
+  readonly secret: boolean
+}
+
+export interface ViewSetup {
+  readonly phase: ViewSetupPhase
+  readonly presets: readonly ViewSetupPreset[]
+  readonly presetIndex: number
+  readonly fields: readonly ViewSetupField[]
+  readonly fieldIndex: number
+  readonly message: string | null
+}
+
 export interface ViewState {
   readonly messages: readonly ViewMessage[]
   readonly mode: ViewMode
@@ -37,6 +60,7 @@ export interface ViewState {
   readonly contextPct: number | null
   readonly effort: string | null
   readonly sessionTokens: number
+  readonly setup: ViewSetup | null
 }
 
 export type ViewEvent =
@@ -64,6 +88,7 @@ export type ViewEvent =
       readonly sessionTokens: number
     }
   | { readonly type: 'effort'; readonly effort: string | null }
+  | { readonly type: 'setup'; readonly setup: ViewSetup | null }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -82,6 +107,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     contextPct: null,
     effort: null,
     sessionTokens: 0,
+    setup: null,
   }
 }
 
@@ -169,5 +195,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       }
     case 'effort':
       return { ...state, effort: event.effort }
+    case 'setup':
+      return { ...state, setup: event.setup }
   }
 }

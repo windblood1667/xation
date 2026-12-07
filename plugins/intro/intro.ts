@@ -5,6 +5,40 @@ export interface Field {
   readonly secret?: boolean
 }
 
+export interface Preset {
+  readonly id: string
+  readonly label: string
+  readonly baseUrl: string
+  readonly model: string
+}
+
+export const PRESETS: readonly Preset[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI 兼容',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1-mini',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic（需 Anthropic 模型插件）',
+    baseUrl: 'https://api.anthropic.com/v1',
+    model: 'claude-sonnet-4-5',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek（OpenAI 兼容）',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+  },
+  {
+    id: 'custom',
+    label: '自定义',
+    baseUrl: '',
+    model: '',
+  },
+]
+
 export interface SettingsClient {
   call(method: string, payload?: unknown): Promise<unknown>
 }
@@ -26,11 +60,14 @@ export function createIntro(settings: SettingsClient) {
 
   async function needsSetup(): Promise<boolean> {
     const values = await stored()
+    if (values['model.verified'] === 'false') return true
     return FIELDS.some((field) => (values[field.key] ?? '').trim().length === 0)
   }
 
   return {
     fields: () => FIELDS.map((field) => ({ ...field })),
+
+    presets: () => PRESETS.map((preset) => ({ ...preset })),
 
     needsSetup,
 
@@ -48,6 +85,8 @@ export function createIntro(settings: SettingsClient) {
           value: String(values[field.key] ?? '').trim(),
         })
       }
+
+      await settings.call('set', { key: 'model.verified', value: 'false' })
 
       return { saved: true }
     },

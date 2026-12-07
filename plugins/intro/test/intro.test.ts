@@ -19,13 +19,25 @@ function memorySettings(initial: Record<string, string> = {}): SettingsClient {
   }
 }
 
-test('缺配置时需要引导，填完后不再需要', async () => {
-  const intro = createIntro(memorySettings())
+test('缺配置时需要引导，验证通过后才算完成', async () => {
+  const settings = memorySettings()
+  const intro = createIntro(settings)
   assert.equal(await intro.needsSetup(), true)
 
   await intro.submit({ 'model.baseUrl': 'https://a', 'model.apiKey': 'k', 'model.model': 'm' })
+  assert.equal(await intro.needsSetup(), true)
+
+  await settings.call('set', { key: 'model.verified', value: 'true' })
   assert.equal(await intro.needsSetup(), false)
   assert.deepEqual(await intro.status(), { configured: true })
+})
+
+test('预设覆盖常见提供商，自定义保持空白', () => {
+  const intro = createIntro(memorySettings())
+  const presets = intro.presets()
+  assert.ok(presets.some((preset) => preset.id === 'deepseek'))
+  const custom = presets.find((preset) => preset.id === 'custom')
+  assert.equal(custom?.baseUrl, '')
 })
 
 test('少填一项会被拒绝，并点名是哪一项', async () => {

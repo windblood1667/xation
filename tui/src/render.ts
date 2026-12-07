@@ -28,13 +28,13 @@ const PREFIX_WIDTH = 2
 function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
   switch (role) {
     case 'user':
-      return theme.cyan('❯ ')
+      return theme.cyan('> ')
     case 'assistant':
-      return theme.accent('✻ ')
+      return theme.accent('· ')
     case 'tool':
-      return theme.magenta('⏺ ')
+      return theme.magenta('- ')
     case 'system':
-      return theme.dim('✻ ')
+      return theme.dim('- ')
   }
 }
 
@@ -136,7 +136,7 @@ export function createRenderer(
       terminal.write(`${theme.accent(`— ${state.modal.title} —`)}\n`)
       state.modal.lines.forEach((line, index) => {
         const selected = state.modal?.selected === index
-        terminal.write(`${selected ? theme.reversed(`▸ ${line}`) : `  ${line}`}\n`)
+        terminal.write(`${selected ? theme.reversed(`> ${line}`) : `  ${line}`}\n`)
       })
       lastModalKey = modalKey
       atLineStart = true
@@ -188,22 +188,18 @@ export function createRenderer(
   }
 
   function welcome(state: ViewState, width: number): string[] {
-    const logo = [' ▐▛███▜▌', '▝▜█████▛▘', '  ▘▘ ▝▝']
-    const gutter = 12
     const model = state.status.model || '未设置模型'
     const meta =
       `${modeColor(theme, state.status.mode)} ${theme.dim('·')} ` +
       `${theme.dim(`模型 ${model}`)} ${theme.dim('·')} ${theme.dim(`${state.plugins.length} 插件`)}`
-    const details = [
-      theme.bold('✻ xation'),
-      meta,
-      theme.dim(state.cwd || '.'),
-    ]
 
-    return logo.map(
-      (left, index) =>
-        `  ${theme.accent(left)}${' '.repeat(Math.max(1, gutter - textWidth(left)))}${details[index] ?? ''}`,
-    )
+    return [
+      `  ${theme.bold('xation')}`,
+      `  ${meta}`,
+      `  ${theme.dim(state.cwd || '.')}`,
+      '',
+      `  ${theme.dim('输入内容开始 · /help 命令 · /settings 设置')}`,
+    ]
   }
 
   function contextTone(pct: number): (text: string) => string {
@@ -242,24 +238,24 @@ export function createRenderer(
     }> = []
 
     if (state.contextPct !== null) {
-      const text = `◔ ${state.contextPct}%`
+      const label = state.contextPct < 1 ? '<1' : String(state.contextPct)
+      const text = `ctx ${label}%`
       candidates.push({ key: 'context', text: contextTone(state.contextPct)(text), width: textWidth(text) })
     }
 
     if (state.effort !== null) {
-      const text = `✦ ${state.effort}`
+      const text = state.effort
       candidates.push({ key: 'effort', text: effortTone(state.effort)(text), width: textWidth(text) })
     }
 
     if (state.sessionTokens > 0) {
-      const text = `⟐ ${formatTokens(state.sessionTokens)} tok`
+      const text = `${formatTokens(state.sessionTokens)} tok`
       candidates.push({ key: 'tokens', text: theme.gray(text), width: textWidth(text) })
     }
 
     if (state.status.model.length > 0) {
       const label = truncate(state.status.model, 24)
-      const text = `◈ ${label}`
-      candidates.push({ key: 'model', text: theme.cyan(text), width: textWidth(text) })
+      candidates.push({ key: 'model', text: theme.cyan(label), width: textWidth(label) })
     }
 
     const included: Array<{ key: string; width: number }> = []
@@ -303,9 +299,73 @@ export function createRenderer(
     return ` ${theme.dim(left)}${' '.repeat(Math.max(1, gap))}${theme.dim(right)}`
   }
 
+  function setupLines(state: ViewState, width: number, height: number): string[] {
+    const setup = state.setup
+    if (setup === null) return []
+
+    const lines: string[] = ['', `  ${theme.bold('xation')}`, `  ${theme.accent('连接模型')}`, '']
+    let hint = ''
+
+    if (setup.phase === 'provider') {
+      lines.push('  选择提供商', '')
+      setup.presets.forEach((preset, index) => {
+        const selected = index === setup.presetIndex
+        lines.push(`  ${selected ? theme.accent('> ') : '  '}${selected ? theme.bold(preset.label) : preset.label}`)
+      })
+      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
+    }
+
+    if (setup.phase === 'credentials') {
+      lines.push(`  填写连接信息  ${setup.fieldIndex + 1}/${setup.fields.length}`, '')
+      setup.fields.forEach((field, index) => {
+        const current = index === setup.fieldIndex
+        const raw = current ? state.input : field.value
+        const shown = field.secret ? raw.replace(/./g, '*') : raw
+
+        if (!current) {
+          lines.push(`    ${field.label}  ${theme.dim(shown)}`)
+          return
+        }
+
+        const cursor = clamp(state.cursor, 0, shown.length)
+        const before = shown.slice(0, cursor)
+        const at = shown.slice(cursor, cursor + 1) || ' '
+        const after = shown.slice(cursor + 1)
+        lines.push(
+          `  ${theme.accent('>')} ${field.label}  ${before}${theme.reversed(at)}${after}`,
+        )
+      })
+      hint = 'Enter 下一步 · Esc 返回'
+    }
+
+    if (setup.phase === 'testing') {
+      lines.push('  正在测试连接', '')
+      const frames = ['-', '\\', '|', '/']
+      const frame = frames[Math.floor(Date.now() / 250) % frames.length] ?? '-'
+      lines.push(`  ${theme.accent(`${frame} 发送一条最小请求…`)}`)
+      if (setup.message !== null) lines.push('', `  ${theme.dim(setup.message)}`)
+      hint = '请稍等'
+    }
+
+    if (setup.phase === 'failed') {
+      lines.push('  连接失败', '')
+      const detail = wrap(setup.message ?? '没有拿到模型回复', Math.max(10, width - 4))
+      for (const line of detail.slice(0, Math.max(1, height - 10))) {
+        lines.push(`  ${theme.dim(line)}`)
+      }
+      hint = 'Enter 重试 · Esc 修改'
+    }
+
+    while (lines.length < height - 1) lines.push('')
+    lines.push(`  ${theme.dim(hint)}`)
+
+    return lines.slice(0, height)
+  }
+
   function frameLines(state: ViewState): string[] {
     const width = terminal.columns
     const height = terminal.rows
+    if (state.setup !== null) return setupLines(state, width, height)
     const lines: string[] = ['']
 
     const notice =
@@ -322,7 +382,7 @@ export function createRenderer(
       body.push(theme.accent(`— ${state.modal.title} —`))
       state.modal.lines.forEach((line, index) => {
         const selected = state.modal?.selected === index
-        body.push(selected ? theme.reversed(`▸ ${line}`) : `  ${line}`)
+        body.push(selected ? theme.reversed(`> ${line}`) : `  ${line}`)
       })
     } else if (state.messages.length === 0 && layout.banner) {
       body = welcome(state, width)
@@ -347,16 +407,18 @@ export function createRenderer(
 
     if (hasNoticeLine) {
       if (state.modal !== null) lines.push(theme.accent(`  ${notice ?? ''}`))
-      else if (state.busy)
+      else if (state.busy) {
+        const frames = ['-', '\\', '|', '/']
+        const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
         lines.push(
-          `  ${theme.accent('✻')} ${theme.accent(
+          `  ${theme.accent(frame)} ${theme.accent(
             fillFormat(layout.workingFormat, {
               time: formatDuration(state.status.elapsedMs),
               tokens: formatTokens(state.status.tokens),
             }),
           )}`,
         )
-      else lines.push(theme.dim(`  · ${notice ?? ''}`))
+      } else lines.push(theme.dim(`  · ${notice ?? ''}`))
     }
 
     const innerWidth = Math.max(0, width - 2)
@@ -400,8 +462,9 @@ export function createRenderer(
   return {
     render(state) {
       lastState = state
+      const wantsFullscreen = state.mode === 'fullscreen' || state.setup !== null
 
-      if (state.mode === 'fullscreen') {
+      if (wantsFullscreen) {
         if (mode !== 'fullscreen') {
           terminal.write(ENTER_FULLSCREEN)
           if (layout.mouse) {
@@ -436,7 +499,7 @@ export function createRenderer(
 
       if (lastState === null) return
 
-      if (lastState.mode === 'fullscreen') {
+      if (lastState.mode === 'fullscreen' || lastState.setup !== null) {
         renderFull(lastState)
         return
       }

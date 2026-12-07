@@ -13,6 +13,10 @@ const runtime = await serve({
       if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
       return intro.fields()
     },
+    presets: () => {
+      if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
+      return intro.presets()
+    },
     needsSetup: () => {
       if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
       return intro.needsSetup()

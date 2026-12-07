@@ -56,12 +56,13 @@ OUT1=$(printf '%s\n' "$INPUT" | XATION_SETTINGS_FILE="$SETTINGS" XATION_SESSION_
 printf '%s\n' "$OUT1"
 
 printf '%s' "$OUT1" | grep -q 'API 地址：'
-printf '%s' "$OUT1" | grep -q '配置已保存'
+printf '%s' "$OUT1" | grep -q '连接成功'
 printf '%s' "$OUT1" | grep -q '配置成功，我在。'
 printf '首次运行完成引导并对话\n'
 
 grep -q 'model.baseUrl' "$SETTINGS"
-printf '配置已写入设置文件\n'
+grep -q '"model.verified": *"true"' "$SETTINGS"
+printf '配置已写入设置文件并通过连通性测试\n'
 
 OUT2=$(printf '你好\n' | XATION_SETTINGS_FILE="$SETTINGS" XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
 printf '%s' "$OUT2" | grep -q '配置成功，我在。'
