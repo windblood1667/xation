@@ -1,0 +1,1 @@
+{ "name": "channel-terminal", "version": "0.0.1", "provides": { "channel": "1.0.0" } }
