@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { Client } from '../../../sdk/src/index.ts'
-import type { ModelChunk, ModelRequest } from '../../../plugins-official/model-openai/types.ts'
+import type { ModelChunk, ModelRequest } from '../../../contracts/chat-model/types.ts'
 import { createTurn } from '../loop.ts'
 
 function fakeModel(script: (request: ModelRequest) => ModelChunk[]): Client {
@@ -150,4 +150,40 @@ test('允许修改时，写工具被真的执行', async () => {
   await collect(turn({ text: '写文件' }, { signal: new AbortController().signal }))
 
   assert.deepEqual(executions, [{ name: 'write', args: { path: 'x.txt', content: 'hi' } }])
+})
+
+test('用量被转发并累计，effort 透传给模型', async () => {
+  const seen: ModelRequest[] = []
+  const model = fakeModel((request) => {
+    seen.push(request)
+    return [
+      { type: 'text', text: '好' },
+      { type: 'usage', inputTokens: 10, outputTokens: 4, contextWindow: 1000 },
+      { type: 'done', reason: 'stop' },
+    ]
+  })
+
+  const turn = createTurn(model, fakeTools([]), fakePolicy('allow'), fakeSession(), fakeEvents()).turn
+  const first = await collect(
+    turn({ text: '一', effort: 'high' }, { signal: new AbortController().signal }),
+  )
+  const second = await collect(turn({ text: '二' }, { signal: new AbortController().signal }))
+
+  assert.equal(seen[0]?.effort, 'high')
+  assert.equal(seen[1]?.effort, undefined)
+  assert.deepEqual(
+    first.find((event) => (event as { type?: string }).type === 'usage'),
+    {
+      type: 'usage',
+      inputTokens: 10,
+      outputTokens: 4,
+      contextWindow: 1000,
+      sessionTokens: 14,
+    },
+  )
+  assert.equal(
+    (second.find((event) => (event as { type?: string }).type === 'usage') as { sessionTokens?: number })
+      .sessionTokens,
+    28,
+  )
 })

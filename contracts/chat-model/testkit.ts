@@ -17,6 +17,24 @@ export function toolCallsOf(
     .map((chunk) => chunk.call)
 }
 
+export interface Usage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly contextWindow: number
+}
+
+export function usageOf(chunks: readonly ModelChunk[]): Usage | null {
+  const usage = chunks.find(
+    (chunk): chunk is Extract<ModelChunk, { type: 'usage' }> => chunk.type === 'usage',
+  )
+  if (usage === undefined) return null
+  return {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    contextWindow: usage.contextWindow,
+  }
+}
+
 export function assertEndsWithDone(chunks: readonly ModelChunk[], reason: string): void {
   assert.deepEqual(chunks.at(-1), { type: 'done', reason })
 }

@@ -1,8 +1,14 @@
 import type { Client } from '../../sdk/src/index.ts'
-import type { ChatMessage, ModelChunk, ToolCall } from '../../plugins-official/model-openai/types.ts'
+import type {
+  ChatMessage,
+  EffortLevel,
+  ModelChunk,
+  ToolCall,
+} from '../../contracts/chat-model/types.ts'
 
 export interface TurnPayload {
   readonly text: string
+  readonly effort?: EffortLevel
 }
 
 interface Verdict {
@@ -33,6 +39,7 @@ export function createTurn(
   const transcript: ChatMessage[] = []
   let sessionId: string | null = null
   let resumed = false
+  let sessionTokens = 0
 
   async function ensureSession(): Promise<string> {
     if (sessionId !== null) return sessionId
@@ -76,8 +83,8 @@ export function createTurn(
     await session.call('append', { sessionId: id, record: { ...message, at: Date.now() } })
   }
 
-  async function info(): Promise<{ id: string; resumed: boolean; messages: number }> {
-    return { id: await ensureSession(), resumed, messages: transcript.length }
+  async function info(): Promise<{ id: string; resumed: boolean; messages: number; tokens: number }> {
+    return { id: await ensureSession(), resumed, messages: transcript.length, tokens: sessionTokens }
   }
 
   const turn = async function* turnInternal(
@@ -102,7 +109,11 @@ export function createTurn(
 
       const stream = model.stream(
         'stream',
-        { messages: [...transcript], tools: descriptors },
+        {
+          messages: [...transcript],
+          tools: descriptors,
+          ...(payload.effort === undefined ? {} : { effort: payload.effort }),
+        },
         { signal: context.signal },
       ) as AsyncIterable<ModelChunk>
 
@@ -117,6 +128,18 @@ export function createTurn(
 
         if (chunk.type === 'tool_call') {
           calls.push(chunk.call)
+          continue
+        }
+
+        if (chunk.type === 'usage') {
+          sessionTokens += chunk.inputTokens + chunk.outputTokens
+          yield {
+            type: 'usage',
+            inputTokens: chunk.inputTokens,
+            outputTokens: chunk.outputTokens,
+            contextWindow: chunk.contextWindow,
+            sessionTokens,
+          }
           continue
         }
 

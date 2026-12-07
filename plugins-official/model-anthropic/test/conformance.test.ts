@@ -1,0 +1,73 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createModel } from '../model.ts'
+import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
+import { assertEndsWithDone, textOf, toolCallsOf, usageOf } from '../../../contracts/chat-model/testkit.ts'
+
+function sse(events: readonly unknown[]): Response {
+  const body = events.map((event) => `event: message\ndata: ${JSON.stringify(event)}\n\n`).join('')
+  return new Response(body, { status: 200 })
+}
+
+function fakeFetch(events: readonly unknown[]): typeof fetch {
+  return async () => sse(events)
+}
+
+async function collect(model: ReturnType<typeof createModel>): Promise<ModelChunk[]> {
+  const chunks: ModelChunk[] = []
+  for await (const chunk of model.stream(
+    { messages: [{ role: 'user', content: 'hi' }] },
+    { signal: new AbortController().signal },
+  )) {
+    chunks.push(chunk)
+  }
+  return chunks
+}
+
+const options = { apiKey: 'test-key', model: 'claude-test' }
+
+test('契约一致性：文本流以 done:stop 收尾', async () => {
+  const chunks = await collect(
+    createModel({
+      ...options,
+      fetchImpl: fakeFetch([
+        {
+          type: 'message_start',
+          message: { usage: { input_tokens: 7, output_tokens: 0 } },
+        },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '你好' } },
+        { type: 'message_stop' },
+      ]),
+    }),
+  )
+
+  assert.equal(textOf(chunks), '你好')
+  assert.notEqual(usageOf(chunks), null)
+  assertEndsWithDone(chunks, 'stop')
+})
+
+test('契约一致性：工具调用以 done:tool_calls 收尾', async () => {
+  const chunks = await collect(
+    createModel({
+      ...options,
+      fetchImpl: fakeFetch([
+        {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'tool_use', id: 'toolu_1', name: 'read' },
+        },
+        {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: '{"path":"a.txt"}' },
+        },
+        { type: 'message_stop' },
+      ]),
+    }),
+  )
+
+  assert.deepEqual(toolCallsOf(chunks), [{ id: 'toolu_1', name: 'read', args: { path: 'a.txt' } }])
+  assert.notEqual(usageOf(chunks), null)
+  assertEndsWithDone(chunks, 'tool_calls')
+})

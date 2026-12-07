@@ -18,14 +18,23 @@ export interface ChatMessage {
   readonly toolName?: string
 }
 
+export type EffortLevel = 'low' | 'medium' | 'high'
+
 export interface ModelRequest {
   readonly messages: readonly ChatMessage[]
   readonly tools?: readonly ToolDescriptor[]
+  readonly effort?: EffortLevel
 }
 
 export type ModelChunk =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'tool_call'; readonly call: ToolCall }
+  | {
+      readonly type: 'usage'
+      readonly inputTokens: number
+      readonly outputTokens: number
+      readonly contextWindow: number
+    }
   | { readonly type: 'done'; readonly reason: 'stop' | 'length' | 'aborted' | 'tool_calls' }
 
 export interface ChatModel {

@@ -1,0 +1,103 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createModel } from '../model.ts'
+import { usageOf } from '../../../contracts/chat-model/testkit.ts'
+import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
+
+function streamOf(text: string): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder()
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(text))
+      controller.close()
+    },
+  })
+}
+
+async function collect(
+  model: ReturnType<typeof createModel>,
+  effort?: 'low' | 'medium' | 'high',
+): Promise<ModelChunk[]> {
+  const chunks: ModelChunk[] = []
+  for await (const chunk of model.stream(
+    { messages: [{ role: 'user', content: 'hi' }], ...(effort === undefined ? {} : { effort }) },
+    { signal: new AbortController().signal },
+  )) {
+    chunks.push(chunk)
+  }
+  return chunks
+}
+
+test('usage: 最终数据块里的 prompt/completion 被回报', async () => {
+  let body = ''
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    contextWindow: 64_000,
+    fetchImpl: async (_url, init) => {
+      body = String(init?.body ?? '')
+      return new Response(
+        streamOf(
+          `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 5 } })}\n\ndata: [DONE]\n\n`,
+        ),
+        { status: 200 },
+      )
+    },
+  })
+
+  const chunks = await collect(model)
+
+  assert.deepEqual(usageOf(chunks), {
+    inputTokens: 12,
+    outputTokens: 5,
+    contextWindow: 64_000,
+  })
+  assert.equal(JSON.parse(body).stream_options.include_usage, true)
+})
+
+test('usage: 没有回报时也产出零值块，不让上层猜', async () => {
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: async () =>
+      new Response(
+        streamOf(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'hi' } }] })}\n\ndata: [DONE]\n\n`,
+        ),
+        { status: 200 },
+      ),
+  })
+
+  const chunks = await collect(model)
+
+  assert.deepEqual(usageOf(chunks), {
+    inputTokens: 0,
+    outputTokens: 0,
+    contextWindow: 128_000,
+  })
+})
+
+test('effort: 映射为 reasoning_effort，未设置时不出现', async () => {
+  const bodies: string[] = []
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: async (_url, init) => {
+      bodies.push(String(init?.body ?? ''))
+      return new Response(
+        streamOf(`${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\n`),
+        { status: 200 },
+      )
+    },
+  })
+
+  await collect(model, 'high')
+  await collect(model)
+
+  assert.equal(JSON.parse(bodies[0] ?? '{}').reasoning_effort, 'high')
+  assert.equal(JSON.parse(bodies[1] ?? '{}').reasoning_effort, undefined)
+})

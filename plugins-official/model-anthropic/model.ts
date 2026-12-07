@@ -1,6 +1,7 @@
 import { parseSseEvents } from '../../sdk/src/sse.ts'
 import type {
   ChatModel,
+  EffortLevel,
   ModelChunk,
   ModelRequest,
   ToolCall,
@@ -11,8 +12,15 @@ export interface AnthropicOptions {
   readonly apiKey: string
   readonly model: string
   readonly maxTokens?: number
+  readonly contextWindow?: number
   readonly fetchImpl?: typeof fetch
   readonly timeoutMs?: number
+}
+
+const EFFORT_BUDGET: Record<EffortLevel, number> = {
+  low: 1024,
+  medium: 2048,
+  high: 3072,
 }
 
 export class ModelError extends Error {
@@ -143,11 +151,17 @@ export function createModel(options: AnthropicOptions): ChatModel {
         },
         body: JSON.stringify({
           model: options.model,
-          max_tokens: options.maxTokens ?? 4096,
+          max_tokens: Math.max(
+            options.maxTokens ?? 4096,
+            (request.effort === undefined ? 0 : EFFORT_BUDGET[request.effort]) + 1024,
+          ),
           stream: true,
           messages,
           ...(system.length > 0 ? { system } : {}),
           ...(tools === undefined ? {} : { tools }),
+          ...(request.effort === undefined
+            ? {}
+            : { thinking: { type: 'enabled', budget_tokens: EFFORT_BUDGET[request.effort] } }),
         }),
         signal: controller.signal,
       })
@@ -170,6 +184,8 @@ export function createModel(options: AnthropicOptions): ChatModel {
       let buffer = ''
       let finished = false
       let stopReason = ''
+      let inputTokens = 0
+      let outputTokens = 0
 
       const consume = (events: readonly string[]): void => {
         for (const event of events) {
@@ -182,6 +198,20 @@ export function createModel(options: AnthropicOptions): ChatModel {
           if (!isRecord(payload)) continue
 
           switch (payload['type']) {
+            case 'message_start': {
+              const message = payload['message']
+              const usage = isRecord(message) ? message['usage'] : undefined
+              if (isRecord(usage)) {
+                const input = usage['input_tokens']
+                const cacheRead = usage['cache_read_input_tokens']
+                const cacheCreate = usage['cache_creation_input_tokens']
+                inputTokens =
+                  (typeof input === 'number' ? input : 0) +
+                  (typeof cacheRead === 'number' ? cacheRead : 0) +
+                  (typeof cacheCreate === 'number' ? cacheCreate : 0)
+              }
+              break
+            }
             case 'content_block_start': {
               const block = payload['content_block']
               if (isRecord(block) && block['type'] === 'tool_use') {
@@ -211,6 +241,10 @@ export function createModel(options: AnthropicOptions): ChatModel {
               const delta = payload['delta']
               if (isRecord(delta) && typeof delta['stop_reason'] === 'string') {
                 stopReason = delta['stop_reason']
+              }
+              const usage = payload['usage']
+              if (isRecord(usage) && typeof usage['output_tokens'] === 'number') {
+                outputTokens = usage['output_tokens']
               }
               break
             }
@@ -271,6 +305,13 @@ export function createModel(options: AnthropicOptions): ChatModel {
       for (const call of calls) yield { type: 'tool_call', call }
 
       if (finished) await reader.cancel().catch(() => undefined)
+
+      yield {
+        type: 'usage',
+        inputTokens,
+        outputTokens,
+        contextWindow: options.contextWindow ?? 200_000,
+      }
 
       yield {
         type: 'done',

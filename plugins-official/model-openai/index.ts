@@ -14,10 +14,16 @@ function timeoutFromEnv(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000
 }
 
+function contextWindowFromEnv(): number {
+  const parsed = Number(env('XATION_CONTEXT_WINDOW'))
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 128_000
+}
+
 async function currentOptions(): Promise<{
   baseUrl: string
   apiKey: string
   model: string
+  contextWindow: number
   timeoutMs: number
 }> {
   const client = settings
@@ -31,6 +37,7 @@ async function currentOptions(): Promise<{
     baseUrl: env('XATION_BASE_URL') || stored['model.baseUrl'] || '',
     apiKey: env('XATION_API_KEY') || stored['model.apiKey'] || '',
     model: env('XATION_MODEL') || stored['model.model'] || '',
+    contextWindow: contextWindowFromEnv(),
     timeoutMs: timeoutFromEnv(),
   }
 }
@@ -38,7 +45,7 @@ async function currentOptions(): Promise<{
 const runtime = await serve({
   name: 'model-openai',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
+  provides: { 'chat-model': '1.1.0' },
   requires: { settings: '^1.0.0' },
   methods: {
     stream: async function* (payload, context) {

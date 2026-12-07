@@ -5,6 +5,7 @@ export interface ModelOptions {
   readonly baseUrl: string
   readonly apiKey: string
   readonly model: string
+  readonly contextWindow?: number
   readonly fetchImpl?: typeof fetch
   readonly timeoutMs?: number
 }
@@ -47,6 +48,7 @@ interface InterpretedEvent {
   readonly truncated: boolean
   readonly finishReason: string | undefined
   readonly toolDeltas: readonly ToolDelta[]
+  readonly usage: { readonly inputTokens: number; readonly outputTokens: number } | null
 }
 
 function missingFields(options: ModelOptions): string[] {
@@ -97,9 +99,32 @@ function toolDeltasOf(choice: Record<string, unknown>): ToolDelta[] {
   return deltas
 }
 
+function usageFrom(parsed: Record<string, unknown>): {
+  inputTokens: number
+  outputTokens: number
+} | null {
+  const usage = parsed['usage']
+  if (!isRecord(usage)) return null
+
+  const inputTokens = usage['prompt_tokens']
+  const outputTokens = usage['completion_tokens']
+  if (typeof inputTokens !== 'number' || typeof outputTokens !== 'number') return null
+
+  return { inputTokens, outputTokens }
+}
+
 function interpretEvent(event: string): InterpretedEvent {
+  const empty = {
+    finished: false,
+    text: undefined,
+    truncated: false,
+    finishReason: undefined,
+    toolDeltas: [],
+    usage: null,
+  } as const
+
   if (event === '[DONE]') {
-    return { finished: true, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
+    return { ...empty, finished: true }
   }
 
   let parsed: unknown
@@ -111,9 +136,7 @@ function interpretEvent(event: string): InterpretedEvent {
     )
   }
 
-  if (!isRecord(parsed)) {
-    return { finished: false, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
-  }
+  if (!isRecord(parsed)) return empty
 
   if ('error' in parsed) {
     const detail = isRecord(parsed['error']) ? parsed['error']['message'] : parsed['error']
@@ -122,14 +145,15 @@ function interpretEvent(event: string): InterpretedEvent {
     )
   }
 
+  const usage = usageFrom(parsed)
   const choices = parsed['choices']
   if (!Array.isArray(choices) || choices.length === 0) {
-    return { finished: false, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
+    return { ...empty, usage }
   }
 
   const choice = choices[0]
   if (!isRecord(choice)) {
-    return { finished: false, text: undefined, truncated: false, finishReason: undefined, toolDeltas: [] }
+    return { ...empty, usage }
   }
 
   const delta = choice['delta']
@@ -142,6 +166,7 @@ function interpretEvent(event: string): InterpretedEvent {
     truncated: finishReason === 'length',
     finishReason,
     toolDeltas: toolDeltasOf(choice),
+    usage,
   }
 }
 
@@ -150,6 +175,8 @@ function requestBody(request: ModelRequest, model: string): string {
     model,
     messages: request.messages,
     stream: true,
+    stream_options: { include_usage: true },
+    ...(request.effort === undefined ? {} : { reasoning_effort: request.effort }),
     ...(request.tools === undefined || request.tools.length === 0
       ? {}
       : {
@@ -214,6 +241,7 @@ export function createModel(options: ModelOptions): ChatModel {
       let buffer = ''
       let finished = false
       let truncated = false
+      let usageRef: { inputTokens: number; outputTokens: number } | null = null
 
       const consume = (events: readonly string[]): void => {
         for (const event of events) {
@@ -222,6 +250,7 @@ export function createModel(options: ModelOptions): ChatModel {
             finished = true
             return
           }
+          if (interpreted.usage !== null) usageRef = interpreted.usage
           if (interpreted.text !== undefined) texts.push(interpreted.text)
           if (interpreted.truncated) truncated = true
 
@@ -297,6 +326,14 @@ export function createModel(options: ModelOptions): ChatModel {
 
       if (finished) {
         await reader.cancel().catch(() => undefined)
+      }
+
+      const reported = usageRef as { inputTokens: number; outputTokens: number } | null
+      yield {
+        type: 'usage',
+        inputTokens: reported?.inputTokens ?? 0,
+        outputTokens: reported?.outputTokens ?? 0,
+        contextWindow: options.contextWindow ?? 128_000,
       }
 
       yield {

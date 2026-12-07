@@ -1,5 +1,6 @@
 import { serve } from '../../sdk/src/index.ts'
 import { createTurn } from './loop.ts'
+import type { TurnPayload } from './loop.ts'
 
 let loop: ReturnType<typeof createTurn> | undefined
 
@@ -8,7 +9,7 @@ const runtime = await serve({
   version: '0.0.1',
   provides: { 'chat-loop': '1.0.0' },
   requires: {
-    'chat-model': '^1.0.0',
+    'chat-model': '^1.1.0',
     tool: '^1.0.0',
     policy: '^1.0.0',
     session: '^1.0.0',
@@ -17,7 +18,7 @@ const runtime = await serve({
   methods: {
     turn: (payload, context) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
-      return loop.turn(payload as { text: string }, context)
+      return loop.turn(payload as TurnPayload, context)
     },
     sessionInfo: () => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')

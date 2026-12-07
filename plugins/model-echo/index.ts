@@ -1,17 +1,43 @@
 import { serve } from '../../sdk/src/index.ts'
-import type { ModelRequest } from '../../plugins-official/model-openai/types.ts'
+import type { ModelRequest } from '../../contracts/chat-model/types.ts'
+
+const CJK = /[\u3000-\u9fff\uff00-\uffef]/
+const CONTEXT_WINDOW = 8192
+
+function estimate(text: string): number {
+  let tokens = 0
+  for (const character of text) tokens += CJK.test(character) ? 1 : 0.25
+  return Math.ceil(tokens)
+}
+
+function usage(input: string, answer: string): {
+  type: 'usage'
+  inputTokens: number
+  outputTokens: number
+  contextWindow: number
+} {
+  return {
+    type: 'usage',
+    inputTokens: estimate(input),
+    outputTokens: estimate(answer),
+    contextWindow: CONTEXT_WINDOW,
+  }
+}
 
 await serve({
   name: 'model-echo',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
+  provides: { 'chat-model': '1.1.0' },
   methods: {
     async *stream(payload) {
       const request = payload as ModelRequest
+      const requestText = request.messages.map((message) => message.content).join('\n')
       const last = request.messages.at(-1)
 
       if (last?.role === 'tool') {
-        yield { type: 'text', text: `工具返回：${last.content.slice(0, 300)}` }
+        const answer = `工具返回：${last.content.slice(0, 300)}`
+        yield { type: 'text', text: answer }
+        yield usage(requestText, answer)
         yield { type: 'done', reason: 'stop' }
         return
       }
@@ -19,7 +45,9 @@ await serve({
       const content = last?.content ?? ''
 
       if (content.trim() === '记得多少') {
-        yield { type: 'text', text: `我记得 ${request.messages.length} 条。` }
+        const answer = `我记得 ${request.messages.length} 条。`
+        yield { type: 'text', text: answer }
+        yield usage(requestText, answer)
         yield { type: 'done', reason: 'stop' }
         return
       }
@@ -34,6 +62,7 @@ await serve({
           type: 'tool_call',
           call: { id: `call-${Date.now()}`, name: 'run', args },
         }
+        yield usage(requestText, '')
         yield { type: 'done', reason: 'tool_calls' }
         return
       }
@@ -45,13 +74,18 @@ await serve({
           type: 'tool_call',
           call: { id: `call-${Date.now()}`, name: 'read', args: { path: match[1] } },
         }
+        yield usage(requestText, '')
         yield { type: 'done', reason: 'tool_calls' }
         return
       }
 
-      for (const piece of ['你说的是：', content, '。']) {
+      const pieces = ['你说的是：', content, '。']
+
+      for (const piece of pieces) {
         yield { type: 'text', text: piece }
       }
+
+      yield usage(requestText, pieces.join(''))
       yield { type: 'done', reason: 'stop' }
     },
   },

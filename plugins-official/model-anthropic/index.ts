@@ -8,17 +8,22 @@ function timeoutFromEnv(): number {
 }
 
 const baseUrl = process.env['XATION_BASE_URL']
+const parsedWindow = Number(process.env['XATION_CONTEXT_WINDOW'] ?? '')
+const contextWindow =
+  Number.isFinite(parsedWindow) && parsedWindow > 0 ? parsedWindow : 200_000
+
 const model = createModel({
   ...(baseUrl === undefined || baseUrl.length === 0 ? {} : { baseUrl }),
   apiKey: process.env['XATION_API_KEY'] ?? '',
   model: process.env['XATION_MODEL'] ?? '',
+  contextWindow,
   timeoutMs: timeoutFromEnv(),
 })
 
 await serve({
   name: 'model-anthropic',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
+  provides: { 'chat-model': '1.1.0' },
   methods: {
     stream: (payload, context) => model.stream(payload as ModelRequest, { signal: context.signal }),
   },

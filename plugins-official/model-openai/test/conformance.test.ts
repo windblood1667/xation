@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
 import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
-import { assertEndsWithDone, textOf, toolCallsOf } from '../../../contracts/chat-model/testkit.ts'
+import { assertEndsWithDone, textOf, toolCallsOf, usageOf } from '../../../contracts/chat-model/testkit.ts'
 
 const encoder = new TextEncoder()
 
@@ -44,6 +44,7 @@ test('契约一致性：文本流以 done:stop 收尾', async () => {
   const chunks = await collect(model)
 
   assert.equal(textOf(chunks), '你好')
+  assert.notEqual(usageOf(chunks), null)
   assertEndsWithDone(chunks, 'stop')
 })
 
@@ -69,5 +70,6 @@ test('契约一致性：工具调用以 done:tool_calls 收尾', async () => {
   const chunks = await collect(model)
 
   assert.deepEqual(toolCallsOf(chunks), [{ id: 'c1', name: 'read', args: { path: 'a.txt' } }])
+  assert.notEqual(usageOf(chunks), null)
   assertEndsWithDone(chunks, 'tool_calls')
 })
