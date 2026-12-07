@@ -15,3 +15,5 @@ export {
   ManifestError,
   PluginFailure,
 } from './errors.ts'
+
+export { parseManifest } from './manifest.ts'
