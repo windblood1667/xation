@@ -41,3 +41,36 @@ if node "$ROOT/tools/lint-code.ts" "$TMP/bad-code" >/dev/null 2>&1; then
   exit 1
 fi
 printf '注入 any：被抓住\n'
+
+# 5-7. 通用化规则：未使用泛型、空成员、按插件名特判
+run_rule() {
+  name=$1
+  expect=$2
+  dir="$TMP/rule-$name"
+  mkdir -p "$dir/plugins/model-echo" "$dir/sdk"
+  printf '{"name":"model-echo","version":"1.0.0","main":"x.ts"}' > "$dir/plugins/model-echo/manifest.json"
+  cat > "$dir/sdk/bad.ts"
+
+  if OUTPUT=$(node "$ROOT/tools/lint-generic.ts" "$dir" 2>&1); then
+    printf '守卫失效：%s 没有被抓住\n' "$name" >&2
+    exit 1
+  fi
+
+  printf '%s' "$OUTPUT" | grep -q "$expect" || {
+    printf '守卫抓错了（%s）：%s\n' "$name" "$OUTPUT" >&2
+    exit 1
+  }
+  printf '注入 %s：被抓住\n' "$name"
+}
+
+run_rule unused '泛型' <<'TS'
+function wrap<T>(value: number) { return value }
+TS
+
+run_rule branch '特判' <<'TS'
+function pick(runtime: string) { if (runtime === 'model-echo') { return 1 } return 0 }
+TS
+
+run_rule empty '空成员' <<'TS'
+function todo(): never { throw new Error('unsupported') }
+TS

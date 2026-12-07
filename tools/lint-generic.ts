@@ -14,6 +14,20 @@ interface Loaded {
   readonly manifest: Manifest
 }
 
+function walk(directory: string): string[] {
+  const files: string[] = []
+
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'test') continue
+    const full = path.join(directory, entry.name)
+
+    if (entry.isDirectory()) files.push(...walk(full))
+    else if (entry.name.endsWith('.ts')) files.push(full)
+  }
+
+  return files
+}
+
 function collect(root: string): Loaded[] {
   const found: Loaded[] = []
 
@@ -35,14 +49,21 @@ function collect(root: string): Loaded[] {
 
 const root = process.argv[2] ?? '.'
 const plugins = collect(root)
+const pluginNames = plugins.map((plugin) => plugin.manifest.name)
 
-// 内核自带的只读能力：插件可以 requires，但不能 provides。
-const BUILTINS: Readonly<Record<string, string>> = { host: '1.0.0' }
+let failures = 0
 
-const providers = new Map<string, string[]>()
-for (const capability of Object.keys(BUILTINS)) {
-  providers.set(capability, ['(内核自带)'])
+function fail(message: string, advice: string): void {
+  failures += 1
+  console.error(`✗ ${message}`)
+  console.error(`  修复建议：${advice}`)
 }
+
+// 1. 能力图：基础集里不能有两个实现；requires 必须有人提供。
+const BUILTINS: Readonly<Record<string, string>> = { host: '1.0.0' }
+const providers = new Map<string, string[]>()
+for (const capability of Object.keys(BUILTINS)) providers.set(capability, ['(内核自带)'])
+
 const providersByArea = new Map<string, Map<string, string[]>>()
 
 for (const plugin of plugins) {
@@ -59,36 +80,80 @@ for (const plugin of plugins) {
   }
 }
 
-let failures = 0
-
-// plugins/ 是真正会被一起加载的基础集，必须唯一；
-// plugins-official/ 是可选取舍的目录，允许存在多个同类实现。
 const baseSet = providersByArea.get('plugins')
 if (baseSet !== undefined) {
   for (const [capability, names] of baseSet) {
     if (names.length <= 1) continue
-    failures += 1
-    console.error(`✗ 基础集里能力 ${capability} 被多个插件提供：${names.join(', ')}`)
-    console.error('  修复建议：基础集同一时间只能有一个实现；换装请移走其中一个')
+    fail(
+      `基础集里能力 ${capability} 被多个插件提供：${names.join(', ')}`,
+      '基础集同一时间只能有一个实现；换装请移走其中一个',
+    )
   }
-}
-
-for (const [capability, names] of providers) {
-  if (names.length <= 1) continue
 }
 
 for (const plugin of plugins) {
   for (const capability of Object.keys(plugin.manifest.requires ?? {})) {
     if (providers.has(capability)) continue
-    failures += 1
-    console.error(`✗ 插件 ${plugin.manifest.name} 需要 ${capability}，但没有任何插件提供`)
-    console.error('  修复建议：把提供者放进同一个插件目录，或去掉这条 requires')
+    fail(
+      `插件 ${plugin.manifest.name} 需要 ${capability}，但没有任何插件提供`,
+      '把提供者放进同一个插件目录，或去掉这条 requires',
+    )
+  }
+}
+
+// 2. 源码规则：未使用的泛型参数、空成员、按实现名特判。
+const codeTargets = ['sdk', 'plugins', 'plugins-official', 'tui']
+  .map((name) => path.resolve(root, name))
+  .filter((directory) => fs.existsSync(directory))
+
+const GENERIC_DECL = /\b(?:function|const|let|interface|type|class)\s+([A-Za-z0-9_$]+)\s*<([^>]+)>/g
+const UNSUPPORTED = /throw\s+new\s+Error\(\s*['"`][^'"`]*(not implemented|unsupported|todo)/i
+
+function escape(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+for (const target of codeTargets) {
+  for (const file of walk(target)) {
+    const source = fs.readFileSync(file, 'utf8')
+    const relative = path.relative(root, file)
+
+    for (const match of source.matchAll(GENERIC_DECL)) {
+      const params = (match[2] ?? '')
+        .split(',')
+        .map((part) => part.trim().split(/[:\s=]/)[0] ?? '')
+        .filter((part) => part.length > 0)
+
+      for (const param of params) {
+        const uses = source.match(new RegExp(`\\b${escape(param)}\\b`, 'g'))?.length ?? 0
+        if (uses <= 1) {
+          fail(
+            `未使用的泛型参数 ${param}（${relative}）`,
+            '删掉参数，等第二个实参真的出现再加回来',
+          )
+        }
+      }
+    }
+
+    const lines = source.split('\n')
+    lines.forEach((line, index) => {
+      if (UNSUPPORTED.test(line)) {
+        fail(`${relative}:${index + 1} 空成员：抛 not implemented / unsupported`, '要么实现，要么删掉这个成员')
+      }
+
+      for (const name of pluginNames) {
+        const branch = new RegExp(`[=!]==?\\s*['"\`]${escape(name)}['"\`]`)
+        if (branch.test(line)) {
+          fail(`${relative}:${index + 1} 按具体插件名 ${name} 特判`, '按能力名或分类判断，不要认具体实现')
+        }
+      }
+    })
   }
 }
 
 if (failures === 0) {
-  console.log(`✓ 能力图检查通过（${plugins.length} 个插件，${providers.size} 个能力）`)
+  console.log(`✓ 通用化检查通过（${plugins.length} 个插件，${providers.size} 个能力）`)
 } else {
-  console.error(`能力图检查失败：${failures} 处`)
+  console.error(`通用化检查失败：${failures} 处`)
   process.exitCode = 1
 }
