@@ -11,6 +11,10 @@
     "start": "node apps/cli/src/main.ts"
   },
   "devDependencies": {
+    "@plugagent/kernel": "workspace:*",
+    "@plugagent/plugin-channel-terminal": "workspace:*",
+    "@plugagent/plugin-loop-basic": "workspace:*",
+    "@plugagent/plugin-model-openai": "workspace:*",
     "@types/node": "^24.0.0",
     "typescript": "^5.7.0"
   }
