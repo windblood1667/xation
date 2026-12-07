@@ -1,33 +1,8 @@
-export interface ToolCall {
-  readonly id: string
-  readonly name: string
-  readonly args: unknown
-}
-
-export interface ToolDescriptor {
-  readonly name: string
-  readonly description: string
-  readonly parameters: Record<string, unknown>
-}
-
-export interface ChatMessage {
-  readonly role: 'system' | 'user' | 'assistant' | 'tool'
-  readonly content: string
-  readonly toolCalls?: readonly ToolCall[]
-  readonly toolCallId?: string
-  readonly toolName?: string
-}
-
-export interface ModelRequest {
-  readonly messages: readonly ChatMessage[]
-  readonly tools?: readonly ToolDescriptor[]
-}
-
-export type ModelChunk =
-  | { readonly type: 'text'; readonly text: string }
-  | { readonly type: 'tool_call'; readonly call: ToolCall }
-  | { readonly type: 'done'; readonly reason: 'stop' | 'length' | 'aborted' | 'tool_calls' }
-
-export interface ChatModel {
-  stream(request: ModelRequest, options: { signal: AbortSignal }): AsyncIterable<ModelChunk>
-}
+export type {
+  ChatMessage,
+  ChatModel,
+  ModelChunk,
+  ModelRequest,
+  ToolCall,
+  ToolDescriptor,
+} from '../../contracts/chat-model/types.ts'

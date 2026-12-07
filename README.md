@@ -70,7 +70,8 @@ dist/xation/xation           # 直接跑：内核、运行时、插件都在这�
 kernel/             Go 内核：装载、排序、拉起、监督、登记
 sdk/                插件 SDK：握手、分帧、流式、取消、一次性令牌
 plugins/            默认插件（回声模型、循环、终端）
-plugins-official/   官方可选插件（真模型）
+plugins-official/   官方可选插件（OpenAI 兼容、Anthropic 两个真模型）
+contracts/          公共契约：类型 + 一致性断言
 docs/               设计文档、计划、插件写作指南
 examples/           插件模板
 ```

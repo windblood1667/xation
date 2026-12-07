@@ -55,12 +55,15 @@ for (const plugin of plugins) {
 
 let failures = 0
 
-for (const [area, areaMap] of providersByArea) {
-  for (const [capability, names] of areaMap) {
+// plugins/ 是真正会被一起加载的基础集，必须唯一；
+// plugins-official/ 是可选取舍的目录，允许存在多个同类实现。
+const baseSet = providersByArea.get('plugins')
+if (baseSet !== undefined) {
+  for (const [capability, names] of baseSet) {
     if (names.length <= 1) continue
     failures += 1
-    console.error(`✗ [${area}] 能力 ${capability} 被多个插件提供：${names.join(', ')}`)
-    console.error('  修复建议：同一个插件目录里只保留一个实现')
+    console.error(`✗ 基础集里能力 ${capability} 被多个插件提供：${names.join(', ')}`)
+    console.error('  修复建议：基础集同一时间只能有一个实现；换装请移走其中一个')
   }
 }
 

@@ -1,0 +1,6 @@
+{
+  "name": "model-anthropic",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "chat-model": "1.0.0" }
+}
