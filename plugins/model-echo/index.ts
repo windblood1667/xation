@@ -17,6 +17,13 @@ await serve({
       }
 
       const content = last?.content ?? ''
+
+      if (content.trim() === '记得多少') {
+        yield { type: 'text', text: `我记得 ${request.messages.length} 条。` }
+        yield { type: 'done', reason: 'stop' }
+        return
+      }
+
       const match = /^(?:读|read)\s+(.+)$/.exec(content.trim())
 
       if (match?.[1] !== undefined) {

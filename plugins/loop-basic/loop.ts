@@ -23,14 +23,65 @@ interface ToolInfo {
 
 const MAX_STEPS = 8
 
-export function createTurn(model: Client, tools: Client, policy: Client) {
+export function createTurn(model: Client, tools: Client, policy: Client, session: Client) {
   const transcript: ChatMessage[] = []
+  let sessionId: string | null = null
+  let resumed = false
 
-  return async function* turn(
+  async function ensureSession(): Promise<string> {
+    if (sessionId !== null) return sessionId
+
+    const wanted = process.env['XATION_RESUME'] ?? ''
+
+    if (wanted === 'latest') {
+      const ref = (await session.call('latest', {})) as { id: string } | null
+      if (ref !== null) {
+        const data = (await session.call('load', { sessionId: ref.id })) as {
+          id: string
+          records: ChatMessage[]
+        } | null
+        if (data !== null) {
+          transcript.push(...data.records)
+          sessionId = data.id
+          resumed = true
+        }
+      }
+    } else if (wanted.length > 0) {
+      const data = (await session.call('load', { sessionId: wanted })) as {
+        id: string
+        records: ChatMessage[]
+      } | null
+      if (data !== null) {
+        transcript.push(...data.records)
+        sessionId = data.id
+        resumed = true
+      }
+    }
+
+    if (sessionId === null) {
+      sessionId = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+    }
+
+    return sessionId
+  }
+
+  async function record(message: ChatMessage): Promise<void> {
+    const id = await ensureSession()
+    await session.call('append', { sessionId: id, record: { ...message, at: Date.now() } })
+  }
+
+  async function info(): Promise<{ id: string; resumed: boolean; messages: number }> {
+    return { id: await ensureSession(), resumed, messages: transcript.length }
+  }
+
+  const turn = async function* turnInternal(
     payload: TurnPayload,
     context: TurnContext,
   ): AsyncGenerator<unknown> {
-    transcript.push({ role: 'user', content: payload.text })
+    await ensureSession()
+    const userMessage: ChatMessage = { role: 'user', content: payload.text }
+    transcript.push(userMessage)
+    await record(userMessage)
 
     const list = (await tools.call('list', {})) as ToolInfo[]
     const descriptors = list.map(({ name, description, parameters }) => ({
@@ -67,11 +118,15 @@ export function createTurn(model: Client, tools: Client, policy: Client) {
       }
 
       if (calls.length === 0) {
-        transcript.push({ role: 'assistant', content: answer })
+        const message: ChatMessage = { role: 'assistant', content: answer }
+        transcript.push(message)
+        await record(message)
         return
       }
 
-      transcript.push({ role: 'assistant', content: answer, toolCalls: calls })
+      const assistantMessage: ChatMessage = { role: 'assistant', content: answer, toolCalls: calls }
+      transcript.push(assistantMessage)
+      await record(assistantMessage)
 
       for (const call of calls) {
         const info = list.find((tool) => tool.name === call.name)
@@ -98,15 +153,19 @@ export function createTurn(model: Client, tools: Client, policy: Client) {
         }
 
         yield { type: 'tool', name: call.name, output }
-        transcript.push({
+        const toolMessage: ChatMessage = {
           role: 'tool',
           content: output,
           toolCallId: call.id,
           toolName: call.name,
-        })
+        }
+        transcript.push(toolMessage)
+        await record(toolMessage)
       }
     }
 
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
   }
+
+  return { turn, info }
 }

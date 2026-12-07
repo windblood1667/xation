@@ -24,6 +24,7 @@ const stages: readonly Stage[] = [
       'node --test plugins/tool-fs/test/security.test.ts plugins-official/model-openai/test/security.test.ts',
   },
   { name: 'test:swap', command: 'sh tools/smoke-swap.sh' },
+  { name: 'test:session', command: 'sh tools/smoke-session.sh' },
   { name: 'test:integration', command: 'sh tools/smoke-integration.sh' },
   { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
   { name: 'smoke:dist', command: 'sh tools/smoke-dist.sh' },
@@ -48,7 +49,7 @@ for (const stage of stages) {
 }
 
 console.log(`已实现 ${stages.length} 阶段（本 MVP）`)
-console.log('17 个阶段已全部接线（15 条发布门禁 + check:policy + check:dist）')
+console.log('18 个阶段已全部接线（15 条发布门禁 + check:policy + check:dist + test:session）')
 
 if (failed) {
   process.exitCode = 1

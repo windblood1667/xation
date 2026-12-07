@@ -24,6 +24,7 @@ prepare() {
   rm -rf "$out"
   mkdir -p "$out/data/runtime" "$out/plugins"
   cp -R "$ROOT/plugins/." "$out/plugins/"
+  cp -R "$ROOT/contracts" "$out/contracts"
   cp -R "$ROOT/sdk" "$out/sdk"
   cp -R "$ROOT/tui" "$out/tui"
   printf '0.0.1\n' > "$out/data/version"

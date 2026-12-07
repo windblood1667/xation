@@ -6,8 +6,19 @@ OUT="$ROOT/dist/xation"
 
 sh "$ROOT/tools/build-dist.sh" "$OUT"
 
-OUTPUT=$(printf '/ls\n读 package.json\n你好\n' | "$OUT/xation" 2>&1)
+SESSIONS=$(mktemp -d -t xation-dist-sessions.XXXXXX)
+trap 'rm -rf "$SESSIONS"' EXIT
+
+set +e
+OUTPUT=$(printf '/ls\n读 package.json\n你好\n' | XATION_SESSION_DIR="$SESSIONS" "$OUT/xation" 2>&1)
+STATUS=$?
+set -e
 printf '%s\n' "$OUTPUT"
+
+if [ "$STATUS" -ne 0 ]; then
+  printf 'xation 退出码 %s\n' "$STATUS" >&2
+  exit 1
+fi
 
 printf '%s' "$OUTPUT" | grep -q 'kernel/'
 printf '%s' "$OUTPUT" | grep -q 'plugagent'

@@ -3,15 +3,16 @@ set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$(mktemp -t xation-kernel.XXXXXX)
-trap 'rm -f "$BIN"' EXIT
+SESSIONS=$(mktemp -d -t xation-smoke-sessions.XXXXXX)
+trap 'rm -f "$BIN"; rm -rf "$SESSIONS"' EXIT
 
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
 
-OUTPUT=$(printf '/ls\n/plugins\n读 package.json\n你好\n' | "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
+OUTPUT=$(printf '/ls\n/plugins\n读 package.json\n你好\n' | XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
 printf '%s\n' "$OUTPUT"
 
 printf '%s' "$OUTPUT" | grep -q 'kernel/'
-printf '%s' "$OUTPUT" | grep -q 'policy-basic ✓'
+printf '%s' "$OUTPUT" | grep -q 'policy-basic@0.0.1 ✓'
 printf '%s' "$OUTPUT" | grep -q 'model-echo@0.0.1'
 printf '%s' "$OUTPUT" | grep -q '提供:'
 printf '%s' "$OUTPUT" | grep -q 'plugagent'

@@ -16,6 +16,9 @@ ln -s "$ROOT/examples/hello" "$DIR/hello"
 "$BIN" plugins "$DIR" | grep -q 'hello@0.0.1'
 printf '模板插件被识别\n'
 
-OUTPUT=$(printf '你好\n' | "$BIN" boot --runtime node --console channel-terminal "$DIR" 2>&1)
+SESSIONS=$(mktemp -d -t xation-docs-sessions.XXXXXX)
+trap 'rm -f "$BIN"; rm -rf "$DIR" "$SESSIONS"' EXIT
+
+OUTPUT=$(printf '你好\n' | XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$DIR" 2>&1)
 printf '%s' "$OUTPUT" | grep -q '你说的是：你好。'
 printf '带模板插件的整机启动通过\n'

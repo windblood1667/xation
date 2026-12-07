@@ -19,6 +19,7 @@ cp "$NODE" "$OUT/data/runtime/node"
 chmod +x "$OUT/data/runtime/node"
 
 cp -R "$ROOT/plugins/." "$OUT/plugins/"
+cp -R "$ROOT/contracts" "$OUT/contracts"
 cp -R "$ROOT/sdk" "$OUT/sdk"
 cp -R "$ROOT/tui" "$OUT/tui"
 printf '0.0.1\n' > "$OUT/data/version"

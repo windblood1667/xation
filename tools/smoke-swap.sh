@@ -24,7 +24,7 @@ assemble() {
   target=$1
   shift
   mkdir -p "$target"
-  for plugin in policy-basic tool-fs loop-basic channel-terminal; do
+  for plugin in policy-basic session-jsonl tool-fs loop-basic channel-terminal; do
     ln -s "$ROOT/plugins/$plugin" "$target/$plugin"
   done
 }
@@ -38,7 +38,7 @@ ln -s "$ROOT/plugins-official/model-openai" "$WORK/b/model-openai"
 assemble "$WORK/c"
 ln -s "$ROOT/plugins-official/model-anthropic" "$WORK/c/model-anthropic"
 
-OUT_A=$(printf '你好\n' | "$BIN" boot --runtime node --console channel-terminal "$WORK/a" 2>&1)
+OUT_A=$(printf '你好\n' | XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$WORK/a" 2>&1)
 printf '%s' "$OUT_A" | grep -q '你说的是：你好。'
 printf 'A 组（回声模型）通过\n'
 
@@ -75,11 +75,11 @@ sleep 1
 OPENAI_PORT=$(head -1 "$WORK/openai.port")
 ANTHROPIC_PORT=$(head -1 "$WORK/anthropic.port")
 
-OUT_B=$(printf '你好\n' | XATION_BASE_URL="http://127.0.0.1:${OPENAI_PORT}/v1" XATION_API_KEY=test XATION_MODEL=test "$BIN" boot --runtime node --console channel-terminal "$WORK/b" 2>&1)
+OUT_B=$(printf '你好\n' | XATION_BASE_URL="http://127.0.0.1:${OPENAI_PORT}/v1" XATION_API_KEY=test XATION_MODEL=test XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$WORK/b" 2>&1)
 printf '%s' "$OUT_B" | grep -q '你好，来自 OpenAI 兼容插件。'
 printf 'B 组（OpenAI 兼容插件）通过\n'
 
-OUT_C=$(printf '你好\n' | XATION_BASE_URL="http://127.0.0.1:${ANTHROPIC_PORT}/v1" XATION_API_KEY=test XATION_MODEL=test "$BIN" boot --runtime node --console channel-terminal "$WORK/c" 2>&1)
+OUT_C=$(printf '你好\n' | XATION_BASE_URL="http://127.0.0.1:${ANTHROPIC_PORT}/v1" XATION_API_KEY=test XATION_MODEL=test XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$WORK/c" 2>&1)
 printf '%s' "$OUT_C" | grep -q '你好，来自 Anthropic 插件。'
 printf 'C 组（Anthropic 插件）通过\n'
 

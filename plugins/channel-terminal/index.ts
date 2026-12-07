@@ -142,6 +142,15 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
     case '/plugins':
       return (await pluginDetails()).join('\n')
 
+    case '/session': {
+      const info = (await loop.call('sessionInfo', {})) as {
+        id: string
+        resumed: boolean
+        messages: number
+      }
+      return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
+    }
+
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
       try {

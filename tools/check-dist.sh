@@ -15,7 +15,7 @@ check() {
     return 0
   fi
 
-  for required in "$binary" "data/runtime/$runtime" "data/version" "plugins"; do
+  for required in "$binary" "data/runtime/$runtime" "data/version" "plugins" "contracts"; do
     if [ ! -e "$dir/$required" ]; then
       printf '✗ %s 缺少 %s\n' "$name" "$required" >&2
       failures=$((failures + 1))

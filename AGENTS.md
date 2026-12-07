@@ -146,7 +146,7 @@ xation/
 一条命令：`pnpm selftest`。全程**离线、无 API key、确定性、可重复**。
 15 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
 
-> 17 个阶段已接线（15 条门禁 + `check:policy` + `check:dist`）。`test:contracts` 已跑 `chat-model` 契约的一致性测试（OpenAI 兼容 + Anthropic 两个真实实现）；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判；配置项取值覆盖还没做。
+> 18 个阶段已接线（15 条门禁 + `check:policy` + `check:dist` + `test:session`）。`test:contracts` 已跑 `chat-model` 契约的一致性测试（OpenAI 兼容 + Anthropic 两个真实实现）；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判；配置项取值覆盖还没做。
 
 ### 7.1 阶段清单
 

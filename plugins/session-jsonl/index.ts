@@ -1,0 +1,20 @@
+import os from 'node:os'
+import path from 'node:path'
+
+import { serve } from '../../sdk/src/index.ts'
+import { createSessionStore } from './session.ts'
+
+const directory = process.env['XATION_SESSION_DIR'] ?? path.join(os.homedir(), '.xation', 'sessions')
+const store = createSessionStore(directory)
+
+await serve({
+  name: 'session-jsonl',
+  version: '0.0.1',
+  provides: { session: '1.0.0' },
+  methods: {
+    append: (payload) => store.append(payload as Parameters<typeof store.append>[0]),
+    load: (payload) => store.load(payload as Parameters<typeof store.load>[0]),
+    latest: () => store.latest(),
+    list: () => store.list(),
+  },
+})
