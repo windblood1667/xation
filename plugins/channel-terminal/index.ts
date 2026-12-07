@@ -286,6 +286,7 @@ function runInteractive(): void {
 
   async function runTurn(text: string): Promise<void> {
     const id = `a-${Date.now()}`
+    set({ type: 'scroll', scroll: 0 })
     set({ type: 'user', text })
     set({ type: 'busy', busy: true })
 
@@ -351,6 +352,7 @@ function runInteractive(): void {
     if (text === '/tui') {
       const next = state.mode === 'inline' ? 'fullscreen' : 'inline'
       set({ type: 'mode', mode: next })
+      set({ type: 'scroll', scroll: 0 })
       writeMode(next)
       return
     }
@@ -415,9 +417,23 @@ function runInteractive(): void {
       shutdown()
     }
 
+    if (
+      state.mode === 'fullscreen' &&
+      (key.type === 'pageup' || key.type === 'pagedown' || key.type === 'home' || key.type === 'end')
+    ) {
+      const page = Math.max(1, (process.stdout.rows ?? 24) - 8)
+
+      if (key.type === 'pageup') set({ type: 'scroll', scroll: state.scroll + page })
+      if (key.type === 'pagedown') set({ type: 'scroll', scroll: Math.max(0, state.scroll - page) })
+      if (key.type === 'home') set({ type: 'scroll', scroll: 99999 })
+      if (key.type === 'end') set({ type: 'scroll', scroll: 0 })
+      return
+    }
+
     const result = applyKey(editor, key)
     editor = result.editor
     set({ type: 'input', text: editor.text })
+    set({ type: 'cursor', cursor: editor.cursor })
 
     if (result.submit !== undefined) void submit(result.submit)
   }
