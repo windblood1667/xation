@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@plugagent/kernel": ["./packages/kernel/src/index.ts"],
+      "@plugagent/plugin-model-openai": ["./packages/plugin-model-openai/src/index.ts"],
+      "@plugagent/plugin-channel-terminal": ["./packages/plugin-channel-terminal/src/index.ts"],
+      "@plugagent/plugin-loop-basic": ["./packages/plugin-loop-basic/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/test/**/*.ts",
+    "apps/*/src/**/*.ts",
+    "tests/**/*.ts",
+    "tools/**/*.ts"
+  ]
+}
