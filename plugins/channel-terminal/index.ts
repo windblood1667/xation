@@ -12,9 +12,9 @@ import {
   readMode,
   writeMode,
 } from '../../tui/src/index.ts'
-import type { Key, Renderer, ViewEvent } from '../../tui/src/index.ts'
+import type { Key, Renderer, ViewEvent, ViewModal } from '../../tui/src/index.ts'
 
-type Ask = (reason: string) => Promise<boolean>
+type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 
 interface Verdict {
   readonly decision: 'allow' | 'deny' | 'ask'
@@ -45,6 +45,28 @@ mode = String(await policy.call('getMode', {}))
 
 async function decide(name: string, kind: string): Promise<Verdict> {
   return (await policy.call('decide', { tool: { name, kind } })) as Verdict
+}
+
+async function readPrevious(path: string): Promise<string | null> {
+  try {
+    return await runTool('read', { path })
+  } catch {
+    return null
+  }
+}
+
+function previewDiff(previous: string | null, next: string): string[] {
+  const oldLines = previous === null ? [] : previous.split('\n')
+  const nextLines = next.split('\n')
+  const lines: string[] = []
+
+  lines.push(previous === null ? '（新文件）' : `旧文件 ${oldLines.length} 行`)
+  lines.push(`+ 新内容 ${nextLines.length} 行`)
+
+  for (const line of nextLines.slice(0, 8)) lines.push(`+ ${line}`)
+  if (nextLines.length > 8) lines.push(`+ …还有 ${nextLines.length - 8} 行`)
+
+  return lines
 }
 
 async function runTool(name: string, args: Record<string, unknown>): Promise<string> {
@@ -104,7 +126,11 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       if (verdict.decision === 'deny') return `已拒绝：${verdict.reason}`
 
       if (verdict.decision === 'ask') {
-        const approved = await ask(verdict.reason)
+        const previous = await readPrevious(target)
+        const approved = await ask(verdict.reason, {
+          title: `写入 ${target}`,
+          lines: previewDiff(previous, content),
+        })
         if (!approved) return '已取消'
         await policy.call('allowForSession', { name: 'write' })
       }
@@ -154,7 +180,8 @@ function runInteractive(): void {
     process.exit(0)
   }
 
-  function askApproval(reason: string): Promise<boolean> {
+  function askApproval(reason: string, modal: ViewModal): Promise<boolean> {
+    set({ type: 'modal', modal })
     set({ type: 'notice', text: `${reason}：按 y 允许并记住本次会话，其它键取消` })
     return new Promise((resolve) => {
       approval = resolve
@@ -214,6 +241,7 @@ function runInteractive(): void {
       const resolve = approval
       approval = null
       const approved = key.type === 'text' && (key.text === 'y' || key.text === 'Y')
+      set({ type: 'modal', modal: null })
       set({ type: 'notice', text: approved ? '已允许' : '已取消' })
       resolve(approved)
       return

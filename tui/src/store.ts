@@ -14,6 +14,11 @@ export interface ViewStatus {
   readonly elapsedMs: number
 }
 
+export interface ViewModal {
+  readonly title: string
+  readonly lines: readonly string[]
+}
+
 export interface ViewState {
   readonly messages: readonly ViewMessage[]
   readonly mode: ViewMode
@@ -21,6 +26,7 @@ export interface ViewState {
   readonly busy: boolean
   readonly input: string
   readonly notice: string | null
+  readonly modal: ViewModal | null
 }
 
 export type ViewEvent =
@@ -33,6 +39,7 @@ export type ViewEvent =
   | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
   | { readonly type: 'input'; readonly text: string }
   | { readonly type: 'busy'; readonly busy: boolean }
+  | { readonly type: 'modal'; readonly modal: ViewModal | null }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -42,6 +49,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     busy: false,
     input: '',
     notice: null,
+    modal: null,
   }
 }
 
@@ -97,5 +105,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, input: event.text }
     case 'busy':
       return { ...state, busy: event.busy }
+    case 'modal':
+      return { ...state, modal: event.modal }
   }
 }

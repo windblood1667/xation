@@ -37,6 +37,7 @@ export function createRenderer(terminal: Terminal): Renderer {
   let lastNotice: string | null = null
   let promptVisible = false
   let atLineStart = true
+  let lastModalKey = ""
 
   function reprintAll(state: ViewState): void {
     printed.clear()
@@ -82,6 +83,16 @@ export function createRenderer(terminal: Terminal): Renderer {
       atLineStart = true
     }
 
+    const modalKey = state.modal === null ? '' : JSON.stringify(state.modal)
+    if (state.modal !== null && modalKey !== lastModalKey) {
+      if (!atLineStart) terminal.write('\n')
+      terminal.write(`— ${state.modal.title} —\n`)
+      for (const line of state.modal.lines) terminal.write(`${line}\n`)
+      lastModalKey = modalKey
+      atLineStart = true
+    }
+    if (state.modal === null) lastModalKey = ''
+
     const streaming = state.messages.some((message) => !message.done)
 
     if (!state.busy && !streaming) {
@@ -102,10 +113,15 @@ export function createRenderer(terminal: Terminal): Renderer {
     )
 
     const body: string[] = []
-    for (const message of state.messages) {
-      const prefix = rolePrefix(message.role)
-      for (const line of wrap(message.text, Math.max(1, width - PREFIX_WIDTH))) {
-        body.push(`${prefix}${line}`)
+    if (state.modal !== null) {
+      body.push(`— ${state.modal.title} —`)
+      for (const line of state.modal.lines) body.push(truncate(line, width))
+    } else {
+      for (const message of state.messages) {
+        const prefix = rolePrefix(message.role)
+        for (const line of wrap(message.text, Math.max(1, width - PREFIX_WIDTH))) {
+          body.push(`${prefix}${line}`)
+        }
       }
     }
 
@@ -113,9 +129,12 @@ export function createRenderer(terminal: Terminal): Renderer {
     const visible = body.slice(-bodyHeight)
     while (visible.length < bodyHeight) visible.unshift('')
 
-    const footer = state.busy
-      ? '思考中…   Ctrl-C 中断'
-      : `${state.notice ?? ''}   /tui 切换视图   Ctrl-D 退出`
+    const footer =
+      state.modal !== null
+        ? '按 y 允许并记住本次会话，其它键取消'
+        : state.busy
+          ? '思考中…   Ctrl-C 中断'
+          : `${state.notice ?? ''}   /tui 切换视图   Ctrl-D 退出`
 
     return [
       header,

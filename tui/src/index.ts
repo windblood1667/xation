@@ -5,6 +5,7 @@ export type {
   ViewRole,
   ViewState,
   ViewStatus,
+  ViewModal,
 } from './store.ts'
 export { applyEvent, initialState } from './store.ts'
 export type { Renderer, Terminal } from './render.ts'

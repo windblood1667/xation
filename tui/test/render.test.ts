@@ -110,3 +110,20 @@ test('全屏只重画变化的部分', () => {
   assert.ok(delta.includes('你好'))
   assert.ok(!delta.includes('pluga'))
 })
+
+test('全屏视图显示写入预览，而不是把内容混进对话', () => {
+  const terminal = fakeTerminal(40, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: '写入 a.txt', lines: ['（新文件）', '+ 第一行'] },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('写入 a.txt'))
+  assert.ok(visible.includes('+ 第一行'))
+  assert.ok(visible.includes('按 y 允许'))
+})
