@@ -27,9 +27,14 @@ for (;;) {
   const text = String(next.value)
   if (text.trim().length === 0) continue
 
-  for await (const event of loop.stream('turn', { text })) {
-    const chunk = event as { readonly type?: string; readonly text?: string }
-    if (chunk.type === 'text') process.stdout.write(chunk.text ?? '')
+  try {
+    for await (const event of loop.stream('turn', { text })) {
+      const chunk = event as { readonly type?: string; readonly text?: string }
+      if (chunk.type === 'text') process.stdout.write(chunk.text ?? '')
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    process.stdout.write(`\n出错了：${reason}`)
   }
 
   process.stdout.write('\n> ')

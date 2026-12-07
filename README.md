@@ -21,6 +21,17 @@ sh tools/smoke-plugins.sh
 printf '你好\n' | /tmp/xation-kernel boot --runtime node --console channel-terminal plugins
 ```
 
+### 换成真模型
+
+同一个能力只允许一个实现：把 `plugins-official/model-openai` 放进插件目录，移走 `plugins/model-echo`，然后：
+
+```bash
+XATION_BASE_URL=https://api.example.com/v1 \
+XATION_API_KEY=sk-... \
+XATION_MODEL=your-model \
+/tmp/xation-kernel boot --runtime node --console channel-terminal plugins
+```
+
 ## 旧内核（TypeScript，过渡中）
 
 下面的命令跑的是旧的那套，等真模型搬过去就删除。

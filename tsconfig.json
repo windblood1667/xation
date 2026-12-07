@@ -30,6 +30,7 @@
     "tests/**/*.ts",
     "tools/**/*.ts",
     "sdk/**/*.ts",
-    "plugins/**/*.ts"
+    "plugins/**/*.ts",
+    "plugins-official/**/*.ts"
   ]
 }
