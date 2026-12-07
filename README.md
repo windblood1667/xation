@@ -59,11 +59,14 @@ XATION_MODEL=your-model \
 ## 打包
 
 ```bash
-sh tools/build-dist.sh       # 生成 dist/xation
-dist/xation/xation           # 直接跑：内核、运行时、插件都在这个目录里
+sh tools/build-dist.sh        # 只生成当前平台：dist/xation
+sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
+dist/xation/xation            # 直接跑：内核、运行时、插件都在这个目录里
 ```
 
 发行目录里 `xation` 是内核本体，`data/runtime` 是给插件用的运行时，`plugins/` 是全部插件。复制即安装，删除即卸载。
+
+`build-dist-all.sh` 会下载对应平台的 Node 运行时，产出 `dist/xation-win`（PE32+ x64）和 `dist/xation-linux`（ELF x64）。**这两份在这台 macOS 上只验证了产物格式与目录结构，没有实际运行过。**
 
 ## 结构
 
