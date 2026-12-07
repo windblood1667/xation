@@ -19,7 +19,7 @@ go build -o xation .
 ./xation boot --runtime node testdata/node-plugins
 ```
 
-`testdata/node-plugins` 里是两个用 JavaScript 写的假插件：模型插件开一个本地端口，循环插件拿到地址和一次性令牌后**直接连过去**发请求，宿主不在数据路径上。跑起来会看到插件打出的 `ROUTED pong`。
+`testdata/node-plugins` 里是两个用 JavaScript 写的假插件：模型插件开一个 Unix 套接字（Windows 上是命名管道；位置在 `~/.xation/run/`，不在系统临时目录，因为网络盘可能不支持），循环插件拿到路径和一次性令牌后**直接连过去**发请求，宿主不在数据路径上。跑起来会看到插件打出的 `ROUTED pong`。
 
 ## 本机注意
 

@@ -1,7 +1,9 @@
+import fs from 'node:fs'
 import net from 'node:net'
 
-import { createReader, stdio, writeFrame } from '../_shared/frame.mjs'
+import { createReader, socketPath, stdio, writeFrame } from '../_shared/frame.mjs'
 
+const address = socketPath('model')
 const { send, next } = stdio()
 let token = ''
 
@@ -31,17 +33,26 @@ const server = net.createServer((socket) => {
   })
 })
 
-server.listen(0, '127.0.0.1', async () => {
-  const address = server.address()
-  const listen = `127.0.0.1:${address.port}`
+function cleanup() {
+  if (process.platform !== 'win32') {
+    try {
+      fs.unlinkSync(address)
+    } catch {
+      // 已经不存在就算了
+    }
+  }
+}
 
+process.on('exit', cleanup)
+
+server.listen(address, async () => {
   send({
     type: 'hello',
     protocol: 1,
     name: 'model-fake',
     version: '0.0.1',
     provides: { 'chat-model': '1.0.0' },
-    listen,
+    listen: address,
   })
 
   const welcome = await next()

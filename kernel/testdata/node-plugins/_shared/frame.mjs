@@ -1,4 +1,7 @@
+import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 
 export function writeFrame(stream, message) {
   const payload = Buffer.from(JSON.stringify(message), 'utf8')
@@ -65,19 +68,19 @@ export function stdio() {
   }
 }
 
-export function parseAddress(address) {
-  const index = address.lastIndexOf(':')
-  return {
-    host: address.slice(0, index),
-    port: Number(address.slice(index + 1)),
+export function socketPath(prefix) {
+  if (process.platform === 'win32') {
+    return `\\\\.\\pipe\\xation-${prefix}-${process.pid}-${Math.random().toString(16).slice(2)}`
   }
+  const dir = process.env.XDG_RUNTIME_DIR ?? path.join(os.homedir(), '.xation', 'run')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const suffix = Math.random().toString(16).slice(2)
+  return path.join(dir, `xation-${prefix}-${process.pid}-${suffix}.sock`)
 }
 
 export function dial(address) {
-  const { host, port } = parseAddress(address)
-
   return new Promise((resolve, reject) => {
-    const socket = net.connect(port, host, () => {
+    const socket = net.connect(address, () => {
       const reader = createReader(socket)
       resolve({
         next: reader.next,
