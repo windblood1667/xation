@@ -60,22 +60,39 @@ export function createReader(stream) {
   }
 }
 
-export function stdio() {
-  const reader = createReader(process.stdin)
-  return {
-    next: reader.next,
-    send: (message) => writeFrame(process.stdout, message),
-  }
-}
-
-export function socketPath(prefix) {
+export function localAddress(prefix) {
   if (process.platform === 'win32') {
     return `\\\\.\\pipe\\xation-${prefix}-${process.pid}-${Math.random().toString(16).slice(2)}`
   }
+
   const dir = process.env.XDG_RUNTIME_DIR ?? path.join(os.homedir(), '.xation', 'run')
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+
   const suffix = Math.random().toString(16).slice(2)
   return path.join(dir, `xation-${prefix}-${process.pid}-${suffix}.sock`)
+}
+
+export function connectControl() {
+  const raw = process.env.XATION_CONTROL ?? ''
+  let socket
+
+  if (raw.startsWith('tcp:')) {
+    const address = raw.slice('tcp:'.length)
+    const index = address.lastIndexOf(':')
+    socket = net.connect(Number(address.slice(index + 1)), address.slice(0, index))
+  } else if (raw.startsWith('unix:')) {
+    socket = net.connect(raw.slice('unix:'.length))
+  } else {
+    socket = net.connect(raw)
+  }
+
+  const reader = createReader(socket)
+  return {
+    socket,
+    send: (message) => writeFrame(socket, message),
+    next: reader.next,
+    close: () => socket.destroy(),
+  }
 }
 
 export function dial(address) {

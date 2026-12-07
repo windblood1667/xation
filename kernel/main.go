@@ -21,22 +21,32 @@ func main() {
 		runPlan(args[1])
 	case "boot":
 		runtime := "node"
+		console := ""
 		rest := args[1:]
-		if len(rest) >= 2 && rest[0] == "--runtime" {
-			runtime = rest[1]
-			rest = rest[2:]
+		for len(rest) >= 2 {
+			if rest[0] == "--runtime" {
+				runtime = rest[1]
+				rest = rest[2:]
+				continue
+			}
+			if rest[0] == "--console" {
+				console = rest[1]
+				rest = rest[2:]
+				continue
+			}
+			break
 		}
 		if len(rest) != 1 {
 			usage()
 		}
-		runBoot(runtime, rest[0])
+		runBoot(runtime, console, rest[0])
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：xation plan <插件目录> | xation boot [--runtime 路径] <插件目录>")
+	fmt.Fprintln(os.Stderr, "用法：xation plan <插件目录> | xation boot [--runtime 路径] [--console 插件名] <插件目录>")
 	os.Exit(2)
 }
 
@@ -56,7 +66,7 @@ func runPlan(root string) {
 	}
 }
 
-func runBoot(runtime string, root string) {
+func runBoot(runtime, console, root string) {
 	plugins, err := LoadPlugins(root)
 	if err != nil {
 		fail(err)
@@ -68,6 +78,7 @@ func runBoot(runtime string, root string) {
 	}
 
 	supervisor := NewSupervisor(DefaultLauncher(runtime), 5*time.Second, os.Stderr)
+	supervisor.SetConsole(console)
 	if err := supervisor.Boot(plugins); err != nil {
 		supervisor.Shutdown()
 		fail(err)

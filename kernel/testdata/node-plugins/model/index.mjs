@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import net from 'node:net'
 
-import { createReader, socketPath, stdio, writeFrame } from '../_shared/frame.mjs'
+import { connectControl, createReader, localAddress, writeFrame } from '../_shared/frame.mjs'
 
-const address = socketPath('model')
-const { send, next } = stdio()
+const address = localAddress('model')
+const control = connectControl()
 let token = ''
 
 const server = net.createServer((socket) => {
@@ -45,8 +45,8 @@ function cleanup() {
 
 process.on('exit', cleanup)
 
-server.listen(address, async () => {
-  send({
+server.listen(address, () => {
+  control.send({
     type: 'hello',
     protocol: 1,
     name: 'model-fake',
@@ -54,12 +54,12 @@ server.listen(address, async () => {
     provides: { 'chat-model': '1.0.0' },
     listen: address,
   })
-
-  const welcome = await next()
-  token = welcome.token
-
-  for (;;) {
-    const message = await next()
-    if (message === null || message.type === 'shutdown') process.exit(0)
-  }
 })
+
+const welcome = await control.next()
+token = welcome.token
+
+for (;;) {
+  const message = await control.next()
+  if (message === null || message.type === 'shutdown') process.exit(0)
+}

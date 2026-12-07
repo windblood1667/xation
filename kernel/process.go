@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"io"
+	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -39,7 +41,7 @@ type runningProcess struct {
 	mu       sync.Mutex
 	manifest *Manifest
 	cmd      *exec.Cmd
-	stdin    io.WriteCloser
+	conn     net.Conn
 	listen   string
 	token    string
 	state    PluginState
@@ -72,21 +74,24 @@ func (p *runningProcess) wait() {
 	close(p.exited)
 }
 
-func startProcess(plugin *Plugin, launcher Launcher, handshakeTimeout time.Duration, log io.Writer) (*runningProcess, error) {
+func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console bool, log io.Writer) (*exec.Cmd, error) {
 	cmd, err := launcher(plugin)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = log
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, fmt.Errorf("无法接上插件 %s 的输入：%v", plugin.Manifest.Name, err)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
 	}
+	cmd.Env = append(cmd.Env, "XATION_CONTROL="+controlPath)
 
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("无法接上插件 %s 的输出：%v", plugin.Manifest.Name, err)
+	if console {
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+	} else {
+		cmd.Stdout = io.Discard
+		cmd.Stderr = log
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -97,31 +102,7 @@ func startProcess(plugin *Plugin, launcher Launcher, handshakeTimeout time.Durat
 		}
 	}
 
-	process := &runningProcess{
-		manifest: plugin.Manifest,
-		cmd:      cmd,
-		stdin:    stdin,
-		state:    StatePending,
-		exited:   make(chan struct{}),
-	}
-
-	go process.wait()
-
-	hello, err := readWithTimeout(stdout, handshakeTimeout)
-	if err != nil {
-		_ = cmd.Process.Kill()
-		<-process.exited
-		return nil, fmt.Errorf("插件 %s 握手失败：%w", plugin.Manifest.Name, err)
-	}
-
-	if err := verifyHello(plugin.Manifest, hello); err != nil {
-		process.stop(2 * time.Second)
-		return nil, err
-	}
-
-	process.listen = hello.Listen
-	process.setState(StateActive)
-	return process, nil
+	return cmd, nil
 }
 
 func verifyHello(manifest *Manifest, hello Message) error {
@@ -172,33 +153,13 @@ func sameCapabilities(left, right map[string]string) bool {
 	return true
 }
 
-func readWithTimeout(reader io.Reader, timeout time.Duration) (Message, error) {
-	type result struct {
-		message Message
-		err     error
-	}
-
-	done := make(chan result, 1)
-	go func() {
-		message, err := ReadMessage(reader)
-		done <- result{message: message, err: err}
-	}()
-
-	select {
-	case outcome := <-done:
-		return outcome.message, outcome.err
-	case <-time.After(timeout):
-		return Message{}, fmt.Errorf("握手超时（%s）。下一步：检查插件是否启动并写出 hello", timeout)
-	}
-}
-
 func (p *runningProcess) stop(timeout time.Duration) {
 	if p.State() == StateStopped {
 		return
 	}
 
-	_ = WriteMessage(p.stdin, Message{Type: "shutdown"})
-	_ = p.stdin.Close()
+	_ = WriteMessage(p.conn, Message{Type: "shutdown"})
+	_ = p.conn.Close()
 
 	select {
 	case <-p.exited:

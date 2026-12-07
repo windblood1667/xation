@@ -1,8 +1,8 @@
-import { dial, stdio } from '../_shared/frame.mjs'
+import { connectControl, dial } from '../_shared/frame.mjs'
 
-const { send, next } = stdio()
+const control = connectControl()
 
-send({
+control.send({
   type: 'hello',
   protocol: 1,
   name: 'loop-basic',
@@ -12,7 +12,7 @@ send({
   listen: '',
 })
 
-const welcome = await next()
+const welcome = await control.next()
 const binding = welcome.bindings['chat-model']
 
 const peer = await dial(binding.address)
@@ -23,6 +23,6 @@ const response = await peer.next()
 console.error(`ROUTED ${response.payload.text}`)
 
 for (;;) {
-  const message = await next()
+  const message = await control.next()
   if (message === null || message.type === 'shutdown') process.exit(0)
 }

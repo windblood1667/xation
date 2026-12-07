@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -46,11 +48,24 @@ func TestHelperProcess(t *testing.T) {
 		Provides: provides,
 		Listen:   listen,
 	}
-	if err := WriteMessage(os.Stdout, hello); err != nil {
+
+	endpoint := os.Getenv("XATION_CONTROL")
+	network, address := "unix", strings.TrimPrefix(endpoint, "unix:")
+	if strings.HasPrefix(endpoint, "tcp:") {
+		network, address = "tcp", strings.TrimPrefix(endpoint, "tcp:")
+	}
+
+	conn, err := net.Dial(network, address)
+	if err != nil {
+		os.Exit(8)
+	}
+	defer conn.Close()
+
+	if err := WriteMessage(conn, hello); err != nil {
 		os.Exit(1)
 	}
 
-	if _, err := ReadMessage(os.Stdin); err != nil {
+	if _, err := ReadMessage(conn); err != nil {
 		os.Exit(1)
 	}
 
@@ -60,7 +75,7 @@ func TestHelperProcess(t *testing.T) {
 	}
 
 	for {
-		message, err := ReadMessage(os.Stdin)
+		message, err := ReadMessage(conn)
 		if err != nil {
 			os.Exit(0)
 		}

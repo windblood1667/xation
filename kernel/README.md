@@ -17,7 +17,17 @@ go build -o xation .
 
 ```bash
 ./xation boot --runtime node testdata/node-plugins
+./xation boot --runtime node --console channel-terminal plugins
 ```
+
+## 控制通道
+
+插件的标准输入输出不再承载协议，协议走宿主开的控制通道：
+
+- 宿主把地址放进 `XATION_CONTROL`，格式是 `unix:/路径` 或 `tcp:host:port`；
+- 插件连上去、发 hello、收 welcome，之后一直用它收指令；
+- 想拿终端的插件用 `--console` 指定（同时只有一个），它的标准输入输出直接接到用户终端；
+- macOS/Linux 用 Unix 套接字；Windows 上 Go 标准库不支持命名管道，控制通道暂时走本机回环，插件之间的数据端点仍是命名管道。
 
 `testdata/node-plugins` 里是两个用 JavaScript 写的假插件：模型插件开一个 Unix 套接字（Windows 上是命名管道；位置在 `~/.xation/run/`，不在系统临时目录，因为网络盘可能不支持），循环插件拿到路径和一次性令牌后**直接连过去**发请求，宿主不在数据路径上。跑起来会看到插件打出的 `ROUTED pong`。
 

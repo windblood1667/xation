@@ -13,8 +13,10 @@ type Supervisor struct {
 	handshakeTimeout time.Duration
 	log              io.Writer
 	registry         *Registry
+	console          string
 
 	mu      sync.Mutex
+	control *controlServer
 	running []*runningProcess
 	byName  map[string]*runningProcess
 }
@@ -28,6 +30,10 @@ func NewSupervisor(launcher Launcher, handshakeTimeout time.Duration, log io.Wri
 		running:          make([]*runningProcess, 0, 8),
 		byName:           make(map[string]*runningProcess, 8),
 	}
+}
+
+func (s *Supervisor) SetConsole(pluginName string) {
+	s.console = pluginName
 }
 
 func (s *Supervisor) Registry() *Registry {
@@ -48,17 +54,62 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 		return err
 	}
 
+	control, err := newControlServer()
+	if err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.control = control
+
 	for _, plugin := range order {
-		process, err := startProcess(plugin, s.launcher, s.handshakeTimeout, s.log)
+		cmd, err := spawnProcess(plugin, s.launcher, control.endpoint, plugin.Manifest.Name == s.console, s.log)
 		if err != nil {
 			s.shutdownLocked()
 			return err
 		}
 
-		process.token = newToken()
+		process := &runningProcess{
+			manifest: plugin.Manifest,
+			cmd:      cmd,
+			exited:   make(chan struct{}),
+			state:    StatePending,
+			token:    newToken(),
+		}
+		go process.wait()
+
+		entry, err := control.Await(s.handshakeTimeout)
+		if err != nil {
+			_ = cmd.Process.Kill()
+			<-process.exited
+			s.shutdownLocked()
+			return err
+		}
+
+		if entry.hello.Name != plugin.Manifest.Name {
+			_ = entry.conn.Close()
+			_ = cmd.Process.Kill()
+			<-process.exited
+			s.shutdownLocked()
+			return &DependencyError{
+				Plugin:     plugin.Manifest.Name,
+				Capability: "握手",
+				Reason:     "控制通道上先连上来的是 " + entry.hello.Name + "，与清单不符",
+			}
+		}
+
+		if err := verifyHello(plugin.Manifest, entry.hello); err != nil {
+			_ = entry.conn.Close()
+			_ = cmd.Process.Kill()
+			<-process.exited
+			s.shutdownLocked()
+			return err
+		}
+
+		process.conn = entry.conn
+		process.listen = entry.hello.Listen
 
 		bindings, err := s.bindingsFor(plugin)
 		if err != nil {
@@ -73,23 +124,22 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 			Token:    process.token,
 			Bindings: bindings,
 		}
-		if err := WriteMessage(process.stdin, welcome); err != nil {
+		if err := WriteMessage(process.conn, welcome); err != nil {
 			process.stop(2 * time.Second)
 			s.shutdownLocked()
 			return err
 		}
 
+		process.setState(StateActive)
 		s.running = append(s.running, process)
 		s.byName[plugin.Manifest.Name] = process
 
 		for capability, version := range plugin.Manifest.Provides {
-			revoke, err := s.registry.Provide(capability, version, process)
-			if err != nil {
+			if _, err := s.registry.Provide(capability, version, process); err != nil {
 				process.stop(2 * time.Second)
 				s.shutdownLocked()
 				return err
 			}
-			_ = revoke
 		}
 	}
 
@@ -135,6 +185,11 @@ func (s *Supervisor) shutdownLocked() {
 	}
 	s.running = nil
 	s.byName = make(map[string]*runningProcess)
+
+	if s.control != nil {
+		s.control.Close()
+		s.control = nil
+	}
 }
 
 func (s *Supervisor) StateOf(name string) PluginState {
