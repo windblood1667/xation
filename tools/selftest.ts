@@ -10,8 +10,13 @@ interface Stage {
 const stages: readonly Stage[] = [
   { name: 'typecheck', command: 'tsc -p tsconfig.json --noEmit', implemented: true },
   { name: 'lint:kernel', command: 'node tools/lint-kernel.ts', implemented: true },
-  { name: 'test:unit', command: 'node --test packages/kernel/test/*.test.ts', implemented: true },
-  { name: 'test:integration', command: 'node --test tests/integration/first-sentence.test.ts', implemented: true },
+  { name: 'test:unit', command: 'node --test packages/*/test/*.test.ts', implemented: true },
+  {
+    name: 'test:integration',
+    command:
+      'node --test tests/integration/first-sentence.test.ts tests/integration/interrupt.test.ts tests/integration/timeout.test.ts',
+    implemented: true,
+  },
   { name: 'smoke:cli', command: 'node --test tests/integration/smoke.test.ts', implemented: true },
 ]
 
@@ -41,6 +46,7 @@ for (const stage of stages) {
 }
 
 console.log(`已实现 ${implementedCount} / ${stages.length} 阶段（本 MVP）`)
+console.log('距 v0.1 发布门禁还差 10 个阶段：lint:generic、lint:errors、lint:code、test:contracts、test:swap、test:fault、test:security、check:dist、check:docs、meta:guards')
 
 if (failed) {
   process.exitCode = 1
