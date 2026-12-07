@@ -19,3 +19,6 @@ export {
 export { parseManifest } from './manifest.ts'
 
 export { planOrder } from './plan.ts'
+
+export { createKernel } from './kernel.ts'
+export type { KernelOptions } from './kernel.ts'
