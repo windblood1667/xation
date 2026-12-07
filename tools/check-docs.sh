@@ -2,23 +2,35 @@
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BIN=$(mktemp -t xation-docs.XXXXXX)
-DIR=$(mktemp -d -t xation-docs-plugins.XXXXXX)
-trap 'rm -f "$BIN"; rm -rf "$DIR"' EXIT
+WS=$(mktemp -d -t xation-docs.XXXXXX)
+PLUGINS="$WS/plugins"
+SESSIONS="$WS/sessions"
+
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) BIN="$WS/xation.exe" ;;
+  *) BIN="$WS/xation" ;;
+esac
+
+trap 'rm -rf "$WS"' EXIT
 
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
 
-for plugin in "$ROOT"/plugins/*; do
-  ln -s "$plugin" "$DIR/$(basename "$plugin")"
-done
-ln -s "$ROOT/examples/hello" "$DIR/hello"
+mkdir -p "$PLUGINS"
 
-"$BIN" plugins "$DIR" | grep -q 'hello@0.0.1'
+# 用复制而不是软链接：Git Bash 在 Windows 上会把 ln -s 变成复制，
+# 插件里的相对导入（../../sdk）需要这些目录就在上一级。
+cp -R "$ROOT/sdk" "$WS/sdk"
+cp -R "$ROOT/tui" "$WS/tui"
+cp -R "$ROOT/contracts" "$WS/contracts"
+
+for plugin in "$ROOT"/plugins/*; do
+  cp -R "$plugin" "$PLUGINS/$(basename "$plugin")"
+done
+cp -R "$ROOT/examples/hello" "$PLUGINS/hello"
+
+"$BIN" plugins "$PLUGINS" | grep -q 'hello@0.0.1'
 printf '模板插件被识别\n'
 
-SESSIONS=$(mktemp -d -t xation-docs-sessions.XXXXXX)
-trap 'rm -f "$BIN"; rm -rf "$DIR" "$SESSIONS"' EXIT
-
-OUTPUT=$(printf '你好\n' | XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$DIR" 2>&1)
+OUTPUT=$(printf '你好\n' | XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$PLUGINS" 2>&1)
 printf '%s' "$OUTPUT" | grep -q '你说的是：你好。'
 printf '带模板插件的整机启动通过\n'

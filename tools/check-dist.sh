@@ -31,7 +31,12 @@ check() {
   printf '✓ %s 布局完整（%s 个插件）\n' "$name" "$plugins"
 }
 
-check xation xation node
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) HOST_BINARY=xation.exe; HOST_RUNTIME=node.exe ;;
+  *) HOST_BINARY=xation; HOST_RUNTIME=node ;;
+esac
+
+check xation "$HOST_BINARY" "$HOST_RUNTIME"
 
 if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1 && [ -f "$DIST/xation/xation" ]; then
   if codesign --verify "$DIST/xation/xation" >/dev/null 2>&1; then

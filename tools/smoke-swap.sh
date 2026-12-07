@@ -4,6 +4,12 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$(mktemp -t xation-swap.XXXXXX)
 WORK=$(mktemp -d -t xation-swap.XXXXXX)
+
+# Git Bash 在 Windows 上会把 ln -s 变成复制，插件里的相对导入需要这些目录在上一级。
+cp -R "$ROOT/sdk" "$WORK/sdk"
+cp -R "$ROOT/tui" "$WORK/tui"
+cp -R "$ROOT/contracts" "$WORK/contracts"
+
 SERVER_PID=""
 SERVER2_PID=""
 
@@ -89,3 +95,4 @@ if [ "$BEFORE" != "$AFTER" ]; then
   exit 1
 fi
 printf '三个模型实现互换，内核零改动：通过\n'
+

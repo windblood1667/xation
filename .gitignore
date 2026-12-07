@@ -5,6 +5,7 @@ dist/
 .env
 .spike/
 .toolchain/
+.toolchain-win/
 /kernel/xation
 dist/
 .cache/

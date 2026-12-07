@@ -4,6 +4,12 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$(mktemp -t xation-onboarding.XXXXXX)
 WORK=$(mktemp -d -t xation-onboarding.XXXXXX)
+
+# Git Bash 在 Windows 上会把 ln -s 变成复制，插件里的相对导入需要这些目录在上一级。
+cp -R "$ROOT/sdk" "$WORK/sdk"
+cp -R "$ROOT/tui" "$WORK/tui"
+cp -R "$ROOT/contracts" "$WORK/contracts"
+
 SERVER_PID=""
 
 cleanup() {
@@ -20,7 +26,7 @@ trap cleanup EXIT
 
 ASSEMBLY="$WORK/assembly"
 mkdir -p "$ASSEMBLY"
-for plugin in policy-basic session-jsonl settings-file intro tool-fs loop-basic channel-terminal; do
+for plugin in policy-basic session-jsonl settings-file intro events diagnostics tool-fs loop-basic channel-terminal; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 ln -s "$ROOT/plugins-official/model-openai" "$ASSEMBLY/model-openai"
@@ -64,3 +70,4 @@ if printf '%s' "$OUT2" | grep -q 'API 地址：'; then
   exit 1
 fi
 printf '第二次运行直接可用，无需环境变量\n'
+

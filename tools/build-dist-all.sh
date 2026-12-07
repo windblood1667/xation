@@ -31,14 +31,19 @@ prepare() {
 }
 
 # 本机发行版
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) HOST_BINARY=xation.exe; HOST_RUNTIME=node.exe ;;
+  *) HOST_BINARY=xation; HOST_RUNTIME=node ;;
+esac
+
 OUT="$OUT_ROOT/xation"
 prepare "$OUT"
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation" .
-cp "$(command -v node)" "$OUT/data/runtime/node"
-chmod +x "$OUT/data/runtime/node"
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$HOST_BINARY" .
+cp "$(command -v node)" "$OUT/data/runtime/$HOST_RUNTIME"
+chmod +x "$OUT/data/runtime/$HOST_RUNTIME" 2>/dev/null || true
 
 if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "$OUT/xation"
+  codesign --force --sign - "$OUT/$HOST_BINARY"
 fi
 
 printf '已生成 %s\n' "$OUT"
@@ -59,5 +64,9 @@ chmod +x "$OUT/data/runtime/node"
 printf '已生成 %s\n' "$OUT"
 
 printf '\n产物：\n'
-file "$OUT_ROOT/xation/xation" "$OUT_ROOT/xation-win/xation.exe" "$OUT_ROOT/xation-linux/xation" |
-  sed "s#$OUT_ROOT/##"
+if command -v file >/dev/null 2>&1; then
+  file "$OUT_ROOT/xation/$HOST_BINARY" "$OUT_ROOT/xation-win/xation.exe" "$OUT_ROOT/xation-linux/xation" |
+    sed "s#$OUT_ROOT/##"
+else
+  du -sh "$OUT_ROOT/xation" "$OUT_ROOT/xation-win" "$OUT_ROOT/xation-linux"
+fi

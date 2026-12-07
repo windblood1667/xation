@@ -4,13 +4,18 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/dist/xation"
 
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) BINARY=xation.exe ;;
+  *) BINARY=xation ;;
+esac
+
 sh "$ROOT/tools/build-dist.sh" "$OUT"
 
 SESSIONS=$(mktemp -d -t xation-dist-sessions.XXXXXX)
 trap 'rm -rf "$SESSIONS"' EXIT
 
 set +e
-OUTPUT=$(printf '/ls\n读 package.json\n你好\n' | XATION_SESSION_DIR="$SESSIONS" "$OUT/xation" 2>&1)
+OUTPUT=$(printf '/ls\n读 package.json\n你好\n' | XATION_SESSION_DIR="$SESSIONS" "$OUT/$BINARY" 2>&1)
 STATUS=$?
 set -e
 printf '%s\n' "$OUTPUT"

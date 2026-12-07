@@ -12,17 +12,21 @@
 - 六个插件：回声模型、策略、文件工具、对话循环、终端（另有一个官方可选的真模型）
 - 端到端可用：输入一句话，回答流式逐字出现
 - 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）
-- 体检 4 段，全绿
+- 体检 22 段，全绿
 
 ## 跑起来
 
-需要 Node 24+ 和 Go 1.27+。
+需要 Node 24+ 和 Go 1.27+（macOS/Linux 的 Go 放 `.toolchain`，Windows 放 `.toolchain-win`）。
 
 ```bash
-pnpm install
-pnpm demo        # 离线，回声模型；不联网不花钱
-pnpm selftest    # 4 段体检
+pnpm install      # macOS / Linux
+npm install       # Windows（pnpm 在该文件系统上建符号链接会失败）
+
+pnpm demo         # 离线，回声模型；不联网不花钱
+pnpm selftest     # 22 段体检
 ```
+
+Windows 上用 `npm run demo` / `npm run selftest`；`selftest` 会自动找到 Git Bash 的 `sh`，不需要手动改 PATH。
 
 `pnpm demo` 做的就是你看到的这件事：
 

@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 
 interface Stage {
   readonly name: string
@@ -37,10 +39,43 @@ const stages: readonly Stage[] = [
   { name: 'meta:guards', command: 'sh tools/meta-guards.sh' },
 ]
 
+const isWindows = process.platform === 'win32'
+
+function resolveShell(): string {
+  if (!isWindows) return 'sh'
+
+  const programFiles = process.env['ProgramFiles'] ?? 'C:\\Program Files'
+  const candidates = [
+    path.join(programFiles, 'Git', 'usr', 'bin', 'sh.exe'),
+    'C:\\Program Files\\Git\\usr\\bin\\sh.exe',
+    'C:\\Program Files (x86)\\Git\\usr\\bin\\sh.exe',
+  ]
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate
+  }
+
+  return 'sh'
+}
+
+const shell = resolveShell()
+const environment = { ...process.env }
+
+if (isWindows && shell !== 'sh') {
+  const gitBin = path.dirname(shell)
+  const gitCmd = path.join(process.env['ProgramFiles'] ?? 'C:\\Program Files', 'Git', 'cmd')
+  environment['PATH'] = [
+    path.dirname(process.execPath),
+    gitCmd,
+    gitBin,
+    environment['PATH'] ?? '',
+  ].join(';')
+}
+
 let failed = false
 
 for (const stage of stages) {
-  const result = spawnSync('sh', ['-c', stage.command], { stdio: 'inherit' })
+  const result = spawnSync(shell, ['-c', stage.command], { stdio: 'inherit', env: environment })
 
   if (result.status === 0) {
     console.log(`✓ ${stage.name}`)
