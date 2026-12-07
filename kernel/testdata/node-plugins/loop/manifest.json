@@ -1,0 +1,7 @@
+{
+  "name": "loop-basic",
+  "version": "0.0.1",
+  "main": "index.mjs",
+  "provides": { "chat-loop": "1.0.0" },
+  "requires": { "chat-model": "^1.0.0" }
+}

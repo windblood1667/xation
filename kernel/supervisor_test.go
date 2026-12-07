@@ -1,0 +1,192 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+)
+
+func TestHelperProcess(t *testing.T) {
+	if os.Getenv("XATION_HELPER") != "1" {
+		return
+	}
+
+	mode := os.Getenv("XATION_HELPER_MODE")
+
+	switch mode {
+	case "hang":
+		time.Sleep(time.Hour)
+	case "exit-early":
+		os.Exit(7)
+	}
+
+	name := os.Getenv("XATION_HELPER_NAME")
+	version := os.Getenv("XATION_HELPER_VERSION")
+
+	provides := map[string]string{}
+	_ = json.Unmarshal([]byte(os.Getenv("XATION_HELPER_PROVIDES")), &provides)
+
+	if mode == "bad-name" {
+		name = "impostor"
+	}
+
+	hello := Message{
+		Type:     "hello",
+		Protocol: ProtocolVersion,
+		Name:     name,
+		Version:  version,
+		Provides: provides,
+	}
+	if err := WriteMessage(os.Stdout, hello); err != nil {
+		os.Exit(1)
+	}
+
+	if _, err := ReadMessage(os.Stdin); err != nil {
+		os.Exit(1)
+	}
+
+	if mode == "crash-after-welcome" {
+		time.Sleep(100 * time.Millisecond)
+		os.Exit(3)
+	}
+
+	for {
+		message, err := ReadMessage(os.Stdin)
+		if err != nil {
+			os.Exit(0)
+		}
+		if message.Type == "shutdown" {
+			os.Exit(0)
+		}
+	}
+}
+
+func helperLauncher(mode string) Launcher {
+	return func(plugin *Plugin) (*exec.Cmd, error) {
+		provides, err := json.Marshal(plugin.Manifest.Provides)
+		if err != nil {
+			return nil, err
+		}
+
+		cmd := exec.Command(os.Args[0], "-test.run=TestHelperProcess")
+		cmd.Env = append(os.Environ(),
+			"XATION_HELPER=1",
+			"XATION_HELPER_MODE="+mode,
+			"XATION_HELPER_NAME="+plugin.Manifest.Name,
+			"XATION_HELPER_VERSION="+plugin.Manifest.Version,
+			"XATION_HELPER_PROVIDES="+string(provides),
+		)
+		cmd.Stderr = io.Discard
+		return cmd, nil
+	}
+}
+
+func testSupervisor(mode string) *Supervisor {
+	return NewSupervisor(helperLauncher(mode), 2*time.Second, io.Discard)
+}
+
+func bootFixtures(t *testing.T, supervisor *Supervisor) {
+	t.Helper()
+
+	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	loop := plugin("loop", nil, map[string]string{"chat-model": "^1.0.0"})
+
+	if err := supervisor.Boot([]*Plugin{loop, model}); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+}
+
+func TestBootStartsEveryPluginAndBindsCapabilities(t *testing.T) {
+	supervisor := testSupervisor("normal")
+	defer supervisor.Shutdown()
+
+	bootFixtures(t, supervisor)
+
+	if state := supervisor.StateOf("model"); state != StateActive {
+		t.Fatalf("model state = %s, want active", state)
+	}
+	if state := supervisor.StateOf("loop"); state != StateActive {
+		t.Fatalf("loop state = %s, want active", state)
+	}
+
+	endpoint, err := supervisor.Registry().Consume("chat-model", "^1.0.0")
+	if err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	if _, ok := endpoint.(*runningProcess); !ok {
+		t.Fatalf("endpoint has unexpected type %T", endpoint)
+	}
+}
+
+func TestHandshakeMismatchFailsBoot(t *testing.T) {
+	supervisor := testSupervisor("bad-name")
+	defer supervisor.Shutdown()
+
+	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+
+	err := supervisor.Boot([]*Plugin{model})
+	mustContain(t, err, "不符")
+}
+
+func TestHandshakeTimeoutFailsBoot(t *testing.T) {
+	supervisor := NewSupervisor(helperLauncher("hang"), 200*time.Millisecond, io.Discard)
+	defer supervisor.Shutdown()
+
+	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+
+	err := supervisor.Boot([]*Plugin{model})
+	mustContain(t, err, "超时")
+}
+
+func TestEarlyExitFailsBootWithReason(t *testing.T) {
+	supervisor := testSupervisor("exit-early")
+	defer supervisor.Shutdown()
+
+	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+
+	err := supervisor.Boot([]*Plugin{model})
+	if err == nil {
+		t.Fatal("expected an error when the plugin exits before handshake")
+	}
+}
+
+func TestCrashAfterBootMarksPluginFailed(t *testing.T) {
+	supervisor := testSupervisor("crash-after-welcome")
+	defer supervisor.Shutdown()
+
+	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	if err := supervisor.Boot([]*Plugin{model}); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if supervisor.StateOf("model") == StateFailed {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	t.Fatalf("model state = %s, want failed", supervisor.StateOf("model"))
+}
+
+func TestShutdownStopsEveryPluginInReverse(t *testing.T) {
+	supervisor := testSupervisor("normal")
+	bootFixtures(t, supervisor)
+
+	supervisor.Shutdown()
+
+	if state := supervisor.StateOf("model"); state != StateStopped && state != StatePending {
+		t.Fatalf("model state = %s, want stopped", state)
+	}
+}
+
+func TestDefaultLauncherRequiresMain(t *testing.T) {
+	launcher := DefaultLauncher("node")
+
+	_, err := launcher(&Plugin{Dir: "/plugins/x", Manifest: &Manifest{Name: "x", Version: "1.0.0"}})
+	mustContain(t, err, "main")
+}

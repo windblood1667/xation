@@ -13,6 +13,14 @@ go build -o xation .
 
 `plan` 会读取 `<目录>/*/manifest.json`，校验声明，按依赖排好顺序并打印出来。
 
+`boot` 会真的拉起插件进程、握手、绑定能力，然后优雅退出：
+
+```bash
+./xation boot --runtime node testdata/node-plugins
+```
+
+`testdata/node-plugins` 里是两个用 JavaScript 写的假插件，用来证明跨语言握手能通。
+
 ## 本机注意
 
 如果 `TMPDIR` 指向不支持执行的网络盘，测试二进制会报 `exec format error`。设置 `GOTMPDIR=/tmp` 再跑即可：

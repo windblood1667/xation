@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint:kernel": "node tools/lint-kernel.ts",
     "test": "node --test packages/*/test/*.test.ts tests/integration/*.test.ts",
+    "test:kernel": "sh tools/go.sh -C kernel test ./...",
     "selftest": "node tools/selftest.ts",
     "start": "node apps/cli/src/main.ts",
     "demo": "node tools/demo.ts"

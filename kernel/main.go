@@ -4,15 +4,44 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func main() {
-	if len(os.Args) < 3 || os.Args[1] != "plan" {
-		fmt.Fprintln(os.Stderr, "用法：xation plan <插件目录>。下一步：传入一个包含插件子目录的路径。")
-		os.Exit(2)
+	args := os.Args[1:]
+	if len(args) == 0 {
+		usage()
 	}
 
-	plugins, err := LoadPlugins(os.Args[2])
+	switch args[0] {
+	case "plan":
+		if len(args) != 2 {
+			usage()
+		}
+		runPlan(args[1])
+	case "boot":
+		runtime := "node"
+		rest := args[1:]
+		if len(rest) >= 2 && rest[0] == "--runtime" {
+			runtime = rest[1]
+			rest = rest[2:]
+		}
+		if len(rest) != 1 {
+			usage()
+		}
+		runBoot(runtime, rest[0])
+	default:
+		usage()
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "用法：xation plan <插件目录> | xation boot [--runtime 路径] <插件目录>")
+	os.Exit(2)
+}
+
+func runPlan(root string) {
+	plugins, err := LoadPlugins(root)
 	if err != nil {
 		fail(err)
 	}
@@ -25,6 +54,36 @@ func main() {
 	for index, plugin := range order {
 		fmt.Printf("%d. %s@%s\n", index+1, plugin.Manifest.Name, plugin.Manifest.Version)
 	}
+}
+
+func runBoot(runtime string, root string) {
+	plugins, err := LoadPlugins(root)
+	if err != nil {
+		fail(err)
+	}
+
+	order, err := PlanOrder(plugins)
+	if err != nil {
+		fail(err)
+	}
+
+	supervisor := NewSupervisor(DefaultLauncher(runtime), 5*time.Second, os.Stderr)
+	if err := supervisor.Boot(plugins); err != nil {
+		supervisor.Shutdown()
+		fail(err)
+	}
+
+	for _, plugin := range order {
+		state := supervisor.StateOf(plugin.Manifest.Name)
+		mark := "✗"
+		if state == StateActive {
+			mark = "✓"
+		}
+		fmt.Printf("%s %s@%s（%s）\n", mark, plugin.Manifest.Name, plugin.Manifest.Version, state)
+	}
+
+	supervisor.Shutdown()
+	fmt.Println("已全部退出")
 }
 
 func LoadPlugins(root string) ([]*Plugin, error) {
