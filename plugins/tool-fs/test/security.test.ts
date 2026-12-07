@@ -22,11 +22,21 @@ test('绝对路径越界被拒绝', () => {
   assert.throws(() => tools.call({ name: 'read', args: { path: '/etc/passwd' } }), /越界/)
 })
 
-test('符号链接逃逸被拒绝', () => {
+test('符号链接逃逸被拒绝', (t) => {
   const root = workspace()
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-sec-outside-'))
   fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret', 'utf8')
-  fs.symlinkSync(outside, path.join(root, 'escape'))
+
+  try {
+    fs.symlinkSync(
+      outside,
+      path.join(root, 'escape'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
+  } catch {
+    t.skip('当前文件系统不支持符号链接，跳过这一项')
+    return
+  }
 
   const tools = createTools(root)
   assert.throws(

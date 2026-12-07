@@ -4,8 +4,16 @@ import path from 'node:path'
 
 import type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
 
-const COMMANDS = new Set(['ls', 'cat', 'pwd', 'wc'])
-const GIT_READONLY = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse'])
+const COMMANDS = new Set(process.platform === 'win32' ? [] : ['ls', 'cat', 'pwd', 'wc'])
+const GIT_READONLY = new Set([
+  'status',
+  'log',
+  'diff',
+  'show',
+  'branch',
+  'rev-parse',
+  '--version',
+])
 
 export function createCommandTool(workspaceInput: string): Tools {
   const workspace = fs.realpathSync(workspaceInput)
