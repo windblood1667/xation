@@ -9,6 +9,7 @@ export interface Terminal {
 
 export interface Renderer {
   render(state: ViewState): void
+  redraw(): void
   close(): void
 }
 
@@ -33,7 +34,24 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
-export function createRenderer(terminal: Terminal): Renderer {
+function inlinePrompt(state: ViewState, columns: number): string {
+  const width = Math.max(4, columns - 1)
+  const prompt = '> '
+  let window = state.input
+
+  while (window.length > 0 && textWidth(prompt + window) > width) {
+    window = window.slice(1)
+  }
+
+  return `${prompt}${window}`
+}
+
+export function createRenderer(
+  terminal: Terminal,
+  options: { fullRepaint?: boolean } = {},
+): Renderer {
+  const fullRepaint = options.fullRepaint ?? process.platform === 'win32'
+  let lastState: ViewState | null = null
   let mode: ViewState['mode'] | null = null
   const printed = new Map<string, number>()
   const ended = new Set<string>()
@@ -102,7 +120,7 @@ export function createRenderer(terminal: Terminal): Renderer {
 
     if (!state.busy && !streaming) {
       if (!atLineStart) terminal.write('\n')
-      terminal.write(`> ${state.input}`)
+      terminal.write(inlinePrompt(state, terminal.columns))
       promptVisible = true
       atLineStart = false
     }
@@ -136,7 +154,8 @@ export function createRenderer(terminal: Terminal): Renderer {
     const lines: string[] = []
 
     const scrollHint = state.scroll > 0 ? `   ↑ ${state.scroll}` : ''
-    const header = `xation   ${state.status.mode}   ${state.status.model}   ${state.plugins.length} 插件${scrollHint}`
+    const unreadHint = state.unread > 0 ? `   ${state.unread} 条新消息` : ''
+    const header = `xation   ${state.status.mode}   ${state.status.model}   ${state.plugins.length} 插件${scrollHint}${unreadHint}`
     lines.push(truncate(header, width))
     lines.push('─'.repeat(Math.max(0, width)))
 
@@ -172,7 +191,7 @@ export function createRenderer(terminal: Terminal): Renderer {
         ? state.notice ?? '按任意键关闭'
         : state.busy
           ? '思考中…   Ctrl-C 中断'
-          : state.notice ?? 'Enter 发送 · /tui 普通视图 · ↑↓ 历史 · Ctrl-C 中断 · Ctrl-D 退出'
+          : `${state.notice ?? 'Enter 发送 · /tui 普通视图 · ↑↓ 历史 · Ctrl-C 中断 · Ctrl-D 退出'}${state.scroll > 0 ? '  ·  End 回到底部' : ''}`
 
     lines.push(truncate(footer, width))
 
@@ -183,12 +202,15 @@ export function createRenderer(terminal: Terminal): Renderer {
     const lines = frameLines(state)
 
     let firstDifference = 0
-    while (
-      firstDifference < lines.length &&
-      firstDifference < previousFrame.length &&
-      lines[firstDifference] === previousFrame[firstDifference]
-    ) {
-      firstDifference += 1
+
+    if (!fullRepaint) {
+      while (
+        firstDifference < lines.length &&
+        firstDifference < previousFrame.length &&
+        lines[firstDifference] === previousFrame[firstDifference]
+      ) {
+        firstDifference += 1
+      }
     }
 
     for (let index = firstDifference; index < lines.length; index += 1) {
@@ -201,6 +223,8 @@ export function createRenderer(terminal: Terminal): Renderer {
 
   return {
     render(state) {
+      lastState = state
+
       if (state.mode === 'fullscreen') {
         if (mode !== 'fullscreen') {
           terminal.write(ENTER_FULLSCREEN)
@@ -220,6 +244,30 @@ export function createRenderer(terminal: Terminal): Renderer {
 
       mode = 'inline'
       renderInline(state)
+    },
+
+    redraw() {
+      terminal.write('\x1b[2J\x1b[H')
+      previousFrame = []
+
+      if (lastState === null) return
+
+      if (lastState.mode === 'fullscreen') {
+        renderFull(lastState)
+        return
+      }
+
+      printed.clear()
+      ended.clear()
+      promptVisible = false
+      atLineStart = true
+      reprintAll(lastState)
+
+      if (!lastState.busy) {
+        terminal.write(inlinePrompt(lastState, terminal.columns))
+        promptVisible = true
+        atLineStart = false
+      }
     },
 
     close() {

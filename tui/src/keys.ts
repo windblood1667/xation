@@ -11,6 +11,9 @@ export type Key =
   | { readonly type: 'pagedown' }
   | { readonly type: 'home' }
   | { readonly type: 'end' }
+  | { readonly type: 'ctrl-home' }
+  | { readonly type: 'ctrl-end' }
+  | { readonly type: 'ctrl-l' }
   | { readonly type: 'ctrl-c' }
   | { readonly type: 'ctrl-d' }
   | { readonly type: 'escape' }
@@ -27,6 +30,8 @@ const SEQUENCES: ReadonlyArray<{ readonly text: string; readonly key: Key }> = [
   { text: '\x1b[F', key: { type: 'end' } },
   { text: '\x1b[1~', key: { type: 'home' } },
   { text: '\x1b[4~', key: { type: 'end' } },
+  { text: '\x1b[1;5H', key: { type: 'ctrl-home' } },
+  { text: '\x1b[1;5F', key: { type: 'ctrl-end' } },
 ]
 
 export function parseKeys(chunk: Buffer | string): Key[] {
@@ -65,6 +70,9 @@ export function parseKeys(chunk: Buffer | string): Key[] {
         break
       case '\x04':
         keys.push({ type: 'ctrl-d' })
+        break
+      case '\x0c':
+        keys.push({ type: 'ctrl-l' })
         break
       default:
         keys.push({ type: 'text', text: character })

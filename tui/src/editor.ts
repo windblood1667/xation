@@ -53,6 +53,9 @@ export function applyKey(editor: EditorState, key: Key): KeyResult {
 
     case 'pageup':
     case 'pagedown':
+    case 'ctrl-home':
+    case 'ctrl-end':
+    case 'ctrl-l':
     case 'escape':
       return { editor }
 

@@ -46,7 +46,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
 - `/session` —— 当前会话 id、是否续接、已有多少条记录
-- `/tui` —— 普通视图 / 全屏视图切换
+- `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui default` 切换（`classic` 同义）
 - `/help`
 
 ## 首次运行

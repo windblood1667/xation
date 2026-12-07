@@ -156,7 +156,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /plugins  /session  /tui'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /plugins  /events  /session  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -258,6 +258,18 @@ function runInteractive(): void {
   const renderer: Renderer = createRenderer(terminal)
 
   function set(event: ViewEvent): void {
+    if (
+      state.mode === 'fullscreen' &&
+      state.scroll > 0 &&
+      (event.type === 'assistant.delta' || event.type === 'user' || event.type === 'tool')
+    ) {
+      state = applyEvent(state, { type: 'unread', unread: state.unread + 1 })
+    }
+
+    if (event.type === 'scroll' && event.scroll === 0) {
+      state = applyEvent(state, { type: 'unread', unread: 0 })
+    }
+
     state = applyEvent(state, event)
     renderer.render(state)
   }
@@ -349,11 +361,32 @@ function runInteractive(): void {
       return
     }
 
-    if (text === '/tui') {
-      const next = state.mode === 'inline' ? 'fullscreen' : 'inline'
-      set({ type: 'mode', mode: next })
-      set({ type: 'scroll', scroll: 0 })
-      writeMode(next)
+    if (text === '/tui' || text.startsWith('/tui ')) {
+      const arg = text.slice('/tui'.length).trim()
+      const current = state.mode === 'fullscreen' ? 'fullscreen' : 'classic（inline）'
+
+      if (arg.length === 0) {
+        set({ type: 'notice', text: `当前视图：${current}。用 /tui fullscreen 或 /tui default 切换` })
+        return
+      }
+
+      if (arg === 'fullscreen') {
+        set({ type: 'mode', mode: 'fullscreen' })
+        set({ type: 'scroll', scroll: 0 })
+        set({ type: 'unread', unread: 0 })
+        writeMode('fullscreen')
+        return
+      }
+
+      if (arg === 'default' || arg === 'classic' || arg === 'inline') {
+        set({ type: 'mode', mode: 'inline' })
+        set({ type: 'scroll', scroll: 0 })
+        set({ type: 'unread', unread: 0 })
+        writeMode('inline')
+        return
+      }
+
+      set({ type: 'notice', text: `未知视图：${arg}。下一步：/tui fullscreen 或 /tui default` })
       return
     }
 
@@ -404,6 +437,11 @@ function runInteractive(): void {
       return
     }
 
+    if (key.type === 'ctrl-l') {
+      renderer.redraw()
+      return
+    }
+
     if (key.type === 'ctrl-c') {
       if (active !== null) {
         active.abort()
@@ -419,14 +457,18 @@ function runInteractive(): void {
 
     if (
       state.mode === 'fullscreen' &&
-      (key.type === 'pageup' || key.type === 'pagedown' || key.type === 'home' || key.type === 'end')
+      (key.type === 'pageup' ||
+        key.type === 'pagedown' ||
+        key.type === 'ctrl-home' ||
+        key.type === 'ctrl-end')
     ) {
-      const page = Math.max(1, (process.stdout.rows ?? 24) - 8)
+      const body = Math.max(1, (process.stdout.rows ?? 24) - 6)
+      const page = Math.max(1, Math.floor(body / 2))
 
       if (key.type === 'pageup') set({ type: 'scroll', scroll: state.scroll + page })
       if (key.type === 'pagedown') set({ type: 'scroll', scroll: Math.max(0, state.scroll - page) })
-      if (key.type === 'home') set({ type: 'scroll', scroll: 99999 })
-      if (key.type === 'end') set({ type: 'scroll', scroll: 0 })
+      if (key.type === 'ctrl-home') set({ type: 'scroll', scroll: 99999 })
+      if (key.type === 'ctrl-end') set({ type: 'scroll', scroll: 0 })
       return
     }
 
