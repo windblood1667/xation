@@ -24,10 +24,15 @@ await serve({
         return
       }
 
-      if (content.trim() === '执行 pwd') {
+      if (content.trim() === '执行命令') {
+        const args =
+          process.platform === 'win32'
+            ? { command: 'git', args: ['--version'] }
+            : { command: 'pwd' }
+
         yield {
           type: 'tool_call',
-          call: { id: `call-${Date.now()}`, name: 'run', args: { command: 'pwd' } },
+          call: { id: `call-${Date.now()}`, name: 'run', args },
         }
         yield { type: 'done', reason: 'tool_calls' }
         return
