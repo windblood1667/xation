@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts",
+    "test": "node --test tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts",
     "test:kernel": "sh tools/go.sh -C kernel test ./...",
     "selftest": "node tools/selftest.ts",
     "demo": "sh tools/smoke-plugins.sh"

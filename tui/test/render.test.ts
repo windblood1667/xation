@@ -1,0 +1,112 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createRenderer } from '../src/render.ts'
+import { applyEvent, initialState } from '../src/store.ts'
+import { wrap } from '../src/wrap.ts'
+
+function fakeTerminal(columns = 40, rows = 10): {
+  write: (text: string) => void
+  output: () => string
+  columns: number
+  rows: number
+} {
+  let buffer = ''
+
+  return {
+    write(text: string) {
+      buffer += text
+    },
+    output: () => buffer,
+    columns,
+    rows,
+  }
+}
+
+function stripControl(text: string): string {
+  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+}
+
+test('普通视图只追加新增文字，重复渲染不会写两遍', () => {
+  const terminal = fakeTerminal()
+  const renderer = createRenderer(terminal)
+
+  let state = initialState()
+  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '你' })
+  renderer.render(state)
+  renderer.render(state)
+
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '好' })
+  renderer.render(state)
+
+  const output = stripControl(terminal.output())
+  const occurrences = output.split('你好').length - 1
+  assert.equal(occurrences, 2)
+  assert.ok(output.includes('你› 你好'))
+  assert.ok(output.includes('ai› 你好'))
+})
+
+test('中文按两列宽换行', () => {
+  assert.deepEqual(wrap('你好世界', 4), ['你好', '世界'])
+  assert.deepEqual(wrap('abcdef', 4), ['abcd', 'ef'])
+})
+
+test('切到全屏会进备用屏幕并画出状态与输入行', () => {
+  const terminal = fakeTerminal(40, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState()
+  state = applyEvent(state, { type: 'mode', mode: 'fullscreen' })
+  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '在的' })
+  state = applyEvent(state, { type: 'status', status: { model: 'echo' } })
+
+  renderer.render(state)
+
+  const raw = terminal.output()
+  assert.ok(raw.includes('\x1b[?1049h'))
+
+  const visible = stripControl(raw)
+  assert.ok(visible.includes('pluga'))
+  assert.ok(visible.includes('manual'))
+  assert.ok(visible.includes('echo'))
+  assert.ok(visible.includes('> '))
+  assert.ok(visible.includes('你› 你好'))
+  assert.ok(visible.includes('ai› 在的'))
+})
+
+test('切回普通视图会离开备用屏幕并把历史重新打印', () => {
+  const terminal = fakeTerminal(40, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState()
+  state = applyEvent(state, { type: 'mode', mode: 'fullscreen' })
+  state = applyEvent(state, { type: 'user', text: '第一句' })
+  renderer.render(state)
+
+  state = applyEvent(state, { type: 'mode', mode: 'inline' })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  assert.ok(raw.includes('\x1b[?1049l'))
+  assert.ok(stripControl(raw).includes('你› 第一句'))
+})
+
+test('全屏只重画变化的部分', () => {
+  const terminal = fakeTerminal(40, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState()
+  state = applyEvent(state, { type: 'mode', mode: 'fullscreen' })
+  state = applyEvent(state, { type: 'input', text: '你' })
+  renderer.render(state)
+
+  const before = terminal.output()
+  state = applyEvent(state, { type: 'input', text: '你好' })
+  renderer.render(state)
+  const delta = terminal.output().slice(before.length)
+
+  assert.ok(delta.includes('你好'))
+  assert.ok(!delta.includes('pluga'))
+})

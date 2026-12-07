@@ -10,7 +10,7 @@ const stages: readonly Stage[] = [
   { name: 'test:kernel', command: 'sh tools/go.sh -C kernel test ./...' },
   {
     name: 'test:plugins',
-    command: 'node --test plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
+    command: 'node --test tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
   },
   { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
 ]

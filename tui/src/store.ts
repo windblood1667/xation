@@ -1,0 +1,101 @@
+export type ViewMode = 'inline' | 'fullscreen'
+export type ViewRole = 'user' | 'assistant' | 'tool' | 'system'
+
+export interface ViewMessage {
+  readonly id: string
+  readonly role: ViewRole
+  readonly text: string
+  readonly done: boolean
+}
+
+export interface ViewStatus {
+  readonly mode: string
+  readonly model: string
+  readonly elapsedMs: number
+}
+
+export interface ViewState {
+  readonly messages: readonly ViewMessage[]
+  readonly mode: ViewMode
+  readonly status: ViewStatus
+  readonly busy: boolean
+  readonly input: string
+  readonly notice: string | null
+}
+
+export type ViewEvent =
+  | { readonly type: 'user'; readonly text: string }
+  | { readonly type: 'assistant.delta'; readonly id: string; readonly text: string }
+  | { readonly type: 'assistant.end'; readonly id: string }
+  | { readonly type: 'tool'; readonly text: string }
+  | { readonly type: 'notice'; readonly text: string }
+  | { readonly type: 'mode'; readonly mode: ViewMode }
+  | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
+  | { readonly type: 'input'; readonly text: string }
+  | { readonly type: 'busy'; readonly busy: boolean }
+
+export function initialState(mode: ViewMode = 'inline'): ViewState {
+  return {
+    messages: [],
+    mode,
+    status: { mode: 'manual', model: '', elapsedMs: 0 },
+    busy: false,
+    input: '',
+    notice: null,
+  }
+}
+
+function upsert(state: ViewState, id: string, text: string, done: boolean): ViewState {
+  const index = state.messages.findIndex((message) => message.id === id)
+
+  if (index === -1) {
+    return {
+      ...state,
+      messages: [...state.messages, { id, role: 'assistant', text, done }],
+    }
+  }
+
+  const existing = state.messages[index]
+  if (existing === undefined) return state
+
+  const updated = { ...existing, text: existing.text + text, done }
+  const messages = [...state.messages]
+  messages[index] = updated
+  return { ...state, messages }
+}
+
+export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
+  switch (event.type) {
+    case 'user':
+      return {
+        ...state,
+        notice: null,
+        messages: [
+          ...state.messages,
+          { id: `user-${state.messages.length}`, role: 'user', text: event.text, done: true },
+        ],
+      }
+    case 'assistant.delta':
+      return upsert(state, event.id, event.text, false)
+    case 'assistant.end':
+      return upsert(state, event.id, '', true)
+    case 'tool':
+      return {
+        ...state,
+        messages: [
+          ...state.messages,
+          { id: `tool-${state.messages.length}`, role: 'tool', text: event.text, done: true },
+        ],
+      }
+    case 'notice':
+      return { ...state, notice: event.text }
+    case 'mode':
+      return { ...state, mode: event.mode }
+    case 'status':
+      return { ...state, status: { ...state.status, ...event.status } }
+    case 'input':
+      return { ...state, input: event.text }
+    case 'busy':
+      return { ...state, busy: event.busy }
+  }
+}
