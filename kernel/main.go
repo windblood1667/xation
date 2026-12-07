@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -16,6 +18,11 @@ func main() {
 	}
 
 	switch args[0] {
+	case "plugins":
+		if len(args) != 2 {
+			usage()
+		}
+		runList(args[1])
 	case "plan":
 		if len(args) != 2 {
 			usage()
@@ -48,8 +55,44 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：xation plan <插件目录> | xation boot [--runtime 路径] [--console 插件名] <插件目录>")
+	fmt.Fprintln(os.Stderr, "用法：xation | xation plugins <插件目录> | xation plan <插件目录> | xation boot [--runtime 路径] [--console 插件名] <插件目录>")
 	os.Exit(2)
+}
+
+func runList(root string) {
+	plugins, err := LoadPlugins(root)
+	if err != nil {
+		fail(err)
+	}
+
+	order, err := PlanOrder(plugins)
+	if err != nil {
+		fail(err)
+	}
+
+	for _, plugin := range order {
+		fmt.Printf("%s@%s  %s\n", plugin.Manifest.Name, plugin.Manifest.Version, plugin.Manifest.Main)
+		if len(plugin.Manifest.Provides) > 0 {
+			fmt.Printf("  提供: %s\n", formatCapabilities(plugin.Manifest.Provides))
+		}
+		if len(plugin.Manifest.Requires) > 0 {
+			fmt.Printf("  需要: %s\n", formatCapabilities(plugin.Manifest.Requires))
+		}
+	}
+}
+
+func formatCapabilities(capabilities map[string]string) string {
+	names := make([]string, 0, len(capabilities))
+	for name := range capabilities {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, name+"@"+capabilities[name])
+	}
+	return strings.Join(parts, ", ")
 }
 
 func runPlan(root string) {
