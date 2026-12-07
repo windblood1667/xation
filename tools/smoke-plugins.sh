@@ -12,6 +12,8 @@ printf '%s\n' "$OUTPUT"
 
 printf '%s' "$OUTPUT" | grep -q 'kernel/'
 printf '%s' "$OUTPUT" | grep -q 'policy-basic ✓'
+printf '%s' "$OUTPUT" | grep -q 'model-echo@0.0.1'
+printf '%s' "$OUTPUT" | grep -q '提供:'
 printf '%s' "$OUTPUT" | grep -q 'plugagent'
 printf '%s' "$OUTPUT" | grep -q '你说的是：你好。'
 printf '%s' "$OUTPUT" | grep -q '已全部退出'

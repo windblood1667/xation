@@ -47,12 +47,39 @@ mode = String(await policy.call('getMode', {}))
 
 interface PluginStatus {
   readonly name: string
+  readonly version: string
   readonly state: string
+  readonly provides?: Record<string, string>
+  readonly requires?: Record<string, string>
+}
+
+async function pluginStatus(): Promise<PluginStatus[]> {
+  return (await host.call('status', {})) as PluginStatus[]
+}
+
+function compactLine(plugin: PluginStatus): string {
+  return `${plugin.name} ${plugin.state === 'active' ? '✓' : plugin.state}`
 }
 
 async function pluginLines(): Promise<string[]> {
-  const status = (await host.call('status', {})) as PluginStatus[]
-  return status.map((plugin) => `${plugin.name} ${plugin.state === 'active' ? '✓' : plugin.state}`)
+  return (await pluginStatus()).map(compactLine)
+}
+
+async function pluginDetails(): Promise<string[]> {
+  return (await pluginStatus()).map((plugin) => {
+    const provides = Object.entries(plugin.provides ?? {})
+      .map(([name, version]) => `${name}@${version}`)
+      .join(', ')
+    const requires = Object.entries(plugin.requires ?? {})
+      .map(([name, range]) => `${name}@${range}`)
+      .join(', ')
+
+    const state = plugin.state === 'active' ? '✓' : plugin.state
+    const parts = [`${plugin.name}@${plugin.version} ${state}`]
+    if (provides.length > 0) parts.push(`提供: ${provides}`)
+    if (requires.length > 0) parts.push(`需要: ${requires}`)
+    return parts.join('  ')
+  })
 }
 
 const startPlugins = await pluginLines()
@@ -113,7 +140,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /plugins  /tui'
 
     case '/plugins':
-      return (await pluginLines()).join(' · ')
+      return (await pluginDetails()).join('\n')
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -172,6 +199,7 @@ function runInteractive(): void {
   let editor = createEditor()
   let active: AbortController | null = null
   let approval: ((approved: boolean) => void) | null = null
+  let modalClose = false
 
   const terminal = {
     write: (text: string): void => {
@@ -222,6 +250,14 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/plugins') {
+      const lines = await pluginDetails()
+      set({ type: 'modal', modal: { title: '插件', lines } })
+      set({ type: 'notice', text: '按任意键关闭' })
+      modalClose = true
+      return
+    }
+
     if (text.startsWith('/')) {
       try {
         const output = await executeCommand(text, askApproval)
@@ -263,6 +299,13 @@ function runInteractive(): void {
 
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
+
+    if (modalClose) {
+      modalClose = false
+      set({ type: 'modal', modal: null })
+      set({ type: 'notice', text: '' })
+      return
+    }
 
     if (approval !== null) {
       const resolve = approval

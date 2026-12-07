@@ -244,9 +244,11 @@ func (s *Supervisor) WaitConsole() {
 }
 
 type PluginStatus struct {
-	Name    string      `json:"name"`
-	Version string      `json:"version"`
-	State   PluginState `json:"state"`
+	Name     string            `json:"name"`
+	Version  string            `json:"version"`
+	State    PluginState       `json:"state"`
+	Provides map[string]string `json:"provides,omitempty"`
+	Requires map[string]string `json:"requires,omitempty"`
 }
 
 func (s *Supervisor) Status() []PluginStatus {
@@ -256,9 +258,11 @@ func (s *Supervisor) Status() []PluginStatus {
 	out := make([]PluginStatus, 0, len(s.running))
 	for _, process := range s.running {
 		out = append(out, PluginStatus{
-			Name:    process.manifest.Name,
-			Version: process.manifest.Version,
-			State:   process.State(),
+			Name:     process.manifest.Name,
+			Version:  process.manifest.Version,
+			State:    process.State(),
+			Provides: process.manifest.Provides,
+			Requires: process.manifest.Requires,
 		})
 	}
 
