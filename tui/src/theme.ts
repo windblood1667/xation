@@ -13,31 +13,89 @@ export interface Theme {
   reversed(text: string): string
 }
 
+export interface ThemeColors {
+  readonly accent: string
+  readonly dim: string
+  readonly bold: string
+  readonly cyan: string
+  readonly green: string
+  readonly yellow: string
+  readonly blue: string
+  readonly magenta: string
+  readonly red: string
+  readonly gray: string
+  readonly reversed: string
+}
+
+export const CLAUDE_COLORS: ThemeColors = {
+  accent: '38;5;209',
+  dim: '2',
+  bold: '1',
+  cyan: '36',
+  green: '32',
+  yellow: '33',
+  blue: '34',
+  magenta: '35',
+  red: '31',
+  gray: '90',
+  reversed: '7',
+}
+
+export const MONO_COLORS: ThemeColors = {
+  accent: '97',
+  dim: '2',
+  bold: '1',
+  cyan: '37',
+  green: '37',
+  yellow: '37',
+  blue: '37',
+  magenta: '37',
+  red: '37',
+  gray: '90',
+  reversed: '7',
+}
+
 function wrap(enabled: boolean, code: string, text: string): string {
   if (!enabled || text.length === 0) return text
   return `\x1b[${code}m${text}\x1b[0m`
 }
 
-export function createTheme(enabled: boolean): Theme {
+export function createTheme(enabled: boolean, colors: ThemeColors = CLAUDE_COLORS): Theme {
   return {
     enabled,
-    accent: (text) => wrap(enabled, '38;5;209', text),
-    dim: (text) => wrap(enabled, '2', text),
-    bold: (text) => wrap(enabled, '1', text),
-    cyan: (text) => wrap(enabled, '36', text),
-    green: (text) => wrap(enabled, '32', text),
-    yellow: (text) => wrap(enabled, '33', text),
-    blue: (text) => wrap(enabled, '34', text),
-    magenta: (text) => wrap(enabled, '35', text),
-    red: (text) => wrap(enabled, '31', text),
-    gray: (text) => wrap(enabled, '90', text),
-    reversed: (text) => wrap(enabled, '7', text),
+    accent: (text) => wrap(enabled, colors.accent, text),
+    dim: (text) => wrap(enabled, colors.dim, text),
+    bold: (text) => wrap(enabled, colors.bold, text),
+    cyan: (text) => wrap(enabled, colors.cyan, text),
+    green: (text) => wrap(enabled, colors.green, text),
+    yellow: (text) => wrap(enabled, colors.yellow, text),
+    blue: (text) => wrap(enabled, colors.blue, text),
+    magenta: (text) => wrap(enabled, colors.magenta, text),
+    red: (text) => wrap(enabled, colors.red, text),
+    gray: (text) => wrap(enabled, colors.gray, text),
+    reversed: (text) => wrap(enabled, colors.reversed, text),
   }
 }
 
 export interface RendererOptions {
   readonly fullRepaint?: boolean
   readonly color?: boolean
+  readonly colors?: ThemeColors
+  readonly layout?: Partial<LayoutOptions>
+}
+
+export interface LayoutOptions {
+  readonly spacing: 0 | 1
+  readonly banner: boolean
+  readonly prompt: string
+  readonly workingFormat: string
+}
+
+export const DEFAULT_LAYOUT: LayoutOptions = {
+  spacing: 1,
+  banner: true,
+  prompt: '> ',
+  workingFormat: 'Working… ({time} · {tokens} tok)',
 }
 
 export function colorEnabled(): boolean {

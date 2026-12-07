@@ -5,15 +5,21 @@ import type { Client } from '../../sdk/src/index.ts'
 import {
   applyEvent,
   applyKey,
+  CLAUDE_COLORS,
   colorEnabled,
   createEditor,
   createRenderer,
+  estimateTokens,
+  formatDuration,
+  formatTokens,
   initialState,
+  MONO_COLORS,
   parseKeys,
   readMode,
   writeMode,
 } from '../../tui/src/index.ts'
 import type { Key, Renderer, ViewEvent, ViewModal } from '../../tui/src/index.ts'
+import { fillTemplate, loadTuiConfig, tuiConfigPath } from './config.ts'
 import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -157,7 +163,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /plugins  /events  /session  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /config  /plugins  /events  /session  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -232,9 +238,11 @@ if (process.stdin.isTTY) {
 }
 
 function runInteractive(): void {
+  const { config: tuiConfig, warning } = loadTuiConfig()
   let state = applyEvent(initialState(readMode()), { type: 'status', status: { mode } })
   state = applyEvent(state, { type: 'cwd', text: process.cwd() })
   state = applyEvent(state, { type: 'plugins', plugins: startPlugins })
+  if (warning !== null) state = applyEvent(state, { type: 'notice', text: warning })
 
   let editor = createEditor()
   let active: AbortController | null = null
@@ -257,7 +265,16 @@ function runInteractive(): void {
     },
   }
 
-  const renderer: Renderer = createRenderer(terminal, { color: colorEnabled() })
+  const renderer: Renderer = createRenderer(terminal, {
+    color: colorEnabled(),
+    colors: tuiConfig.theme === 'mono' ? MONO_COLORS : CLAUDE_COLORS,
+    layout: {
+      spacing: tuiConfig.spacing === 'comfortable' ? 1 : 0,
+      banner: tuiConfig.banner === 'on',
+      prompt: tuiConfig.prompt,
+      workingFormat: tuiConfig.workingFormat,
+    },
+  })
 
   function set(event: ViewEvent): void {
     if (
@@ -300,21 +317,34 @@ function runInteractive(): void {
 
   async function runTurn(text: string): Promise<void> {
     const id = `a-${Date.now()}`
+    const started = Date.now()
+    let tokens = 0
+    let failed = false
+
     set({ type: 'scroll', scroll: 0 })
     set({ type: 'user', text })
+    set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
     set({ type: 'busy', busy: true })
 
     const controller = new AbortController()
     active = controller
 
+    const ticker = setInterval(() => {
+      set({ type: 'status', status: { elapsedMs: Date.now() - started, tokens } })
+    }, 1000)
+
     try {
       await turn(
         text,
-        (chunk) => set({ type: 'assistant.delta', id, text: chunk }),
+        (chunk) => {
+          tokens += estimateTokens(chunk)
+          set({ type: 'assistant.delta', id, text: chunk })
+        },
         controller.signal,
       )
       set({ type: 'assistant.end', id })
     } catch (error) {
+      failed = true
       const message = messageOf(error)
 
       if (needsConfig(message)) {
@@ -327,8 +357,18 @@ function runInteractive(): void {
 
       set({ type: 'notice', text: `出错了：${message}` })
     } finally {
+      clearInterval(ticker)
       active = null
+      set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
       set({ type: 'busy', busy: false })
+      if (!failed)
+        set({
+          type: 'system',
+          text: fillTemplate(tuiConfig.workedFormat, {
+            duration: formatDuration(Date.now() - started),
+            tokens: formatTokens(tokens),
+          }),
+        })
       void refreshPlugins()
     }
   }
@@ -389,6 +429,14 @@ function runInteractive(): void {
       }
 
       set({ type: 'notice', text: `未知视图：${arg}。下一步：/tui fullscreen 或 /tui default` })
+      return
+    }
+
+    if (text === '/config') {
+      set({
+        type: 'notice',
+        text: `主题 ${tuiConfig.theme} · 间距 ${tuiConfig.spacing} · 横幅 ${tuiConfig.banner} · 配置 ${tuiConfigPath()}`,
+      })
       return
     }
 

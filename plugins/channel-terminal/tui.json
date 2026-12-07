@@ -1,0 +1,9 @@
+{
+  "$schema": "./tui.schema.json",
+  "theme": "claude",
+  "spacing": "comfortable",
+  "banner": "on",
+  "prompt": "> ",
+  "workingFormat": "Working… ({time} · {tokens} tok)",
+  "workedFormat": "Worked for {duration}, took {tokens} tok."
+}

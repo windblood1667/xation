@@ -46,8 +46,32 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
 - `/session` —— 当前会话 id、是否续接、已有多少条记录
+- `/config` —— 打印当前界面配置与 `tui.json` 路径
 - `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui default` 切换（`classic` 同义）
 - `/help`
+
+## 界面配置
+
+终端插件自带一份配置：`plugins/channel-terminal/tui.json`，旁边有 `tui.schema.json` 供编辑器校验。它是插件自己的文件，不经过内核，也不是共享工具包；直接改、删掉回默认值都行。
+
+```json
+{
+  "theme": "claude",
+  "spacing": "comfortable",
+  "banner": "on",
+  "prompt": "> ",
+  "workingFormat": "Working… ({time} · {tokens} tok)",
+  "workedFormat": "Worked for {duration}, took {tokens} tok."
+}
+```
+
+- `theme`：`claude` 暖橙品牌色 / `mono` 单色高对比
+- `spacing`：`comfortable` 消息之间空一行 / `compact` 紧排
+- `banner`：空会话是否显示启动横幅
+- `prompt`：输入行提示符
+- `workingFormat` / `workedFormat`：回答中与一轮结束后的文案模板
+
+配置写错不会让界面起不来：对应的键回退默认值，并在界面顶部提示原因。token 数目前按流式文本估算；等模型插件回报真实用量后会替换。
 
 ## 首次运行
 

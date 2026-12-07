@@ -1,7 +1,9 @@
 import type { ViewMessage, ViewState } from './store.ts'
 import type { RendererOptions, Theme } from './theme.ts'
-import { createTheme } from './theme.ts'
-import { textWidth, truncate, wrap } from './wrap.ts'
+import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
+import type { LayoutOptions } from './theme.ts'
+import { formatDuration, formatTokens } from './format.ts'
+import { textWidth, wrap } from './wrap.ts'
 
 export interface Terminal {
   write(text: string): void
@@ -28,7 +30,7 @@ function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
     case 'tool':
       return theme.magenta('⏺ ')
     case 'system':
-      return theme.dim('· ')
+      return theme.accent('✻ ')
   }
 }
 
@@ -47,20 +49,20 @@ function modeColor(theme: Theme, mode: string): string {
   }
 }
 
-function fit(text: string, width: number): string {
-  const clipped = truncate(text, width)
-  return clipped + ' '.repeat(Math.max(0, width - textWidth(clipped)))
-}
-
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
+}
+
+function fillFormat(template: string, values: Record<string, string>): string {
+  return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, key: string) => values[key] ?? whole)
 }
 
 export function createRenderer(
   terminal: Terminal,
   options: RendererOptions = {},
 ): Renderer {
-  const theme = createTheme(options.color ?? true)
+  const theme = createTheme(options.color ?? true, options.colors)
+  const layout: LayoutOptions = { ...DEFAULT_LAYOUT, ...options.layout }
   const fullRepaint = options.fullRepaint ?? process.platform === 'win32'
 
   let mode: ViewState['mode'] | null = null
@@ -140,7 +142,7 @@ export function createRenderer(
 
   function inlinePrompt(state: ViewState, columns: number): string {
     const width = Math.max(4, columns - 1)
-    const prompt = '> '
+    const prompt = layout.prompt
     let window = state.input
 
     while (window.length > 0 && textWidth(prompt + window) > width) {
@@ -151,7 +153,7 @@ export function createRenderer(
   }
 
   function inputLine(state: ViewState, width: number): string {
-    const prompt = '> '
+    const prompt = layout.prompt
     const text = state.input
     const room = Math.max(1, width - textWidth(prompt) - 2)
     const cursor = clamp(state.cursor, 0, text.length)
@@ -173,56 +175,75 @@ export function createRenderer(
   }
 
   function welcome(state: ViewState, width: number): string[] {
-    const boxWidth = Math.min(Math.max(34, width - 10), 68)
-    const inner = boxWidth - 4
-    const pad = ' '.repeat(Math.max(0, Math.floor((width - boxWidth) / 2)))
-    const lines: string[] = []
+    const logo = [' ▐▛███▜▌', '▝▜█████▛▘', '  ▘▘ ▝▝']
+    const gutter = 12
+    const model = state.status.model || '未设置模型'
+    const meta =
+      `${modeColor(theme, state.status.mode)} ${theme.dim('·')} ` +
+      `${theme.dim(`模型 ${model}`)} ${theme.dim('·')} ${theme.dim(`${state.plugins.length} 插件`)}`
+    const details = [
+      theme.bold('✻ xation'),
+      meta,
+      theme.dim(state.cwd || '.'),
+    ]
 
-    const row = (text: string): string =>
-      `${pad}${theme.gray('│ ')}${fit(text, inner)}${theme.gray(' │')}`
+    return logo.map(
+      (left, index) =>
+        `  ${theme.accent(left)}${' '.repeat(Math.max(1, gutter - textWidth(left)))}${details[index] ?? ''}`,
+    )
+  }
 
-    lines.push(`${pad}${theme.gray(`╭${'─'.repeat(boxWidth - 2)}╮`)}`)
-    lines.push(row(theme.accent(theme.bold('✻ xation'))))
-    lines.push(row(theme.dim('一切皆插件的 Agent Harness')))
-    lines.push(row(''))
-    lines.push(row(`${theme.dim('模型')}   ${state.status.model || '未设置'}`))
-    lines.push(row(`${theme.dim('模式')}   ${modeColor(theme, state.status.mode)}`))
-    lines.push(row(`${theme.dim('目录')}   ${state.cwd || '.'}`))
-    lines.push(row(`${theme.dim('插件')}   ${state.plugins.length}`))
-    lines.push(row(''))
-    lines.push(row(theme.dim('输入内容开始 · /help 查看命令 · /tui default 切回普通视图')))
-    lines.push(`${pad}${theme.gray(`╰${'─'.repeat(boxWidth - 2)}╯`)}`)
+  function hintLine(state: ViewState, width: number): string {
+    const left =
+      state.modal !== null
+        ? '按任意键关闭'
+        : state.busy
+          ? 'Ctrl-C 中断'
+          : 'Enter 发送 · /help 命令'
 
-    return lines
+    const right: string[] = []
+    if (state.scroll > 0) right.push(`↑ ${state.scroll}`)
+    if (state.unread > 0) right.push(`${state.unread} 条新消息`)
+    right.push(state.status.model || '未设置模型')
+    right.push(`${state.plugins.length} 插件`)
+
+    const mode = state.status.mode
+    const plainRight = `${mode} · ${right.join(' · ')}`
+    const gap = width - textWidth(left) - textWidth(plainRight) - 1
+    const spacer = ' '.repeat(Math.max(1, gap))
+
+    return ` ${theme.dim(left)}${spacer}${modeColor(theme, mode)}${theme.dim(` · ${right.join(' · ')}`)}`
   }
 
   function frameLines(state: ViewState): string[] {
     const width = terminal.columns
     const height = terminal.rows
-    const lines: string[] = []
+    const lines: string[] = ['']
 
-    const scrollHint = state.scroll > 0 ? `  ↑ ${state.scroll}` : ''
-    const unreadHint = state.unread > 0 ? `  ${state.unread} 条新消息` : ''
-    const rest = `  ${state.status.mode}  ${state.status.model || '未设置模型'}${scrollHint}${unreadHint}`
-    lines.push(theme.accent(theme.bold('✻ xation')) + theme.gray(truncate(rest, Math.max(0, width - 10))))
-    lines.push(theme.gray('─'.repeat(Math.max(0, width))))
-
-    const bodyHeight = Math.max(1, height - 7)
+    const notice =
+      state.modal !== null
+        ? state.notice ?? '按任意键关闭'
+        : state.busy
+          ? null
+          : state.notice
+    const hasNoticeLine = state.modal !== null || state.busy || state.notice !== null
+    const bodyHeight = Math.max(1, height - 4 - (hasNoticeLine ? 1 : 0) - 1)
     let body: string[] = []
 
     if (state.modal !== null) {
       body.push(theme.accent(`— ${state.modal.title} —`))
-      for (const line of state.modal.lines) body.push(truncate(line, width))
-    } else if (state.messages.length === 0) {
+      for (const line of state.modal.lines) body.push(line)
+    } else if (state.messages.length === 0 && layout.banner) {
       body = welcome(state, width)
     } else {
-      for (const message of state.messages) {
+      state.messages.forEach((message, index) => {
+        if (index > 0 && layout.spacing === 1) body.push('')
         const prefix = rolePrefix(message.role, theme)
         const wrapped = wrap(message.text, Math.max(1, width - PREFIX_WIDTH))
-        wrapped.forEach((line, index) => {
-          body.push(index === 0 ? `${prefix}${line}` : `  ${line}`)
+        wrapped.forEach((line, lineIndex) => {
+          body.push(lineIndex === 0 ? `${prefix}${line}` : `  ${line}`)
         })
-      }
+      })
     }
 
     const maxScroll = Math.max(0, body.length - bodyHeight)
@@ -232,22 +253,26 @@ export function createRenderer(
     while (visible.length < bodyHeight) visible.unshift('')
     lines.push(...visible)
 
-    const status = `${modeColor(theme, state.status.mode)} ${theme.dim('·')} ${theme.dim(state.status.model || '未设置模型')} ${theme.dim('·')} ${theme.dim(`${state.plugins.length} 插件`)}`
-    lines.push(status)
+    if (hasNoticeLine) {
+      if (state.modal !== null) lines.push(theme.accent(`  ${notice ?? ''}`))
+      else if (state.busy)
+        lines.push(
+          `  ${theme.accent('✻')} ${theme.bold(
+            fillFormat(layout.workingFormat, {
+              time: formatDuration(state.status.elapsedMs),
+              tokens: formatTokens(state.status.tokens),
+            }),
+          )}`,
+        )
+      else lines.push(theme.dim(`  · ${notice ?? ''}`))
+    }
 
     const innerWidth = Math.max(0, width - 2)
     lines.push(theme.accent(`╭${'─'.repeat(innerWidth)}╮`))
     lines.push(`${theme.accent('│')}${inputLine(state, innerWidth)}${theme.accent('│')}`)
     lines.push(theme.accent(`╰${'─'.repeat(innerWidth)}╯`))
 
-    const footer =
-      state.modal !== null
-        ? state.notice ?? '按任意键关闭'
-        : state.busy
-          ? '思考中…   Ctrl-C 中断'
-          : `${state.notice ?? 'Enter 发送 · /help 命令 · /tui default 切回 · Ctrl-C 中断'}${state.scroll > 0 ? '  ·  Ctrl+End 回到底部' : ''}`
-
-    lines.push(theme.dim(truncate(footer, width)))
+    lines.push(hintLine(state, width))
 
     return lines.slice(0, height)
   }

@@ -1,0 +1,119 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+export type TuiTheme = 'claude' | 'mono'
+export type TuiSpacing = 'compact' | 'comfortable'
+export type TuiBanner = 'on' | 'off'
+
+export interface TuiConfig {
+  readonly theme: TuiTheme
+  readonly spacing: TuiSpacing
+  readonly banner: TuiBanner
+  readonly prompt: string
+  readonly workingFormat: string
+  readonly workedFormat: string
+}
+
+export interface LoadedTuiConfig {
+  readonly config: TuiConfig
+  readonly warning: string | null
+}
+
+export const DEFAULT_TUI_CONFIG: TuiConfig = {
+  theme: 'claude',
+  spacing: 'comfortable',
+  banner: 'on',
+  prompt: '> ',
+  workingFormat: 'Working… ({time} · {tokens} tok)',
+  workedFormat: 'Worked for {duration}, took {tokens} tok.',
+}
+
+const THEMES: readonly TuiTheme[] = ['claude', 'mono']
+const SPACINGS: readonly TuiSpacing[] = ['compact', 'comfortable']
+const BANNERS: readonly TuiBanner[] = ['on', 'off']
+
+export function tuiConfigPath(): string {
+  return fileURLToPath(new URL('./tui.json', import.meta.url))
+}
+
+function pickEnum<Value extends string>(
+  raw: Record<string, unknown>,
+  key: string,
+  allowed: readonly Value[],
+  fallback: Value,
+  warnings: string[],
+): Value {
+  const value = raw[key]
+  if (value === undefined) return fallback
+
+  if (typeof value === 'string' && (allowed as readonly string[]).includes(value)) {
+    return value as Value
+  }
+
+  warnings.push(`${key} 只能是 ${allowed.join(' / ')}，已用默认值 ${fallback}`)
+  return fallback
+}
+
+function pickText(
+  raw: Record<string, unknown>,
+  key: string,
+  fallback: string,
+  warnings: string[],
+): string {
+  const value = raw[key]
+  if (value === undefined) return fallback
+
+  if (typeof value === 'string' && value.length > 0) return value
+
+  warnings.push(`${key} 必须是非空字符串，已用默认值`)
+  return fallback
+}
+
+export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { config: DEFAULT_TUI_CONFIG, warning: 'tui.json 必须是对象，已用默认配置' }
+  }
+
+  const source = raw as Record<string, unknown>
+  const warnings: string[] = []
+
+  const config: TuiConfig = {
+    theme: pickEnum(source, 'theme', THEMES, DEFAULT_TUI_CONFIG.theme, warnings),
+    spacing: pickEnum(source, 'spacing', SPACINGS, DEFAULT_TUI_CONFIG.spacing, warnings),
+    banner: pickEnum(source, 'banner', BANNERS, DEFAULT_TUI_CONFIG.banner, warnings),
+    prompt: pickText(source, 'prompt', DEFAULT_TUI_CONFIG.prompt, warnings),
+    workingFormat: pickText(source, 'workingFormat', DEFAULT_TUI_CONFIG.workingFormat, warnings),
+    workedFormat: pickText(source, 'workedFormat', DEFAULT_TUI_CONFIG.workedFormat, warnings),
+  }
+
+  return { config, warning: warnings.length === 0 ? null : warnings.join('；') }
+}
+
+export function loadTuiConfig(source: URL = new URL('./tui.json', import.meta.url)): LoadedTuiConfig {
+  if (!existsSync(source)) {
+    return { config: DEFAULT_TUI_CONFIG, warning: null }
+  }
+
+  let text: string
+  try {
+    text = readFileSync(source, 'utf8')
+  } catch (error) {
+    return {
+      config: DEFAULT_TUI_CONFIG,
+      warning: `读不到 tui.json：${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+
+  try {
+    return parseTuiConfig(JSON.parse(text))
+  } catch (error) {
+    return {
+      config: DEFAULT_TUI_CONFIG,
+      warning: `tui.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+}
+
+export function fillTemplate(template: string, values: Record<string, string>): string {
+  return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, key: string) => values[key] ?? whole)
+}

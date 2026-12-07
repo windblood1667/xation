@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "channel-terminal tui.json",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "theme": {
+      "enum": ["claude", "mono"],
+      "description": "claude：暖橙品牌色；mono：单色高对比，适合无色终端"
+    },
+    "spacing": {
+      "enum": ["compact", "comfortable"],
+      "description": "消息之间是否留一行空行"
+    },
+    "banner": {
+      "enum": ["on", "off"],
+      "description": "没有消息时是否显示启动横幅"
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "description": "输入行提示符，例如 \"> \" 或 \"λ \""
+    },
+    "workingFormat": {
+      "type": "string",
+      "minLength": 1,
+      "description": "回答中的状态行模板，可用 {time} 与 {tokens}"
+    },
+    "workedFormat": {
+      "type": "string",
+      "minLength": 1,
+      "description": "一轮结束后的总结模板，可用 {duration} 与 {tokens}"
+    }
+  }
+}

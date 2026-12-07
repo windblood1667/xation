@@ -3,6 +3,14 @@
   "version": "0.0.1",
   "main": "index.ts",
   "provides": { "channel": "1.0.0" },
+  "config": {
+    "theme": "claude | mono：界面配色",
+    "spacing": "compact | comfortable：消息间距",
+    "banner": "on | off：空会话横幅",
+    "prompt": "输入行提示符",
+    "workingFormat": "回答中状态行模板（{time} {tokens}）",
+    "workedFormat": "一轮结束总结模板（{duration} {tokens}）"
+  },
   "requires": {
     "chat-loop": "^1.0.0",
     "tool": "^1.0.0",

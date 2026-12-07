@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createRenderer } from '../src/render.ts'
+import { MONO_COLORS } from '../src/theme.ts'
 import { applyEvent, initialState } from '../src/store.ts'
 import { wrap } from '../src/wrap.ts'
 
@@ -68,7 +69,6 @@ test('切到全屏会进备用屏幕并画出状态与输入行', () => {
   assert.ok(raw.includes('\x1b[?1049h'))
 
   const visible = stripControl(raw)
-  assert.ok(visible.includes('xation'))
   assert.ok(visible.includes('manual'))
   assert.ok(visible.includes('echo'))
   assert.ok(visible.includes('> '))
@@ -166,7 +166,7 @@ test('fullscreen: scrolling reveals older lines and hides the newest', () => {
   for (let index = 0; index < 40; index += 1) {
     state = applyEvent(state, { type: 'user', text: `line-${index}` })
   }
-  state = applyEvent(state, { type: 'scroll', scroll: 20 })
+  state = applyEvent(state, { type: 'scroll', scroll: 40 })
   renderer.render(state)
 
   const visible = stripControl(terminal.output())
@@ -202,4 +202,106 @@ test('fullscreen: accent color is emitted when color is enabled', () => {
   renderer.render(initialState('fullscreen'))
 
   assert.ok(terminal.output().includes('\x1b[38;5;209m'))
+})
+
+test('fullscreen: working line shows elapsed time and tokens', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'busy', busy: true })
+  state = applyEvent(state, { type: 'status', status: { elapsedMs: 63_000, tokens: 286 } })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('Working…'))
+  assert.ok(visible.includes('(1m 3s · 286 tok)'))
+})
+
+test('fullscreen: messages are separated by a blank line', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '第一句' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '第二句' })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  const rowOf = (text: string): number => {
+    const index = raw.indexOf(text)
+    const matches = [...raw.slice(0, index).matchAll(/\x1b\[(\d+);1H/g)]
+    return Number(matches.at(-1)?.[1] ?? 0)
+  }
+
+  assert.equal(rowOf('第二句') - rowOf('第一句'), 2)
+})
+
+test('fullscreen: finished turn appends a worked summary line', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'system', text: 'Worked for 3m 4s, took 3465 tok.' })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('✻ Worked for 3m 4s, took 3465 tok.'))
+})
+
+function rowOf(raw: string, text: string): number {
+  const index = raw.indexOf(text)
+  const matches = [...raw.slice(0, index).matchAll(/\x1b\[(\d+);1H/g)]
+  return Number(matches.at(-1)?.[1] ?? 0)
+}
+
+test('layout: compact spacing removes the blank line between messages', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, { layout: { spacing: 0 } })
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '第一句' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '第二句' })
+  renderer.render(state)
+
+  assert.equal(rowOf(terminal.output(), '第二句') - rowOf(terminal.output(), '第一句'), 1)
+})
+
+test('layout: banner can be turned off', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, { layout: { banner: false } })
+  renderer.render(initialState('fullscreen'))
+
+  assert.ok(!stripControl(terminal.output()).includes('xation'))
+})
+
+test('layout: custom prompt is used in the input box', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, { layout: { prompt: 'λ ' } })
+  renderer.render(initialState('fullscreen'))
+
+  assert.ok(stripControl(terminal.output()).includes('λ '))
+})
+
+test('layout: working format substitutes time and tokens', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, { layout: { workingFormat: '工作中 {time} {tokens}' } })
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'busy', busy: true })
+  state = applyEvent(state, { type: 'status', status: { elapsedMs: 63_000, tokens: 286 } })
+  renderer.render(state)
+
+  assert.ok(stripControl(terminal.output()).includes('工作中 1m 3s 286'))
+})
+
+test('colors: mono palette does not emit the brand 256 color', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, { colors: MONO_COLORS })
+  renderer.render(initialState('fullscreen'))
+
+  const raw = terminal.output()
+  assert.ok(!raw.includes('\x1b[38;5;209m'))
+  assert.ok(raw.includes('\x1b[97m'))
 })

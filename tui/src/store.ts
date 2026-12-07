@@ -12,6 +12,7 @@ export interface ViewStatus {
   readonly mode: string
   readonly model: string
   readonly elapsedMs: number
+  readonly tokens: number
 }
 
 export interface ViewModal {
@@ -39,6 +40,7 @@ export type ViewEvent =
   | { readonly type: 'assistant.delta'; readonly id: string; readonly text: string }
   | { readonly type: 'assistant.end'; readonly id: string }
   | { readonly type: 'tool'; readonly text: string }
+  | { readonly type: 'system'; readonly text: string }
   | { readonly type: 'notice'; readonly text: string }
   | { readonly type: 'mode'; readonly mode: ViewMode }
   | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
@@ -55,7 +57,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
     messages: [],
     mode,
-    status: { mode: 'manual', model: '', elapsedMs: 0 },
+    status: { mode: 'manual', model: '', elapsedMs: 0, tokens: 0 },
     busy: false,
     input: '',
     cursor: 0,
@@ -108,6 +110,14 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
         messages: [
           ...state.messages,
           { id: `tool-${state.messages.length}`, role: 'tool', text: event.text, done: true },
+        ],
+      }
+    case 'system':
+      return {
+        ...state,
+        messages: [
+          ...state.messages,
+          { id: `system-${state.messages.length}`, role: 'system', text: event.text, done: true },
         ],
       }
     case 'notice':
