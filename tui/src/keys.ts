@@ -1,0 +1,67 @@
+export type Key =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'enter' }
+  | { readonly type: 'backspace' }
+  | { readonly type: 'delete' }
+  | { readonly type: 'left' }
+  | { readonly type: 'right' }
+  | { readonly type: 'up' }
+  | { readonly type: 'down' }
+  | { readonly type: 'ctrl-c' }
+  | { readonly type: 'ctrl-d' }
+  | { readonly type: 'escape' }
+
+const SEQUENCES: ReadonlyArray<{ readonly text: string; readonly key: Key }> = [
+  { text: '\x1b[A', key: { type: 'up' } },
+  { text: '\x1b[B', key: { type: 'down' } },
+  { text: '\x1b[C', key: { type: 'right' } },
+  { text: '\x1b[D', key: { type: 'left' } },
+  { text: '\x1b[3~', key: { type: 'delete' } },
+]
+
+export function parseKeys(chunk: Buffer | string): Key[] {
+  const input = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+  const characters = Array.from(input)
+  const keys: Key[] = []
+
+  let index = 0
+  while (index < characters.length) {
+    const rest = characters.slice(index).join('')
+    const sequence = SEQUENCES.find((entry) => rest.startsWith(entry.text))
+
+    if (sequence !== undefined) {
+      keys.push(sequence.key)
+      index += Array.from(sequence.text).length
+      continue
+    }
+
+    const character = characters[index]
+    if (character === undefined) break
+
+    switch (character) {
+      case '\x1b':
+        keys.push({ type: 'escape' })
+        break
+      case '\r':
+      case '\n':
+        keys.push({ type: 'enter' })
+        break
+      case '\x7f':
+      case '\b':
+        keys.push({ type: 'backspace' })
+        break
+      case '\x03':
+        keys.push({ type: 'ctrl-c' })
+        break
+      case '\x04':
+        keys.push({ type: 'ctrl-d' })
+        break
+      default:
+        keys.push({ type: 'text', text: character })
+    }
+
+    index += 1
+  }
+
+  return keys
+}

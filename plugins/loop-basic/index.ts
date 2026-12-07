@@ -9,11 +9,12 @@ const runtime = await serve({
   provides: { 'chat-loop': '1.0.0' },
   requires: { 'chat-model': '^1.0.0' },
   methods: {
-    async *turn(payload) {
+    async *turn(payload, context) {
       const { text } = payload as { text: string }
       const request = { messages: [{ role: 'user', content: text }] }
 
-      for await (const chunk of model.stream('stream', request)) {
+      for await (const chunk of model.stream('stream', request, { signal: context.signal })) {
+        if (context.signal.aborted) return
         yield chunk
       }
     },

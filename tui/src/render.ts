@@ -35,6 +35,8 @@ export function createRenderer(terminal: Terminal): Renderer {
   const ended = new Set<string>()
   let previousFrame: string[] = []
   let lastNotice: string | null = null
+  let promptVisible = false
+  let atLineStart = true
 
   function reprintAll(state: ViewState): void {
     printed.clear()
@@ -47,7 +49,15 @@ export function createRenderer(terminal: Terminal): Renderer {
     }
   }
 
+  function clearPrompt(): void {
+    if (!promptVisible) return
+    terminal.write('\r\x1b[K')
+    promptVisible = false
+  }
+
   function renderInline(state: ViewState): void {
+    clearPrompt()
+
     for (const message of state.messages) {
       const already = printed.get(message.id) ?? 0
       const rest = message.text.slice(already)
@@ -56,17 +66,29 @@ export function createRenderer(terminal: Terminal): Renderer {
         if (already === 0) terminal.write(rolePrefix(message.role))
         terminal.write(rest)
         printed.set(message.id, message.text.length)
+        atLineStart = rest.endsWith('\n')
       }
 
       if (message.done && !ended.has(message.id) && message.text.length > 0) {
         terminal.write('\n')
         ended.add(message.id)
+        atLineStart = true
       }
     }
 
     if (state.notice !== null && state.notice !== lastNotice) {
       terminal.write(`· ${state.notice}\n`)
       lastNotice = state.notice
+      atLineStart = true
+    }
+
+    const streaming = state.messages.some((message) => !message.done)
+
+    if (!state.busy && !streaming) {
+      if (!atLineStart) terminal.write('\n')
+      terminal.write(`> ${state.input}`)
+      promptVisible = true
+      atLineStart = false
     }
   }
 

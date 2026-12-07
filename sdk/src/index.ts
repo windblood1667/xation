@@ -26,7 +26,7 @@ export interface PluginDefinition {
 
 export interface Client {
   call(method: string, payload?: unknown): Promise<unknown>
-  stream(method: string, payload?: unknown): AsyncIterable<unknown>
+  stream(method: string, payload?: unknown, options?: { signal?: AbortSignal }): AsyncIterable<unknown>
   close(): void
 }
 
@@ -79,8 +79,11 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
 
   token.current = String(welcome['token'] ?? '')
   const bindings = (welcome['bindings'] ?? {}) as Record<string, Binding>
+  const clients: Client[] = []
 
   function close(): void {
+    for (const client of clients) client.close()
+    control.destroy()
     server.close()
     removeSocket(address)
   }
@@ -102,7 +105,9 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
       if (binding === undefined) {
         throw new Error(`没有绑定到能力 ${capability}。下一步：检查清单里的 requires`)
       }
-      return createClient(binding)
+      const client = createClient(binding)
+      clients.push(client)
+      return client
     },
     close,
   }
@@ -227,7 +232,7 @@ function createClient(binding: Binding): Client {
       })
     },
 
-    stream(method, payload) {
+    stream(method, payload, options) {
       return {
         async *[Symbol.asyncIterator]() {
           await ensure()
@@ -260,19 +265,32 @@ function createClient(binding: Binding): Client {
             },
           })
 
+          const onAbort = (): void => {
+            if (finished) return
+            writeFrame(socket as net.Socket, { type: 'cancel', id })
+            finished = true
+            notify()
+          }
+
+          options?.signal?.addEventListener('abort', onAbort, { once: true })
+
           writeFrame(socket as net.Socket, { type: 'request', id, method, payload })
 
-          for (;;) {
-            const next = queue.shift()
-            if (next !== undefined) {
-              yield next
-              continue
+          try {
+            for (;;) {
+              const next = queue.shift()
+              if (next !== undefined) {
+                yield next
+                continue
+              }
+              if (failure !== null) throw failure
+              if (finished) return
+              await new Promise<void>((resolve) => {
+                wake = resolve
+              })
             }
-            if (failure !== null) throw failure
-            if (finished) return
-            await new Promise<void>((resolve) => {
-              wake = resolve
-            })
+          } finally {
+            options?.signal?.removeEventListener('abort', onAbort)
           }
         },
       }
