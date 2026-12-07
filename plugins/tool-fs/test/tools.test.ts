@@ -18,26 +18,6 @@ test('读取工作目录内的文件', () => {
   assert.equal(tools.call({ name: 'read', args: { path: 'hello.txt' } }), '你好')
 })
 
-test('路径越界被拒绝', () => {
-  const tools = createTools(workspace())
-  assert.throws(() => tools.call({ name: 'read', args: { path: '../../etc/passwd' } }), /越界/)
-})
-
-test('绝对路径越界也被拒绝', () => {
-  const tools = createTools(workspace())
-  assert.throws(() => tools.call({ name: 'read', args: { path: '/etc/passwd' } }), /越界/)
-})
-
-test('符号链接逃逸被拒绝', () => {
-  const root = workspace()
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-outside-'))
-  fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret', 'utf8')
-  fs.symlinkSync(outside, path.join(root, 'escape'))
-
-  const tools = createTools(root)
-  assert.throws(() => tools.call({ name: 'read', args: { path: 'escape/secret.txt' } }), /符号链接|越界/)
-})
-
 test('写入并读回', () => {
   const root = workspace()
   const tools = createTools(root)

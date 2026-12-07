@@ -19,6 +19,7 @@ type Supervisor struct {
 	control *controlServer
 	running []*runningProcess
 	byName  map[string]*runningProcess
+	revokes []func()
 }
 
 func NewSupervisor(launcher Launcher, handshakeTimeout time.Duration, log io.Writer) *Supervisor {
@@ -135,11 +136,13 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 		s.byName[plugin.Manifest.Name] = process
 
 		for capability, version := range plugin.Manifest.Provides {
-			if _, err := s.registry.Provide(capability, version, process); err != nil {
+			revoke, err := s.registry.Provide(capability, version, process)
+			if err != nil {
 				process.stop(2 * time.Second)
 				s.shutdownLocked()
 				return err
 			}
+			s.revokes = append(s.revokes, revoke)
 		}
 	}
 
@@ -180,6 +183,11 @@ func (s *Supervisor) Shutdown() {
 }
 
 func (s *Supervisor) shutdownLocked() {
+	for _, revoke := range s.revokes {
+		revoke()
+	}
+	s.revokes = nil
+
 	for index := len(s.running) - 1; index >= 0; index-- {
 		s.running[index].stop(5 * time.Second)
 	}

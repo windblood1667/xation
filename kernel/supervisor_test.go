@@ -142,7 +142,7 @@ func TestBootStartsEveryPluginAndBindsCapabilities(t *testing.T) {
 	}
 }
 
-func TestHandshakeMismatchFailsBoot(t *testing.T) {
+func TestFaultHandshakeMismatchFailsBoot(t *testing.T) {
 	supervisor := testSupervisor("bad-name")
 	defer supervisor.Shutdown()
 
@@ -152,7 +152,7 @@ func TestHandshakeMismatchFailsBoot(t *testing.T) {
 	mustContain(t, err, "不符")
 }
 
-func TestHandshakeTimeoutFailsBoot(t *testing.T) {
+func TestFaultHandshakeTimeoutFailsBoot(t *testing.T) {
 	supervisor := NewSupervisor(helperLauncher("hang"), 200*time.Millisecond, io.Discard)
 	defer supervisor.Shutdown()
 
@@ -162,7 +162,7 @@ func TestHandshakeTimeoutFailsBoot(t *testing.T) {
 	mustContain(t, err, "超时")
 }
 
-func TestEarlyExitFailsBootWithReason(t *testing.T) {
+func TestFaultEarlyExitFailsBoot(t *testing.T) {
 	supervisor := testSupervisor("exit-early")
 	defer supervisor.Shutdown()
 
@@ -174,7 +174,7 @@ func TestEarlyExitFailsBootWithReason(t *testing.T) {
 	}
 }
 
-func TestCrashAfterBootMarksPluginFailed(t *testing.T) {
+func TestFaultCrashAfterBootMarksPluginFailed(t *testing.T) {
 	supervisor := testSupervisor("crash-after-welcome")
 	defer supervisor.Shutdown()
 
@@ -194,7 +194,7 @@ func TestCrashAfterBootMarksPluginFailed(t *testing.T) {
 	t.Fatalf("model state = %s, want failed", supervisor.StateOf("model"))
 }
 
-func TestShutdownStopsEveryPluginInReverse(t *testing.T) {
+func TestFaultShutdownStopsEveryPlugin(t *testing.T) {
 	supervisor := testSupervisor("normal")
 	bootFixtures(t, supervisor)
 
@@ -210,4 +210,19 @@ func TestDefaultLauncherRequiresMain(t *testing.T) {
 
 	_, err := launcher(&Plugin{Dir: "/plugins/x", Manifest: &Manifest{Name: "x", Version: "1.0.0"}})
 	mustContain(t, err, "main")
+}
+
+func TestFaultShutdownRevokesRegistrations(t *testing.T) {
+	supervisor := testSupervisor("normal")
+	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+
+	if err := supervisor.Boot([]*Plugin{model}); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+
+	supervisor.Shutdown()
+
+	if _, err := supervisor.Registry().Consume("chat-model", ""); err == nil {
+		t.Fatal("停机后能力仍然可用：登记没有回收")
+	}
 }

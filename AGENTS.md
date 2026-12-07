@@ -146,7 +146,7 @@ xation/
 一条命令：`pnpm selftest`。全程**离线、无 API key、确定性、可重复**。
 15 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
 
-> 当前只实现 4 个阶段：typecheck、test:kernel、test:plugins、smoke:plugins。其余 11 个是 v0.1 发布门禁，未实现前不得声称"体检全绿"。
+> 当前实现 8 个阶段：typecheck、test:kernel、test:plugins、test:fault、test:security、test:swap、smoke:plugins、smoke:dist。其余 7 个是 v0.1 发布门禁，未实现前不得声称"体检全绿"。
 
 ### 7.1 阶段清单
 

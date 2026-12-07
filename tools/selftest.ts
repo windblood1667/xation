@@ -12,6 +12,13 @@ const stages: readonly Stage[] = [
     name: 'test:plugins',
     command: 'node --test tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
   },
+  { name: 'test:fault', command: 'sh tools/go.sh -C kernel test -count=1 -run TestFault -v ./...' },
+  {
+    name: 'test:security',
+    command:
+      'node --test plugins/tool-fs/test/security.test.ts plugins-official/model-openai/test/security.test.ts',
+  },
+  { name: 'test:swap', command: 'sh tools/smoke-swap.sh' },
   { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
   { name: 'smoke:dist', command: 'sh tools/smoke-dist.sh' },
 ]
@@ -32,7 +39,7 @@ for (const stage of stages) {
 }
 
 console.log(`已实现 ${stages.length} 阶段（本 MVP）`)
-console.log('距 v0.1 发布门禁还差 11 个阶段：契约一致性、换装、故障注入、安全、打包、文档、守卫自测等')
+console.log('距 v0.1 发布门禁还差 7 个阶段：lint:generic、lint:errors、lint:code、test:contracts、test:integration、check:docs、meta:guards')
 
 if (failed) {
   process.exitCode = 1
