@@ -248,6 +248,7 @@ test('fullscreen: finished turn appends a worked summary line', () => {
 
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('✻ Worked for 3m 4s, took 3465 tok.'))
+  assert.ok(terminal.output().includes('\x1b[2mWorked for 3m 4s, took 3465 tok.\x1b[0m'))
 })
 
 function rowOf(raw: string, text: string): number {
@@ -304,4 +305,79 @@ test('colors: mono palette does not emit the brand 256 color', () => {
   const raw = terminal.output()
   assert.ok(!raw.includes('\x1b[38;5;209m'))
   assert.ok(raw.includes('\x1b[97m'))
+})
+
+function statusState(): ReturnType<typeof initialState> {
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'status', status: { mode: 'auto', model: 'm' } })
+  state = applyEvent(state, { type: 'effort', effort: 'high' })
+  state = applyEvent(state, {
+    type: 'usage',
+    inputTokens: 420,
+    outputTokens: 30,
+    contextWindow: 1000,
+    sessionTokens: 1234,
+  })
+  return state
+}
+
+test('statusline: 宽屏显示上下文、effort、token、模型', () => {
+  const terminal = fakeTerminal(80, 16)
+  const renderer = createRenderer(terminal)
+  renderer.render(statusState())
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('◔ 42%'))
+  assert.ok(visible.includes('✦ high'))
+  assert.ok(visible.includes('⟐ 1234'))
+  assert.ok(visible.includes('◈ m'))
+})
+
+test('statusline: 变窄时按上下文→effort→token→模型丢项', () => {
+  const narrow = fakeTerminal(34, 16)
+  const narrowRenderer = createRenderer(narrow)
+  narrowRenderer.render(statusState())
+  const visibleNarrow = stripControl(narrow.output())
+  assert.ok(visibleNarrow.includes('◔ 42%'))
+  assert.ok(visibleNarrow.includes('✦ high'))
+  assert.ok(visibleNarrow.includes('⟐ 1234'))
+  assert.ok(!visibleNarrow.includes('◈'))
+
+  const tiny = fakeTerminal(18, 16)
+  const tinyRenderer = createRenderer(tiny)
+  tinyRenderer.render(statusState())
+  const visibleTiny = stripControl(tiny.output())
+  assert.ok(visibleTiny.includes('◔ 42%'))
+  assert.ok(!visibleTiny.includes('✦'))
+  assert.ok(!visibleTiny.includes('⟐'))
+})
+
+test('statusline: 点模式与模型返回热区', () => {
+  const terminal = fakeTerminal(80, 16)
+  const renderer = createRenderer(terminal)
+  renderer.render(statusState())
+
+  const lines = terminal.output().split('\x1b[15;1H')
+  const statusText = stripControl(lines[1] ?? '')
+  const modelColumn = statusText.indexOf('◈')
+
+  assert.equal(renderer.hit(2, 15), 'mode')
+  assert.equal(renderer.hit(modelColumn + 1, 15), 'model')
+  assert.equal(renderer.hit(2, 14), null)
+})
+
+test('settings: 选中行带指针与反色', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: '设置', lines: ['主题  claude', '间距  comfortable'], selected: 1 },
+  })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  assert.ok(raw.includes('\x1b[7m'))
+  assert.ok(stripControl(raw).includes('▸ 间距'))
 })

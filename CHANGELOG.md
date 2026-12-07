@@ -16,7 +16,11 @@
 - 事件与诊断：循环广播工具生命周期事件，诊断插件订阅并记录，`/events` 可查
 - `lint:generic` 升级：能力图之外，新增未使用泛型、空成员、按插件名特判三条规则，并各有注入测试
 - 终端界面：`/tui` 无参打印当前视图，`/tui fullscreen` / `/tui default` 切换（文档语义）；全屏带固定底部输入框、半屏翻页、Ctrl+Home/End、未读提示、Ctrl+L 重绘；普通视图输入行按终端宽度截断，不再换行
-- 终端外观：消息之间留空行、`Working… (1m 3s · 286 tok)` 状态行、`Worked for 3m 4s, took 3465 tok.` 总结行；Claude 风格左侧横幅与底部提示栏
+- 终端外观：消息之间留空行、`Working… (1m 3s · 286 tok)` 状态行、`Worked for 3m 4s, took 3465 tok.` 总结行；Claude 风格左侧横幅与底部提示栏；Working 用主题色，Worked 深灰
+- 状态栏：按“上下文 → 思考强度 → token → 模型”装箱，窄屏从右往左丢项；点模式循环权限模式，点模型打开设置页
+- 真实用量：chat-model 契约新增 usage 块与可选 effort；OpenAI 兼容与 Anthropic 两个实现都回报输入 / 输出 token 与上下文窗口，loop 累计会话用量
+- 交互：`Shift+Tab` 循环四模式；`/settings` 界面内设置页（↑↓ / Enter / Esc），改完立即写回 `tui.json` 并生效；`/effort` 设置思考强度
+- 首次进入：模型未配置时启动即开始引导，`/setup` 可重走
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看
 - 修复：内核启动摘要不再写入已被界面插件接管的终端，避免覆盖界面
 - 目录形态发行：`dist/xation`（内核 + 运行时 + 全部插件）；可交叉产出 Windows PE32+ 与 Linux ELF x64；macOS 自动 ad-hoc 签名

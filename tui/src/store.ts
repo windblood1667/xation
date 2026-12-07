@@ -18,6 +18,7 @@ export interface ViewStatus {
 export interface ViewModal {
   readonly title: string
   readonly lines: readonly string[]
+  readonly selected?: number
 }
 
 export interface ViewState {
@@ -33,6 +34,9 @@ export interface ViewState {
   readonly modal: ViewModal | null
   readonly plugins: readonly string[]
   readonly cwd: string
+  readonly contextPct: number | null
+  readonly effort: string | null
+  readonly sessionTokens: number
 }
 
 export type ViewEvent =
@@ -52,6 +56,14 @@ export type ViewEvent =
   | { readonly type: 'modal'; readonly modal: ViewModal | null }
   | { readonly type: 'plugins'; readonly plugins: readonly string[] }
   | { readonly type: 'cwd'; readonly text: string }
+  | {
+      readonly type: 'usage'
+      readonly inputTokens: number
+      readonly outputTokens: number
+      readonly contextWindow: number
+      readonly sessionTokens: number
+    }
+  | { readonly type: 'effort'; readonly effort: string | null }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -67,6 +79,9 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     modal: null,
     plugins: [],
     cwd: '',
+    contextPct: null,
+    effort: null,
+    sessionTokens: 0,
   }
 }
 
@@ -142,5 +157,17 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, plugins: event.plugins }
     case 'cwd':
       return { ...state, cwd: event.text }
+    case 'usage':
+      return {
+        ...state,
+        contextPct:
+          event.inputTokens > 0 && event.contextWindow > 0
+            ? Math.min(100, Math.round((event.inputTokens / event.contextWindow) * 1000) / 10)
+            : null,
+        sessionTokens: event.sessionTokens,
+        status: { ...state.status, tokens: event.outputTokens },
+      }
+    case 'effort':
+      return { ...state, effort: event.effort }
   }
 }

@@ -3,7 +3,7 @@ import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
 import { formatDuration, formatTokens } from './format.ts'
-import { textWidth, wrap } from './wrap.ts'
+import { textWidth, truncate, wrap } from './wrap.ts'
 
 export interface Terminal {
   write(text: string): void
@@ -14,11 +14,15 @@ export interface Terminal {
 export interface Renderer {
   render(state: ViewState): void
   redraw(): void
+  update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
+  hit(x: number, y: number): 'mode' | 'model' | null
   close(): void
 }
 
 const ENTER_FULLSCREEN = '\x1b[?1049h\x1b[?25l'
 const LEAVE_FULLSCREEN = '\x1b[?25h\x1b[?1049l'
+const MOUSE_ON = '\x1b[?1000h\x1b[?1006h'
+const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l'
 const PREFIX_WIDTH = 2
 
 function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
@@ -30,7 +34,7 @@ function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
     case 'tool':
       return theme.magenta('⏺ ')
     case 'system':
-      return theme.accent('✻ ')
+      return theme.dim('✻ ')
   }
 }
 
@@ -61,8 +65,8 @@ export function createRenderer(
   terminal: Terminal,
   options: RendererOptions = {},
 ): Renderer {
-  const theme = createTheme(options.color ?? true, options.colors)
-  const layout: LayoutOptions = { ...DEFAULT_LAYOUT, ...options.layout }
+  let theme = createTheme(options.color ?? true, options.colors)
+  let layout: LayoutOptions = { ...DEFAULT_LAYOUT, ...options.layout }
   const fullRepaint = options.fullRepaint ?? process.platform === 'win32'
 
   let mode: ViewState['mode'] | null = null
@@ -74,6 +78,12 @@ export function createRenderer(
   let promptVisible = false
   let atLineStart = true
   let lastModalKey = ''
+  let mouseOn = false
+  let statusHits: {
+    readonly row: number
+    readonly mode: { start: number; end: number }
+    readonly model: { start: number; end: number } | null
+  } = { row: 0, mode: { start: 0, end: 0 }, model: null }
 
   function clearPrompt(): void {
     if (!promptVisible) return
@@ -124,7 +134,10 @@ export function createRenderer(
     if (state.modal !== null && modalKey !== lastModalKey) {
       if (!atLineStart) terminal.write('\n')
       terminal.write(`${theme.accent(`— ${state.modal.title} —`)}\n`)
-      for (const line of state.modal.lines) terminal.write(`${line}\n`)
+      state.modal.lines.forEach((line, index) => {
+        const selected = state.modal?.selected === index
+        terminal.write(`${selected ? theme.reversed(`▸ ${line}`) : `  ${line}`}\n`)
+      })
       lastModalKey = modalKey
       atLineStart = true
     }
@@ -193,26 +206,101 @@ export function createRenderer(
     )
   }
 
-  function hintLine(state: ViewState, width: number): string {
-    const left =
-      state.modal !== null
-        ? '按任意键关闭'
-        : state.busy
-          ? 'Ctrl-C 中断'
-          : 'Enter 发送 · /help 命令'
+  function contextTone(pct: number): (text: string) => string {
+    if (pct >= 85) return theme.red
+    if (pct >= 65) return theme.yellow
+    return theme.green
+  }
 
-    const right: string[] = []
-    if (state.scroll > 0) right.push(`↑ ${state.scroll}`)
-    if (state.unread > 0) right.push(`${state.unread} 条新消息`)
-    right.push(state.status.model || '未设置模型')
-    right.push(`${state.plugins.length} 插件`)
+  function effortTone(level: string): (text: string) => string {
+    switch (level) {
+      case 'high':
+        return theme.magenta
+      case 'medium':
+        return theme.yellow
+      default:
+        return theme.gray
+    }
+  }
 
-    const mode = state.status.mode
-    const plainRight = `${mode} · ${right.join(' · ')}`
-    const gap = width - textWidth(left) - textWidth(plainRight) - 1
-    const spacer = ' '.repeat(Math.max(1, gap))
+  function buildStatus(
+    state: ViewState,
+    width: number,
+  ): {
+    line: string
+    mode: { start: number; end: number }
+    model: { start: number; end: number } | null
+  } {
+    const modeText = state.status.mode
+    const left = ` ${modeColor(theme, modeText)}`
+    const leftWidth = 1 + textWidth(modeText)
 
-    return ` ${theme.dim(left)}${spacer}${modeColor(theme, mode)}${theme.dim(` · ${right.join(' · ')}`)}`
+    const candidates: Array<{
+      key: 'context' | 'effort' | 'tokens' | 'model'
+      text: string
+      width: number
+    }> = []
+
+    if (state.contextPct !== null) {
+      const text = `◔ ${state.contextPct}%`
+      candidates.push({ key: 'context', text: contextTone(state.contextPct)(text), width: textWidth(text) })
+    }
+
+    if (state.effort !== null) {
+      const text = `✦ ${state.effort}`
+      candidates.push({ key: 'effort', text: effortTone(state.effort)(text), width: textWidth(text) })
+    }
+
+    if (state.sessionTokens > 0) {
+      const text = `⟐ ${formatTokens(state.sessionTokens)} tok`
+      candidates.push({ key: 'tokens', text: theme.gray(text), width: textWidth(text) })
+    }
+
+    if (state.status.model.length > 0) {
+      const label = truncate(state.status.model, 24)
+      const text = `◈ ${label}`
+      candidates.push({ key: 'model', text: theme.cyan(text), width: textWidth(text) })
+    }
+
+    const included: Array<{ key: string; width: number }> = []
+    let rightWidth = 0
+
+    for (const item of candidates) {
+      const extra = (included.length === 0 ? 0 : 3) + item.width
+      if (leftWidth + rightWidth + extra + 1 > width) break
+      included.push({ key: item.key, width: item.width })
+      rightWidth += extra
+    }
+
+    const gap = Math.max(1, width - leftWidth - rightWidth)
+    let right = ''
+    included.forEach((item, index) => {
+      if (index > 0) right += ' · '
+      const candidate = candidates.find((entry) => entry.key === item.key)
+      right += candidate?.text ?? ''
+    })
+
+    let cursor = leftWidth + gap
+    let model: { start: number; end: number } | null = null
+    included.forEach((item, index) => {
+      if (index > 0) cursor += 3
+      if (item.key === 'model') model = { start: cursor, end: cursor + item.width }
+      cursor += item.width
+    })
+
+    return {
+      line: `${left}${' '.repeat(gap)}${right}`,
+      mode: { start: 1, end: 1 + textWidth(modeText) },
+      model,
+    }
+  }
+
+  function shortcutLine(state: ViewState, width: number): string {
+    const left = state.busy ? 'Ctrl-C 中断' : 'Enter 发送 · /help 命令'
+    const right = 'Shift+Tab 模式 · /settings 设置'
+    const gap = width - textWidth(left) - textWidth(right) - 1
+
+    return ` ${theme.dim(left)}${' '.repeat(Math.max(1, gap))}${theme.dim(right)}`
   }
 
   function frameLines(state: ViewState): string[] {
@@ -227,21 +315,25 @@ export function createRenderer(
           ? null
           : state.notice
     const hasNoticeLine = state.modal !== null || state.busy || state.notice !== null
-    const bodyHeight = Math.max(1, height - 4 - (hasNoticeLine ? 1 : 0) - 1)
+    const bodyHeight = Math.max(1, height - 6 - (hasNoticeLine ? 1 : 0))
     let body: string[] = []
 
     if (state.modal !== null) {
       body.push(theme.accent(`— ${state.modal.title} —`))
-      for (const line of state.modal.lines) body.push(line)
+      state.modal.lines.forEach((line, index) => {
+        const selected = state.modal?.selected === index
+        body.push(selected ? theme.reversed(`▸ ${line}`) : `  ${line}`)
+      })
     } else if (state.messages.length === 0 && layout.banner) {
       body = welcome(state, width)
     } else {
       state.messages.forEach((message, index) => {
         if (index > 0 && layout.spacing === 1) body.push('')
         const prefix = rolePrefix(message.role, theme)
+        const paint = message.role === 'system' ? theme.dim : (line: string) => line
         const wrapped = wrap(message.text, Math.max(1, width - PREFIX_WIDTH))
         wrapped.forEach((line, lineIndex) => {
-          body.push(lineIndex === 0 ? `${prefix}${line}` : `  ${line}`)
+          body.push(lineIndex === 0 ? `${prefix}${paint(line)}` : `  ${paint(line)}`)
         })
       })
     }
@@ -257,7 +349,7 @@ export function createRenderer(
       if (state.modal !== null) lines.push(theme.accent(`  ${notice ?? ''}`))
       else if (state.busy)
         lines.push(
-          `  ${theme.accent('✻')} ${theme.bold(
+          `  ${theme.accent('✻')} ${theme.accent(
             fillFormat(layout.workingFormat, {
               time: formatDuration(state.status.elapsedMs),
               tokens: formatTokens(state.status.tokens),
@@ -272,7 +364,12 @@ export function createRenderer(
     lines.push(`${theme.accent('│')}${inputLine(state, innerWidth)}${theme.accent('│')}`)
     lines.push(theme.accent(`╰${'─'.repeat(innerWidth)}╯`))
 
-    lines.push(hintLine(state, width))
+    const status = buildStatus(state, width)
+    lines.push(status.line)
+    const statusRow = lines.length
+    statusHits = { row: statusRow, mode: status.mode, model: status.model }
+
+    lines.push(shortcutLine(state, width))
 
     return lines.slice(0, height)
   }
@@ -307,6 +404,10 @@ export function createRenderer(
       if (state.mode === 'fullscreen') {
         if (mode !== 'fullscreen') {
           terminal.write(ENTER_FULLSCREEN)
+          if (layout.mouse) {
+            terminal.write(MOUSE_ON)
+            mouseOn = true
+          }
           previousFrame = []
           mode = 'fullscreen'
         }
@@ -315,6 +416,10 @@ export function createRenderer(
       }
 
       if (mode === 'fullscreen') {
+        if (mouseOn) {
+          terminal.write(MOUSE_OFF)
+          mouseOn = false
+        }
         terminal.write(LEAVE_FULLSCREEN)
         mode = 'inline'
         reprintAll(state)
@@ -349,7 +454,40 @@ export function createRenderer(
       }
     },
 
+    update(options) {
+      if (options.colors !== undefined) theme = createTheme(theme.enabled, options.colors)
+      if (options.layout !== undefined) {
+        layout = { ...layout, ...options.layout }
+        const wanted = layout.mouse && mode === 'fullscreen'
+        if (wanted !== mouseOn) {
+          terminal.write(wanted ? MOUSE_ON : MOUSE_OFF)
+          mouseOn = wanted
+        }
+      }
+
+      previousFrame = []
+      if (lastState !== null) {
+        this.render(lastState)
+      }
+    },
+
+    hit(x, y) {
+      if (mode !== 'fullscreen' || y !== statusHits.row) return null
+
+      const column = x - 1
+      if (column >= statusHits.mode.start && column < statusHits.mode.end) return 'mode'
+      if (
+        statusHits.model !== null &&
+        column >= statusHits.model.start &&
+        column < statusHits.model.end
+      ) {
+        return 'model'
+      }
+      return null
+    },
+
     close() {
+      if (mouseOn) terminal.write(MOUSE_OFF)
       if (mode === 'fullscreen') terminal.write(LEAVE_FULLSCREEN)
       mode = null
     },

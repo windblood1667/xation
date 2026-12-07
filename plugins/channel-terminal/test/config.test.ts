@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,6 +10,7 @@ import {
   fillTemplate,
   loadTuiConfig,
   parseTuiConfig,
+  saveTuiConfig,
   tuiConfigPath,
 } from '../config.ts'
 
@@ -109,4 +110,21 @@ test('fillTemplate only replaces known placeholders', () => {
 
 test('tuiConfigPath points at the plugin-owned file', () => {
   assert.ok(tuiConfigPath().endsWith('tui.json'))
+})
+
+test('saveTuiConfig writes the patch and keeps unknown keys', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-tui-save-'))
+  const file = join(dir, 'tui.json')
+  writeFileSync(file, JSON.stringify({ theme: 'claude', extra: 'keep-me' }))
+
+  try {
+    const saved = saveTuiConfig({ theme: 'mono' }, pathToFileURL(file))
+    assert.equal(saved.theme, 'mono')
+
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    assert.equal(raw['theme'], 'mono')
+    assert.equal(raw['extra'], 'keep-me')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

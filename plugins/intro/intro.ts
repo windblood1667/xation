@@ -10,9 +10,13 @@ export interface SettingsClient {
 }
 
 const FIELDS: readonly Field[] = [
-  { key: 'model.baseUrl', label: 'API 地址', example: 'https://api.example.com/v1' },
+  {
+    key: 'model.baseUrl',
+    label: 'API 地址',
+    example: 'https://api.deepseek.com/v1 或 https://api.anthropic.com/v1',
+  },
   { key: 'model.apiKey', label: 'API 密钥', example: 'sk-...', secret: true },
-  { key: 'model.model', label: '模型名', example: 'deepseek-chat' },
+  { key: 'model.model', label: '模型名', example: 'deepseek-chat / claude-sonnet-4-5' },
 ]
 
 export function createIntro(settings: SettingsClient) {

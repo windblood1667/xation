@@ -16,6 +16,8 @@ export type Key =
   | { readonly type: 'ctrl-l' }
   | { readonly type: 'ctrl-c' }
   | { readonly type: 'ctrl-d' }
+  | { readonly type: 'shift-tab' }
+  | { readonly type: 'mouse'; readonly x: number; readonly y: number; readonly button: number }
   | { readonly type: 'escape' }
 
 const SEQUENCES: ReadonlyArray<{ readonly text: string; readonly key: Key }> = [
@@ -32,6 +34,7 @@ const SEQUENCES: ReadonlyArray<{ readonly text: string; readonly key: Key }> = [
   { text: '\x1b[4~', key: { type: 'end' } },
   { text: '\x1b[1;5H', key: { type: 'ctrl-home' } },
   { text: '\x1b[1;5F', key: { type: 'ctrl-end' } },
+  { text: '\x1b[Z', key: { type: 'shift-tab' } },
 ]
 
 export function parseKeys(chunk: Buffer | string): Key[] {
@@ -42,6 +45,17 @@ export function parseKeys(chunk: Buffer | string): Key[] {
   let index = 0
   while (index < characters.length) {
     const rest = characters.slice(index).join('')
+    const mouse = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(rest)
+
+    if (mouse !== null) {
+      const button = Number(mouse[1])
+      if (mouse[4] === 'M' && button === 0) {
+        keys.push({ type: 'mouse', x: Number(mouse[2]), y: Number(mouse[3]), button })
+      }
+      index += Array.from(mouse[0]).length
+      continue
+    }
+
     const sequence = SEQUENCES.find((entry) => rest.startsWith(entry.text))
 
     if (sequence !== undefined) {

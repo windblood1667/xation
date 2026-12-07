@@ -89,6 +89,7 @@ export interface LayoutOptions {
   readonly banner: boolean
   readonly prompt: string
   readonly workingFormat: string
+  readonly mouse: boolean
 }
 
 export const DEFAULT_LAYOUT: LayoutOptions = {
@@ -96,6 +97,7 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   banner: true,
   prompt: '> ',
   workingFormat: 'Working… ({time} · {tokens} tok)',
+  mouse: true,
 }
 
 export function colorEnabled(): boolean {

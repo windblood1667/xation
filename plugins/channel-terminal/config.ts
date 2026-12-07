@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 export type TuiTheme = 'claude' | 'mono'
@@ -116,4 +116,34 @@ export function loadTuiConfig(source: URL = new URL('./tui.json', import.meta.ur
 
 export function fillTemplate(template: string, values: Record<string, string>): string {
   return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, key: string) => values[key] ?? whole)
+}
+
+export function saveTuiConfig(
+  patch: Partial<TuiConfig>,
+  source: URL = new URL('./tui.json', import.meta.url),
+): TuiConfig {
+  let raw: Record<string, unknown> = {}
+
+  if (existsSync(source)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(source, 'utf8'))
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        raw = parsed as Record<string, unknown>
+      }
+    } catch {
+      // 原文件坏了也允许从默认值重建，下面会用新内容覆盖。
+    }
+  }
+
+  const merged = { ...raw, ...patch }
+  const { config, warning } = parseTuiConfig(merged)
+  if (warning !== null) throw new Error(`${warning}。下一步：改回合法取值，或删掉 tui.json 用默认配置`)
+
+  writeFileSync(
+    source,
+    `${JSON.stringify({ $schema: './tui.schema.json', ...merged }, null, 2)}\n`,
+    'utf8',
+  )
+
+  return config
 }

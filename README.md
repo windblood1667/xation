@@ -46,9 +46,24 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
 - `/session` —— 当前会话 id、是否续接、已有多少条记录
+- `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
+- `/settings` —— 打开界面内设置页，↑↓ 选择、Enter 修改、Esc 关闭
+- `/setup` —— 重新走一遍模型配置引导
 - `/config` —— 打印当前界面配置与 `tui.json` 路径
 - `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui default` 切换（`classic` 同义）
+- `Shift+Tab` —— 按 `manual → acceptEdits → plan → auto` 循环权限模式
 - `/help`
+
+## 状态栏
+
+全屏底部一行按优先级装箱：**上下文百分比 → 思考强度 → 会话 token → 模型**。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度，上下文最后保留。上下文颜色按 65% / 85% 变黄变红。点模式循环权限模式，点模型打开设置页。
+
+## 真实用量与思考强度
+
+- OpenAI 兼容插件请求 `include_usage`，读取最终数据块里的输入 / 输出 token；上下文窗口默认 128000，可用 `XATION_CONTEXT_WINDOW` 覆盖。
+- Anthropic 插件合并 `message_start` 与 `message_delta` 的用量；上下文窗口默认 200000，同样可用 `XATION_CONTEXT_WINDOW` 覆盖。
+- `/effort low|medium|high|off`：OpenAI 兼容映射为 `reasoning_effort`，Anthropic 映射为 thinking 预算（1024 / 2048 / 3072）；默认关闭，不支持的端点不会收到这些参数。
+- 回声模型按字符估算输出 token，用来让离线演示也有状态栏数据。
 
 ## 界面配置
 
@@ -75,9 +90,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 首次运行
 
-第一次用真模型时不需要环境变量：发一句话，模型会说"未配置"，终端接着依次问你 API 地址、密钥、模型名，保存到 `~/.xation/settings.json`，然后自动重试刚才那句话。
+第一次用真模型时不需要环境变量：启动后如果还没有配置，界面会直接开始引导，依次询问 API 地址、密钥、模型名（地址示例覆盖 OpenAI 兼容、Anthropic、DeepSeek），保存到 `~/.xation/settings.json`。之后也可以随时敲 `/setup` 重走。
 
-也可以用环境变量覆盖（`XATION_BASE_URL` / `XATION_API_KEY` / `XATION_MODEL`），设置文件作为兜底。
+也可以用环境变量覆盖（`XATION_BASE_URL` / `XATION_API_KEY` / `XATION_MODEL` / `XATION_CONTEXT_WINDOW`），设置文件作为兜底。
 
 ## 会话续接
 

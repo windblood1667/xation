@@ -19,7 +19,8 @@ import {
   writeMode,
 } from '../../tui/src/index.ts'
 import type { Key, Renderer, ViewEvent, ViewModal } from '../../tui/src/index.ts'
-import { fillTemplate, loadTuiConfig, tuiConfigPath } from './config.ts'
+import { fillTemplate, loadTuiConfig, saveTuiConfig, tuiConfigPath } from './config.ts'
+import type { TuiConfig } from './config.ts'
 import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -50,13 +51,28 @@ function needsConfig(error: string): boolean {
   return /未配置模型|XATION_BASE_URL|XATION_API_KEY|XATION_MODEL/.test(error)
 }
 
+function parseEffort(value: string | undefined): 'low' | 'medium' | 'high' | null {
+  return value === 'low' || value === 'medium' || value === 'high' ? value : null
+}
+
+interface UsageEvent {
+  readonly type: 'usage'
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly contextWindow: number
+  readonly sessionTokens: number
+}
+
 let loop: Client
 let tools: Client
 let policy: Client
 let host: Client
 let setup: Client
 let diagnostics: Client
+let settings: Client
 let mode = 'unknown'
+let modes: string[] = []
+let effort: 'low' | 'medium' | 'high' | null = null
 
 const runtime = await serve({
   name: 'channel-terminal',
@@ -68,6 +84,7 @@ const runtime = await serve({
     policy: '^1.0.0',
     host: '^1.0.0',
     setup: '^1.0.0',
+    settings: '^1.0.0',
     diagnostics: '^1.0.0',
   },
   methods: {},
@@ -78,8 +95,18 @@ tools = runtime.client('tool')
 policy = runtime.client('policy')
 host = runtime.client('host')
 setup = runtime.client('setup')
+settings = runtime.client('settings')
 diagnostics = runtime.client('diagnostics')
 mode = String(await policy.call('getMode', {}))
+try {
+  const listed = (await policy.call('modes', {})) as string[]
+  modes = Array.isArray(listed) && listed.length > 0 ? listed : [mode]
+} catch {
+  modes = [mode]
+}
+const storedSettings = (await settings.call('all', {})) as Record<string, string>
+effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
+let modelName = process.env['XATION_MODEL'] ?? storedSettings['model.model'] ?? ''
 const startPlugins = await pluginLines()
 
 async function pluginStatus(): Promise<PluginStatus[]> {
@@ -146,12 +173,36 @@ function previewDiff(previous: string | null, next: string): string[] {
   return lines
 }
 
-async function turn(text: string, onText: (chunk: string) => void, signal?: AbortSignal): Promise<void> {
+async function turn(
+  text: string,
+  effort: 'low' | 'medium' | 'high' | null,
+  onText: (chunk: string) => void,
+  onUsage: (usage: UsageEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
   const options = signal === undefined ? {} : { signal }
+  const payload = effort === null ? { text } : { text, effort }
 
-  for await (const event of loop.stream('turn', { text }, options)) {
-    const chunk = event as { readonly type?: string; readonly text?: string }
+  for await (const event of loop.stream('turn', payload, options)) {
+    const chunk = event as {
+      readonly type?: string
+      readonly text?: string
+      readonly inputTokens?: number
+      readonly outputTokens?: number
+      readonly contextWindow?: number
+      readonly sessionTokens?: number
+    }
+
     if (chunk.type === 'text') onText(chunk.text ?? '')
+    if (chunk.type === 'usage') {
+      onUsage({
+        type: 'usage',
+        inputTokens: chunk.inputTokens ?? 0,
+        outputTokens: chunk.outputTokens ?? 0,
+        contextWindow: chunk.contextWindow ?? 0,
+        sessionTokens: chunk.sessionTokens ?? 0,
+      })
+    }
   }
 }
 
@@ -163,7 +214,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /config  /plugins  /events  /session  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -238,16 +289,25 @@ if (process.stdin.isTTY) {
 }
 
 function runInteractive(): void {
-  const { config: tuiConfig, warning } = loadTuiConfig()
-  let state = applyEvent(initialState(readMode()), { type: 'status', status: { mode } })
+  const loaded = loadTuiConfig()
+  let tuiConfig = loaded.config
+  const warning = loaded.warning
+  let state = applyEvent(initialState(readMode()), {
+    type: 'status',
+    status: { mode, model: modelName },
+  })
   state = applyEvent(state, { type: 'cwd', text: process.cwd() })
   state = applyEvent(state, { type: 'plugins', plugins: startPlugins })
+  state = applyEvent(state, { type: 'effort', effort })
   if (warning !== null) state = applyEvent(state, { type: 'notice', text: warning })
 
   let editor = createEditor()
   let active: AbortController | null = null
   let approval: ((approved: boolean) => void) | null = null
   let modalClose = false
+  let settingsOpen = false
+  let settingsIndex = 0
+  let editing: { readonly key: keyof TuiConfig; readonly label: string } | null = null
 
   let waiting: SetupField[] = []
   let answers: Record<string, string> = {}
@@ -273,8 +333,23 @@ function runInteractive(): void {
       banner: tuiConfig.banner === 'on',
       prompt: tuiConfig.prompt,
       workingFormat: tuiConfig.workingFormat,
+      mouse: true,
     },
   })
+
+  function applyTuiConfig(patch: Partial<TuiConfig>): void {
+    tuiConfig = saveTuiConfig(patch)
+    renderer.update({
+      colors: tuiConfig.theme === 'mono' ? MONO_COLORS : CLAUDE_COLORS,
+      layout: {
+        spacing: tuiConfig.spacing === 'comfortable' ? 1 : 0,
+        banner: tuiConfig.banner === 'on',
+        prompt: tuiConfig.prompt,
+        workingFormat: tuiConfig.workingFormat,
+        mouse: true,
+      },
+    })
+  }
 
   function set(event: ViewEvent): void {
     if (
@@ -319,6 +394,7 @@ function runInteractive(): void {
     const id = `a-${Date.now()}`
     const started = Date.now()
     let tokens = 0
+    let reported = 0
     let failed = false
 
     set({ type: 'scroll', scroll: 0 })
@@ -336,9 +412,18 @@ function runInteractive(): void {
     try {
       await turn(
         text,
+        effort,
         (chunk) => {
           tokens += estimateTokens(chunk)
           set({ type: 'assistant.delta', id, text: chunk })
+        },
+        (usage) => {
+          reported += usage.outputTokens
+          set(usage)
+          if (reported > 0) {
+            tokens = reported
+            set({ type: 'status', status: { tokens: reported } })
+          }
         },
         controller.signal,
       )
@@ -387,6 +472,9 @@ function runInteractive(): void {
 
     try {
       await setup.call('submit', answers)
+      const stored = (await settings.call('all', {})) as Record<string, string>
+      modelName = process.env['XATION_MODEL'] ?? stored['model.model'] ?? ''
+      set({ type: 'status', status: { model: modelName } })
       set({ type: 'notice', text: '配置已保存' })
       const retry = retryText
       retryText = null
@@ -397,7 +485,146 @@ function runInteractive(): void {
     }
   }
 
+  const SETTINGS_ITEMS: ReadonlyArray<{ readonly key: keyof TuiConfig; readonly label: string }> = [
+    { key: 'theme', label: '主题' },
+    { key: 'spacing', label: '间距' },
+    { key: 'banner', label: '横幅' },
+    { key: 'prompt', label: '提示符' },
+    { key: 'workingFormat', label: 'Working 文案' },
+    { key: 'workedFormat', label: 'Worked 文案' },
+  ]
+
+  function settingsModal(): void {
+    const lines = SETTINGS_ITEMS.map((item) => {
+      const value = String(tuiConfig[item.key])
+      return `${item.label.padEnd(6, ' ')} ${value}`
+    })
+    set({
+      type: 'modal',
+      modal: { title: '设置', lines, selected: settingsIndex },
+    })
+    set({ type: 'notice', text: '↑↓ 选择 · Enter 修改 · Esc 关闭' })
+    settingsOpen = true
+  }
+
+  function closeSettings(): void {
+    settingsOpen = false
+    set({ type: 'modal', modal: null })
+    set({ type: 'notice', text: '' })
+  }
+
+  function saveSetting(patch: Partial<TuiConfig>): void {
+    try {
+      applyTuiConfig(patch)
+      set({ type: 'notice', text: '设置已保存' })
+    } catch (error) {
+      set({ type: 'notice', text: `保存失败：${messageOf(error)}` })
+    }
+  }
+
+  function startEditing(item: { readonly key: keyof TuiConfig; readonly label: string }): void {
+    settingsOpen = false
+    editing = item
+    editor = createEditor()
+    set({ type: 'modal', modal: null })
+    set({ type: 'input', text: '' })
+    set({ type: 'cursor', cursor: 0 })
+    set({ type: 'notice', text: `输入 ${item.label}，Enter 保存，Esc 取消` })
+  }
+
+  function activateSetting(): void {
+    const item = SETTINGS_ITEMS[settingsIndex]
+    if (item === undefined) return
+
+    if (item.key === 'theme') {
+      saveSetting({ theme: tuiConfig.theme === 'claude' ? 'mono' : 'claude' })
+      settingsModal()
+      return
+    }
+
+    if (item.key === 'spacing') {
+      saveSetting({ spacing: tuiConfig.spacing === 'comfortable' ? 'compact' : 'comfortable' })
+      settingsModal()
+      return
+    }
+
+    if (item.key === 'banner') {
+      saveSetting({ banner: tuiConfig.banner === 'on' ? 'off' : 'on' })
+      settingsModal()
+      return
+    }
+
+    startEditing(item)
+  }
+
+  function handleSettingsKey(key: Key): void {
+    if (key.type === 'escape') {
+      closeSettings()
+      return
+    }
+
+    if (key.type === 'up') {
+      settingsIndex = Math.max(0, settingsIndex - 1)
+      settingsModal()
+      return
+    }
+
+    if (key.type === 'down') {
+      settingsIndex = Math.min(SETTINGS_ITEMS.length - 1, settingsIndex + 1)
+      settingsModal()
+      return
+    }
+
+    if (key.type === 'enter') activateSetting()
+  }
+
+  async function cycleMode(): Promise<void> {
+    const index = modes.indexOf(mode)
+    const next = modes[(index + 1) % modes.length] ?? mode
+
+    try {
+      mode = String(await policy.call('setMode', { mode: next }))
+      set({ type: 'status', status: { mode } })
+      set({ type: 'notice', text: `模式已切到 ${mode}` })
+    } catch (error) {
+      set({ type: 'notice', text: messageOf(error) })
+    }
+  }
+
+  async function saveEffort(value: 'low' | 'medium' | 'high' | null): Promise<void> {
+    try {
+      await settings.call('set', { key: 'model.effort', value: value ?? '' })
+      effort = value
+      set({ type: 'effort', effort })
+      set({ type: 'notice', text: value === null ? 'effort 已关闭' : `effort 已设为 ${value}` })
+    } catch (error) {
+      set({ type: 'notice', text: `保存失败：${messageOf(error)}` })
+    }
+  }
+
+  async function beginSetup(): Promise<void> {
+    waiting = await setupFields()
+    answers = {}
+    retryText = null
+    set({ type: 'notice', text: `还没有配置模型：先填 ${waiting[0]?.label ?? '提供商信息'}（可选 OpenAI 兼容 / Anthropic / DeepSeek）` })
+  }
+
   async function submit(text: string): Promise<void> {
+    if (editing !== null) {
+      const item = editing
+      const value = text.trim()
+
+      if (value.length === 0) {
+        set({ type: 'notice', text: '不能为空，重新输入或按 Esc 取消' })
+        return
+      }
+
+      editing = null
+      saveSetting({ [item.key]: value } as Partial<TuiConfig>)
+      settingsModal()
+      return
+    }
+
     if (waiting.length > 0) {
       await answerSetup(text)
       return
@@ -440,6 +667,30 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/settings') {
+      settingsModal()
+      return
+    }
+
+    if (text === '/setup') {
+      await beginSetup()
+      return
+    }
+
+    if (text === '/effort' || text.startsWith('/effort ')) {
+      const arg = text.slice('/effort'.length).trim()
+      if (arg.length === 0) {
+        set({ type: 'notice', text: `当前 effort：${effort ?? 'off'}。用 /effort low|medium|high|off` })
+        return
+      }
+      if (arg !== 'off' && arg !== 'low' && arg !== 'medium' && arg !== 'high') {
+        set({ type: 'notice', text: `未知 effort：${arg}。下一步：/effort low|medium|high|off` })
+        return
+      }
+      await saveEffort(arg === 'off' ? null : arg)
+      return
+    }
+
     if (text === '/plugins') {
       const lines = await pluginDetails()
       set({ type: 'modal', modal: { title: '插件', lines } })
@@ -469,6 +720,40 @@ function runInteractive(): void {
 
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
+
+    if (key.type === 'mouse') {
+      if (state.modal !== null) return
+      const target = renderer.hit(key.x, key.y)
+      if (target === 'mode') void cycleMode()
+      if (target === 'model') settingsModal()
+      return
+    }
+
+    if (waiting.length > 0 && key.type === 'escape') {
+      waiting = []
+      answers = {}
+      retryText = null
+      set({ type: 'notice', text: '已跳过配置，随时 /setup 重新开始' })
+      return
+    }
+
+    if (editing !== null && key.type === 'escape') {
+      editing = null
+      editor = createEditor()
+      set({ type: 'input', text: '' })
+      settingsModal()
+      return
+    }
+
+    if (settingsOpen) {
+      handleSettingsKey(key)
+      return
+    }
+
+    if (key.type === 'shift-tab') {
+      void cycleMode()
+      return
+    }
 
     if (modalClose) {
       modalClose = false
@@ -538,6 +823,14 @@ function runInteractive(): void {
   })
 
   renderer.render(state)
+
+  void (async () => {
+    try {
+      if ((await setup.call('needsSetup', {})) === true) await beginSetup()
+    } catch {
+      // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
+    }
+  })()
 }
 
 async function runPipe(): Promise<void> {
@@ -599,7 +892,7 @@ async function runPipe(): Promise<void> {
 
         await setup.call('submit', answers)
         process.stdout.write('配置已保存\n')
-        await turn(text, (chunk) => process.stdout.write(chunk))
+        await turn(text, null, (chunk) => process.stdout.write(chunk), () => {})
         process.stdout.write('\n')
         continue
       }

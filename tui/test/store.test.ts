@@ -1,0 +1,42 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { applyEvent, initialState } from '../src/store.ts'
+
+test('usage 换算上下文百分比并累计会话 token', () => {
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'usage',
+    inputTokens: 420,
+    outputTokens: 30,
+    contextWindow: 1000,
+    sessionTokens: 450,
+  })
+
+  assert.equal(state.contextPct, 42)
+  assert.equal(state.sessionTokens, 450)
+  assert.equal(state.status.tokens, 30)
+})
+
+test('窗口未知时不伪造上下文百分比', () => {
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'usage',
+    inputTokens: 20,
+    outputTokens: 2,
+    contextWindow: 0,
+    sessionTokens: 22,
+  })
+
+  assert.equal(state.contextPct, null)
+})
+
+test('输入为 0 时不显示 0% 上下文', () => {
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'usage',
+    inputTokens: 0,
+    outputTokens: 2,
+    contextWindow: 1000,
+    sessionTokens: 2,
+  })
+
+  assert.equal(state.contextPct, null)
+})
