@@ -140,3 +140,19 @@ test('全屏视图显示插件状态行', () => {
   assert.ok(visible.includes('插件'))
   assert.ok(visible.includes('policy-basic ✓'))
 })
+
+test('普通视图里按键重绘不产生多余换行', () => {
+  const terminal = fakeTerminal()
+  const renderer = createRenderer(terminal)
+
+  let state = initialState()
+  state = applyEvent(state, { type: 'input', text: 'a' })
+  renderer.render(state)
+
+  const before = terminal.output()
+  state = applyEvent(state, { type: 'input', text: 'ab' })
+  renderer.render(state)
+  const delta = terminal.output().slice(before.length)
+
+  assert.equal(delta, '\r\x1b[K> ab')
+})

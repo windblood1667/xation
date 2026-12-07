@@ -54,6 +54,7 @@ export function createRenderer(terminal: Terminal): Renderer {
     if (!promptVisible) return
     terminal.write('\r\x1b[K')
     promptVisible = false
+    atLineStart = true
   }
 
   function renderInline(state: ViewState): void {
