@@ -2,75 +2,67 @@
 
 一个"一切皆插件"的 Agent Harness。
 
-内核只做四件事：**装载、依赖排序、启停与回滚、登记**。模型、终端界面、对话循环、工具、会话、权限、引导——全部是插件。内核里没有任何业务词，这条有机器检查盯着。
+内核是一个原生程序（Go），只做五件事：**装载、依赖排序、拉起与握手、监督、登记**。模型、终端、对话循环、工具、会话、权限——全部是插件，各自跑在独立进程里，互相只认能力名，宿主不在数据路径上。
 
-> 当前是最小切片（MVP）：能多轮对话、能流式输出、能中途取消。工具、会话续接、权限模式、依赖地图还没做。
+> 名字还没最终定（Xation / pluga），代码里的包名暂时保持 `plugagent`。
 
-## 新内核（Go）
+## 现状
 
-三个插件跑在独立进程里：终端、循环、模型（现在是一个回声模型）。宿主只牵线，不转发内容。
+- 微内核（Go）+ 插件 SDK（TypeScript）
+- 三个插件：回声模型、对话循环、终端
+- 端到端可用：输入一句话，回答流式逐字出现
+- 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）
+- 体检 4 段，全绿
+
+## 跑起来
+
+需要 Node 24+ 和 Go 1.27+。
 
 ```bash
-sh tools/smoke-plugins.sh
+pnpm install
+pnpm demo        # 离线，回声模型；不联网不花钱
+pnpm selftest    # 4 段体检
 ```
 
-或者直接：
+`pnpm demo` 做的就是你看到的这件事：
+
+```
+$ printf '你好\n' | xation boot --runtime node --console channel-terminal plugins
+✓ model-echo@0.0.1（active）
+✓ loop-basic@0.0.1（active）
+✓ channel-terminal@0.0.1（active）
+> 你说的是：你好。
+已全部退出
+```
+
+## 用真模型
+
+同一个能力只允许一个实现：把 `plugins-official/model-openai` 放进 `plugins/`，移走 `plugins/model-echo`，然后：
 
 ```bash
 ./tools/go.sh -C kernel build -o /tmp/xation-kernel .
-printf '你好\n' | /tmp/xation-kernel boot --runtime node --console channel-terminal plugins
-```
 
-### 换成真模型
-
-同一个能力只允许一个实现：把 `plugins-official/model-openai` 放进插件目录，移走 `plugins/model-echo`，然后：
-
-```bash
 XATION_BASE_URL=https://api.example.com/v1 \
 XATION_API_KEY=sk-... \
 XATION_MODEL=your-model \
 /tmp/xation-kernel boot --runtime node --console channel-terminal plugins
 ```
 
-## 旧内核（TypeScript，过渡中）
+## 结构
 
-下面的命令跑的是旧的那套，等真模型搬过去就删除。
-
-## 试一试，不联网也不花钱
-
-```bash
-pnpm demo
+```
+kernel/             Go 内核：装载、排序、拉起、监督、登记
+sdk/                插件 SDK：握手、分帧、流式、取消、一次性令牌
+plugins/            默认插件（回声模型、循环、终端）
+plugins-official/   官方可选插件（真模型）
+docs/               设计文档与计划
 ```
 
-输入一句话，会看到一个本地假模型逐字回答。走的是和真模型完全一样的链路。
-
-## 用真模型
-
-任何 OpenAI 兼容端点都可以：
-
-```bash
-PLUGAGENT_BASE_URL=https://api.example.com/v1 \
-PLUGAGENT_API_KEY=sk-... \
-PLUGAGENT_MODEL=your-model \
-pnpm start
-```
-
-出现 `> ` 后输入内容。`Ctrl-D` 退出；回答途中 `Ctrl-C` 只中断这一轮。
-
-## 体检
-
-```bash
-pnpm selftest
-```
-
-离线、不需要密钥。当前实现了 5 个阶段；距离 v0.1 发布门禁还差 10 个，输出里会列出来。
-
-## 规则与设计
+## 规则
 
 - `AGENTS.md` —— 协作与架构铁律，违反即不合入
 - `docs/superpowers/specs/2026-12-07-plugagent-design.md` —— 设计文档
-- `docs/superpowers/plans/2026-12-07-mvp-first-sentence.md` —— 本切片的实施计划
 
 ## 信任模型
 
-同进程插件是完整可信代码，没有沙箱。安装即授权。不要装你不信任的插件。
+插件是独立进程，但以你的身份运行：没有安全沙箱，安装即授权。进程隔离保证的是故障隔离——一个插件崩了，宿主和其他插件不受影响。

@@ -3,39 +3,22 @@ import { spawnSync } from 'node:child_process'
 interface Stage {
   readonly name: string
   readonly command: string
-  readonly implemented: boolean
-  readonly pendingTask?: number
 }
 
 const stages: readonly Stage[] = [
-  { name: 'typecheck', command: 'tsc -p tsconfig.json --noEmit', implemented: true },
-  { name: 'lint:kernel', command: 'node tools/lint-kernel.ts', implemented: true },
-  { name: 'test:unit', command: 'node --test packages/*/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts', implemented: true },
-  { name: 'test:kernel', command: 'pnpm test:kernel', implemented: true },
+  { name: 'typecheck', command: 'node_modules/.bin/tsc -p tsconfig.json --noEmit' },
+  { name: 'test:kernel', command: 'sh tools/go.sh -C kernel test ./...' },
   {
-    name: 'test:integration',
-    command:
-      'node --test tests/integration/first-sentence.test.ts tests/integration/interrupt.test.ts tests/integration/timeout.test.ts',
-    implemented: true,
+    name: 'test:plugins',
+    command: 'node --test plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
   },
-  { name: 'smoke:cli', command: 'node --test tests/integration/smoke.test.ts', implemented: true },
-  { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh', implemented: true },
+  { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
 ]
 
 let failed = false
-let implementedCount = 0
 
 for (const stage of stages) {
-  if (!stage.implemented) {
-    console.log(`- ${stage.name}：未实现（任务 ${stage.pendingTask}）`)
-    continue
-  }
-
-  implementedCount += 1
-  const result = spawnSync('pnpm', ['exec', ...stage.command.split(' ')], {
-    stdio: 'inherit',
-    shell: false,
-  })
+  const result = spawnSync('sh', ['-c', stage.command], { stdio: 'inherit' })
 
   if (result.status === 0) {
     console.log(`✓ ${stage.name}`)
@@ -47,8 +30,8 @@ for (const stage of stages) {
   console.error(`  修复建议：先单独运行 \`${stage.command}\` 看第一条失败信息。`)
 }
 
-console.log(`已实现 ${implementedCount} / ${stages.length} 阶段（本 MVP）`)
-console.log('距 v0.1 发布门禁还差 10 个阶段：lint:generic、lint:errors、lint:code、test:contracts、test:swap、test:fault、test:security、check:dist、check:docs、meta:guards')
+console.log(`已实现 ${stages.length} / 4 阶段（本 MVP）`)
+console.log('距 v0.1 发布门禁还差 11 个阶段：契约一致性、换装、故障注入、安全、打包、文档、守卫自测等')
 
 if (failed) {
   process.exitCode = 1

@@ -8,18 +8,6 @@ importers:
 
   .:
     devDependencies:
-      '@plugagent/kernel':
-        specifier: workspace:*
-        version: link:packages/kernel
-      '@plugagent/plugin-channel-terminal':
-        specifier: workspace:*
-        version: link:packages/plugin-channel-terminal
-      '@plugagent/plugin-loop-basic':
-        specifier: workspace:*
-        version: link:packages/plugin-loop-basic
-      '@plugagent/plugin-model-openai':
-        specifier: workspace:*
-        version: link:packages/plugin-model-openai
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4

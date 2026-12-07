@@ -8,18 +8,12 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint:kernel": "node tools/lint-kernel.ts",
-    "test": "node --test packages/*/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts tests/integration/*.test.ts",
+    "test": "node --test plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts",
     "test:kernel": "sh tools/go.sh -C kernel test ./...",
     "selftest": "node tools/selftest.ts",
-    "start": "node apps/cli/src/main.ts",
-    "demo": "node tools/demo.ts"
+    "demo": "sh tools/smoke-plugins.sh"
   },
   "devDependencies": {
-    "@plugagent/kernel": "workspace:*",
-    "@plugagent/plugin-channel-terminal": "workspace:*",
-    "@plugagent/plugin-loop-basic": "workspace:*",
-    "@plugagent/plugin-model-openai": "workspace:*",
     "@types/node": "^24.0.0",
     "typescript": "^5.7.0"
   }
