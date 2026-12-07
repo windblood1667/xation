@@ -35,6 +35,13 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 已全部退出
 ```
 
+## 交互命令
+
+- `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>` —— 文件工具，限定在工作目录内
+- `/mode manual|acceptEdits|plan|auto` —— 权限模式；`manual` 写文件前会问
+- `/tui` —— 普通视图 / 全屏视图切换
+- `/help`
+
 ## 用真模型
 
 同一个能力只允许一个实现：把 `plugins-official/model-openai` 放进 `plugins/`，移走 `plugins/model-echo`，然后：
