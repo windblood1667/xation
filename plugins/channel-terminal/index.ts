@@ -13,6 +13,7 @@ import {
   writeMode,
 } from '../../tui/src/index.ts'
 import type { Key, Renderer, ViewEvent, ViewModal } from '../../tui/src/index.ts'
+import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 
@@ -460,8 +461,16 @@ async function runPipe(): Promise<void> {
     }
 
     try {
-      await turn(text, (chunk) => process.stdout.write(chunk))
-      process.stdout.write('\n')
+      const view = createTurnView((chunk) => process.stdout.write(chunk))
+      view.begin()
+      for await (const event of loop.stream('turn', { text })) {
+        const chunk = event as { type?: string; text?: string; name?: string; output?: string }
+        if (chunk.type === 'text') view.event({ type: 'text', text: chunk.text ?? '' })
+        if (chunk.type === 'tool') {
+          view.event({ type: 'tool', name: chunk.name ?? '', output: chunk.output ?? '' })
+        }
+      }
+      view.end()
     } catch (error) {
       const message = messageOf(error)
 

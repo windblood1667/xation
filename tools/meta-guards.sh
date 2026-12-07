@@ -74,3 +74,22 @@ TS
 run_rule empty '空成员' <<'TS'
 function todo(): never { throw new Error('unsupported') }
 TS
+
+# 8. 声明了配置项却没有任何取值覆盖，配置规则必须失败
+mkdir -p "$TMP/rule-config/plugins/x"
+printf '{"name":"x","version":"1.0.0","main":"x.ts","config":{"theme":"dark"}}' > "$TMP/rule-config/plugins/x/manifest.json"
+if node "$ROOT/tools/lint-generic.ts" "$TMP/rule-config" >/dev/null 2>&1; then
+  printf '守卫失效：未覆盖的配置项没有被抓住\n' >&2
+  exit 1
+fi
+printf '注入未覆盖配置项：被抓住\n'
+
+# 9. 两种取值都覆盖时，配置规则必须通过
+mkdir -p "$TMP/rule-config-ok/plugins/x/test"
+printf '{"name":"x","version":"1.0.0","main":"x.ts","config":{"theme":"dark"}}' > "$TMP/rule-config-ok/plugins/x/manifest.json"
+printf 'test("config.theme.dark", () => {})\ntest("config.theme.light", () => {})\n' > "$TMP/rule-config-ok/plugins/x/test/a.test.ts"
+if ! node "$ROOT/tools/lint-generic.ts" "$TMP/rule-config-ok" >/dev/null 2>&1; then
+  printf '守卫误伤：两种取值都覆盖了却报错\n' >&2
+  exit 1
+fi
+printf '两种取值覆盖：放行\n'

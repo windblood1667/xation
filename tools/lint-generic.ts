@@ -6,6 +6,7 @@ interface Manifest {
   readonly version: string
   readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
+  readonly config?: Record<string, unknown>
 }
 
 interface Loaded {
@@ -151,8 +152,45 @@ for (const target of codeTargets) {
   }
 }
 
+// 3. 配置项：每个声明的配置键，测试里必须出现至少两种取值（config.<key>.<value>）。
+let configured = 0
+
+for (const plugin of plugins) {
+  const config = plugin.manifest.config
+  if (config === undefined) continue
+
+  const testDir = path.join(plugin.dir, 'test')
+  const tests = fs.existsSync(testDir)
+    ? fs
+        .readdirSync(testDir)
+        .filter((name) => name.endsWith('.ts'))
+        .map((name) => fs.readFileSync(path.join(testDir, name), 'utf8'))
+    : []
+
+  for (const key of Object.keys(config)) {
+    configured += 1
+    const pattern = new RegExp(`config\\.${escape(key)}\\.([A-Za-z0-9_-]+)`, 'g')
+    const values = new Set<string>()
+
+    for (const source of tests) {
+      for (const match of source.matchAll(pattern)) {
+        values.add(match[1] ?? '')
+      }
+    }
+
+    if (values.size < 2) {
+      fail(
+        `配置项 ${plugin.manifest.name}.${key} 只有 ${values.size} 种取值被测试覆盖`,
+        `至少覆盖两种取值，用例名写成 config.${key}.<value>`,
+      )
+    }
+  }
+}
+
 if (failures === 0) {
-  console.log(`✓ 通用化检查通过（${plugins.length} 个插件，${providers.size} 个能力）`)
+  console.log(
+    `✓ 通用化检查通过（${plugins.length} 个插件，${providers.size} 个能力，${configured} 个配置项）`,
+  )
 } else {
   console.error(`通用化检查失败：${failures} 处`)
   process.exitCode = 1
