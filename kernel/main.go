@@ -112,6 +112,8 @@ func runPlan(root string) {
 }
 
 func runBoot(runtime, console, root string) {
+	_ = os.Setenv("XATION_HOME", homeDir())
+
 	if runtime == "" {
 		runtime = defaultRuntime()
 	}
@@ -181,13 +183,20 @@ func executableDir() string {	executable, err := os.Executable()
 	return filepath.Dir(executable)
 }
 
+func homeDir() string {
+	if configured := os.Getenv("XATION_HOME"); configured != "" {
+		return configured
+	}
+	return filepath.Join(executableDir(), ".xation")
+}
+
 func defaultRuntime() string {
 	name := "node"
 	if runtime.GOOS == "windows" {
 		name = "node.exe"
 	}
 
-	candidate := filepath.Join(executableDir(), "data", "runtime", name)
+	candidate := filepath.Join(homeDir(), "runtime", name)
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 		return candidate
 	}
@@ -196,7 +205,7 @@ func defaultRuntime() string {
 }
 
 func defaultPluginsDir() string {
-	candidate := filepath.Join(executableDir(), "plugins")
+	candidate := filepath.Join(homeDir(), "plugins")
 	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 		return candidate
 	}

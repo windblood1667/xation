@@ -36,11 +36,7 @@ func uniqueSuffix() string {
 func runtimeDir() (string, error) {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".xation", "run")
+		dir = filepath.Join(homeDir(), "run")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
