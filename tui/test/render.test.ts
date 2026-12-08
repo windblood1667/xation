@@ -442,8 +442,31 @@ test('setup: 凭据页遮住密钥并显示当前输入', () => {
   assert.ok(visible.includes('API 地址'))
 })
 
-test('setup: 信任目录页显示路径与两个选项', () => {
-  const terminal = fakeTerminal(60, 18)
+test('transcript: 全屏显示历史消息并支持滚动', () => {
+  const terminal = fakeTerminal(50, 10)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('inline')
+  for (let index = 0; index < 20; index += 1) {
+    state = applyEvent(state, { type: 'user', text: `第 ${index} 条` })
+  }
+  state = applyEvent(state, { type: 'transcript', open: true })
+  renderer.render(state)
+
+  let visible = stripControl(terminal.output())
+  assert.ok(visible.includes('转录'))
+  assert.ok(visible.includes('第 19 条'))
+  assert.ok(visible.includes('Ctrl+O'))
+
+  const before = terminal.output().length
+  state = applyEvent(state, { type: 'transcript.scroll', scroll: 10 })
+  renderer.render(state)
+  visible = stripControl(terminal.output().slice(before))
+  assert.ok(visible.includes('第 12 条') || visible.includes('第 13 条'))
+  assert.ok(!visible.includes('第 19 条'))
+})
+
+test('setup: 信任目录页显示路径与两个选项', () => {  const terminal = fakeTerminal(60, 18)
   const renderer = createRenderer(terminal)
 
   const state = applyEvent(initialState('fullscreen'), {

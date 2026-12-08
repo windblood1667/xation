@@ -238,7 +238,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /permissions  /trust  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /permissions  /trust  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -321,6 +321,9 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
         ? `已信任：${process.cwd()}\n${trustPath()}`
         : `未信任：${process.cwd()}。下一步：重新启动并按确认页选择“信任”`
     }
+
+    case '/transcript':
+      return '转录浏览只在交互终端可用'
 
     case '/permissions': {
       const info = (await policy.call('permissions', {})) as {
@@ -878,6 +881,11 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/transcript') {
+      set({ type: 'transcript', open: !state.transcript })
+      return
+    }
+
     if (text === '/tui' || text.startsWith('/tui ')) {
       const arg = text.slice('/tui'.length).trim()
       const current = state.mode === 'fullscreen' ? 'fullscreen' : 'classic（inline）'
@@ -976,10 +984,41 @@ function runInteractive(): void {
     if (key.type === 'ctrl-d') shutdown()
 
     if (key.type === 'mouse') {
-      if (state.modal !== null || state.setup !== null) return
+      if (state.modal !== null || state.setup !== null || state.transcript) return
       const target = renderer.hit(key.x, key.y)
       if (target === 'mode') void cycleMode()
       if (target === 'model') settingsModal()
+      return
+    }
+
+    if (state.transcript) {
+      if ((key.type === 'ctrl' && key.key === 'o') || key.type === 'escape') {
+        set({ type: 'transcript', open: false })
+        return
+      }
+
+      const page = Math.max(1, Math.floor(((process.stdout.rows ?? 24) - 3) / 2))
+      if (key.type === 'up') set({ type: 'transcript.scroll', scroll: state.transcriptScroll + 1 })
+      if (key.type === 'down')
+        set({ type: 'transcript.scroll', scroll: Math.max(0, state.transcriptScroll - 1) })
+      if (key.type === 'pageup')
+        set({ type: 'transcript.scroll', scroll: state.transcriptScroll + page })
+      if (key.type === 'pagedown')
+        set({ type: 'transcript.scroll', scroll: Math.max(0, state.transcriptScroll - page) })
+      if (key.type === 'ctrl-home') set({ type: 'transcript.scroll', scroll: 99999 })
+      if (key.type === 'ctrl-end') set({ type: 'transcript.scroll', scroll: 0 })
+      return
+    }
+
+    if (
+      key.type === 'ctrl' &&
+      key.key === 'o' &&
+      state.setup === null &&
+      !settingsOpen &&
+      !modalClose &&
+      approval === null
+    ) {
+      set({ type: 'transcript', open: true })
       return
     }
 

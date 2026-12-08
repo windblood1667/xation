@@ -61,6 +61,8 @@ export interface ViewState {
   readonly effort: string | null
   readonly sessionTokens: number
   readonly setup: ViewSetup | null
+  readonly transcript: boolean
+  readonly transcriptScroll: number
 }
 
 export type ViewEvent =
@@ -89,6 +91,8 @@ export type ViewEvent =
     }
   | { readonly type: 'effort'; readonly effort: string | null }
   | { readonly type: 'setup'; readonly setup: ViewSetup | null }
+  | { readonly type: 'transcript'; readonly open: boolean }
+  | { readonly type: 'transcript.scroll'; readonly scroll: number }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -108,6 +112,8 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     effort: null,
     sessionTokens: 0,
     setup: null,
+    transcript: false,
+    transcriptScroll: 0,
   }
 }
 
@@ -197,5 +203,9 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, effort: event.effort }
     case 'setup':
       return { ...state, setup: event.setup }
+    case 'transcript':
+      return { ...state, transcript: event.open, transcriptScroll: 0 }
+    case 'transcript.scroll':
+      return { ...state, transcriptScroll: Math.max(0, event.scroll) }
   }
 }

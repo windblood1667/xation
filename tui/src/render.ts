@@ -374,10 +374,40 @@ export function createRenderer(
     return lines.slice(0, height)
   }
 
+  function transcriptLines(state: ViewState, width: number, height: number): string[] {
+    const lines: string[] = [
+      `  ${theme.bold('xation')}  ${theme.accent('转录')}  ${theme.dim(`${state.messages.length} 条`)}`,
+      '',
+    ]
+    const body: string[] = []
+
+    state.messages.forEach((message, index) => {
+      if (index > 0) body.push('')
+      const prefix = rolePrefix(message.role, theme)
+      const paint = message.role === 'system' ? theme.dim : (line: string) => line
+      const wrapped = wrap(message.text, Math.max(1, width - PREFIX_WIDTH))
+      wrapped.forEach((line, lineIndex) => {
+        body.push(lineIndex === 0 ? `${prefix}${paint(line)}` : `  ${paint(line)}`)
+      })
+    })
+
+    const bodyHeight = Math.max(1, height - 3)
+    const maxScroll = Math.max(0, body.length - bodyHeight)
+    const offset = Math.min(state.transcriptScroll, maxScroll)
+    const end = body.length - offset
+    const visible = body.slice(Math.max(0, end - bodyHeight), end)
+    while (visible.length < bodyHeight) visible.unshift('')
+    lines.push(...visible)
+    lines.push(`  ${theme.dim('↑↓ 滚动 · PgUp/PgDn 翻页 · Ctrl+O / Esc 返回')}`)
+
+    return lines.slice(0, height)
+  }
+
   function frameLines(state: ViewState): string[] {
     const width = terminal.columns
     const height = terminal.rows
     if (state.setup !== null) return setupLines(state, width, height)
+    if (state.transcript) return transcriptLines(state, width, height)
     const lines: string[] = ['']
 
     const notice =
@@ -474,7 +504,7 @@ export function createRenderer(
   return {
     render(state) {
       lastState = state
-      const wantsFullscreen = state.mode === 'fullscreen' || state.setup !== null
+      const wantsFullscreen = state.mode === 'fullscreen' || state.setup !== null || state.transcript
 
       if (wantsFullscreen) {
         if (mode !== 'fullscreen') {
@@ -511,7 +541,7 @@ export function createRenderer(
 
       if (lastState === null) return
 
-      if (lastState.mode === 'fullscreen' || lastState.setup !== null) {
+      if (lastState.mode === 'fullscreen' || lastState.setup !== null || lastState.transcript) {
         renderFull(lastState)
         return
       }

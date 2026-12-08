@@ -19,7 +19,7 @@
 | 后台任务 | `data/jobs/*`、`data/daemon` | 未做 |
 | 会话成本 / 用量 | `.claude.json` 的 `lastCost`、token 字段、`stats-cache.json` | 部分：已有真实 token / 上下文，没有成本与统计缓存 |
 | 会话环境 | `data/session-env` | 未做 |
-| 转录模式 / 搜索 | `keybindings.json` 的 `app:toggleTranscript`、`history:search` | 部分：`/history` 关键词搜索，没有全屏转录浏览 |
+| 转录模式 / 搜索 | `keybindings.json` 的 `app:toggleTranscript`、`history:search` | 已做：`Ctrl+O` / `/transcript` 全屏浏览；搜索走 `/history` |
 
 ## 2. 模型与提供商
 
@@ -127,6 +127,7 @@
 - 自动记忆：可选记录每轮摘要并注入。
 - 输入历史：持久文件 + `/history` 关键词搜索。
 - 目录信任与计划文件：整屏确认、`/outline` 管理。
+- 全屏转录浏览：`Ctrl+O` / `/transcript`。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
