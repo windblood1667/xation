@@ -46,6 +46,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/outline [list|show|save|delete]` —— 计划文件；`save` 不写正文时保存上一轮回答
 - `/trust` —— 当前目录是否已信任
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
+- `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）

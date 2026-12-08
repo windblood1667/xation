@@ -25,6 +25,7 @@ import { testConnection } from './connectivity.ts'
 import { appendHistory, loadHistory, searchHistory } from './history.ts'
 import { isTrusted, trustDirectory, trustPath } from './trust.ts'
 import { deletePlan, listPlans, readPlan, savePlan } from './plans.ts'
+import { costOf, formatUsd, pricesFrom } from './cost.ts'
 import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -87,6 +88,8 @@ let mode = 'unknown'
 let modes: string[] = []
 let effort: 'low' | 'medium' | 'high' | null = null
 let lastAnswer = ''
+let sessionInput = 0
+let sessionOutput = 0
 
 const runtime = await serve({
   name: 'channel-terminal',
@@ -123,6 +126,7 @@ try {
 const storedSettings = (await settings.call('all', {})) as Record<string, string>
 effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
 let modelName = process.env['XATION_MODEL'] ?? storedSettings['model.model'] ?? ''
+let prices = pricesFrom(process.env, storedSettings)
 const startPlugins = await pluginLines()
 
 async function pluginStatus(): Promise<PluginStatus[]> {
@@ -238,7 +242,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /permissions  /trust  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -314,6 +318,18 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       }
 
       return `未知计划操作：${action}。下一步：list / show / save / delete`
+    }
+
+    case '/cost': {
+      const cost = formatUsd(costOf(sessionInput, sessionOutput, prices))
+      const configured = prices.inputPerMillion > 0 || prices.outputPerMillion > 0
+      return [
+        `输入 ${sessionInput} tok · 输出 ${sessionOutput} tok`,
+        `单价：输入 $${prices.inputPerMillion}/M · 输出 $${prices.outputPerMillion}/M`,
+        configured
+          ? `估算成本：${cost}`
+          : '还没有配置单价。下一步：设置 XATION_PRICE_INPUT / XATION_PRICE_OUTPUT，或写入 model.priceInput / model.priceOutput',
+      ].join('\n')
     }
 
     case '/trust': {
@@ -542,6 +558,8 @@ function runInteractive(): void {
           set({ type: 'assistant.delta', id, text: chunk })
         },
         (usage) => {
+          sessionInput += usage.inputTokens
+          sessionOutput += usage.outputTokens
           reported += usage.outputTokens
           set(usage)
           if (reported > 0) {
@@ -717,6 +735,8 @@ function runInteractive(): void {
       await setup.call('submit', setupValues)
       const reply = await testConnection(model)
       await settings.call('set', { key: 'model.verified', value: 'true' })
+      const stored = (await settings.call('all', {})) as Record<string, string>
+      prices = pricesFrom(process.env, stored)
       modelName = process.env['XATION_MODEL'] ?? setupValues['model.model'] ?? ''
       set({ type: 'setup', setup: null })
       set({ type: 'status', status: { model: modelName } })

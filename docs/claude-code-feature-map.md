@@ -17,7 +17,7 @@
 | 计划文件 | `data/plans/*.md` | 部分：手动 `/outline save/list/show/delete`，还没有 plan 模式自动落盘 |
 | 文件检查点 | `data/file-history`、`fileCheckpointingEnabled` | 已做：写入前存旧内容，`/undo` 回退，每文件保留 20 份 |
 | 后台任务 | `data/jobs/*`、`data/daemon` | 未做 |
-| 会话成本 / 用量 | `.claude.json` 的 `lastCost`、token 字段、`stats-cache.json` | 部分：已有真实 token / 上下文，没有成本与统计缓存 |
+| 会话成本 / 用量 | `.claude.json` 的 `lastCost`、token 字段、`stats-cache.json` | 已做：真实 token + 可配置单价估算，`/cost` 查看；没有统计缓存 |
 | 会话环境 | `data/session-env` | 未做 |
 | 转录模式 / 搜索 | `keybindings.json` 的 `app:toggleTranscript`、`history:search` | 已做：`Ctrl+O` / `/transcript` 全屏浏览；搜索走 `/history` |
 
@@ -128,6 +128,7 @@
 - 输入历史：持久文件 + `/history` 关键词搜索。
 - 目录信任与计划文件：整屏确认、`/outline` 管理。
 - 全屏转录浏览：`Ctrl+O` / `/transcript`。
+- 成本统计：真实 token + 可配置单价，`/cost`。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
