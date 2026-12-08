@@ -41,7 +41,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 交互命令
 
-- `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>` —— 文件工具，限定在工作目录内
+- `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>`、`/undo [文件]` —— 文件工具；写入前自动留检查点，`/undo` 回退最近一次（或指定文件）的写入
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
@@ -64,6 +64,16 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - Anthropic 插件合并 `message_start` 与 `message_delta` 的用量；上下文窗口默认 200000，同样可用 `XATION_CONTEXT_WINDOW` 覆盖。
 - `/effort low|medium|high|off`：OpenAI 兼容映射为 `reasoning_effort`，Anthropic 映射为 thinking 预算（1024 / 2048 / 3072）；默认关闭，不支持的端点不会收到这些参数。
 - 回声模型按字符估算输出 token，用来让离线演示也有状态栏数据。
+
+## 扩展
+
+- **子代理**：模型可以调用内置 `agent` 工具，把独立任务交给隔离子对话；子对话不带工具，不写主会话记录。
+- **技能**：在 `~/.xation/skills/<名字>/SKILL.md` 或项目内 `.xation/skills/<名字>/SKILL.md` 放说明，模型按需通过 `skill` 工具加载正文。
+- **自定义命令**：在 `~/.xation/commands/*.md` 或项目内 `.xation/commands/*.md` 放 markdown；`$ARGUMENTS` 会被替换，未知斜杠命令会当作普通输入交给模型。
+- **项目约定**：项目根目录的 `XATION.md` 会作为 system 消息进入模型，不写进会话记录；也可用 `XATION_MEMORY_FILE` 指定别的文件。
+- **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退；`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。
+- **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
+- 完整的 Claude Code 本地能力盘点与差距见 `docs/claude-code-feature-map.md`。
 
 ## 界面配置
 

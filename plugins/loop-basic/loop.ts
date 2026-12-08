@@ -5,6 +5,14 @@ import type {
   ModelChunk,
   ToolCall,
 } from '../../contracts/chat-model/types.ts'
+import {
+  expandCommand,
+  loadCommands,
+  loadMemory,
+  loadSkills,
+  skillToolDescription,
+} from './extensions.ts'
+import { loadHooks, runHooks } from './hooks.ts'
 
 export interface TurnPayload {
   readonly text: string
@@ -28,6 +36,18 @@ interface ToolInfo {
 }
 
 const MAX_STEPS = 8
+
+const AGENT_TOOL = {
+  name: 'agent',
+  description: '启动一个隔离子代理完成独立任务，只返回它的最终答复',
+  parameters: {
+    type: 'object',
+    properties: {
+      task: { type: 'string', description: '交给子代理的任务' },
+    },
+    required: ['task'],
+  },
+} as const
 
 export function createTurn(
   model: Client,
@@ -83,6 +103,33 @@ export function createTurn(
     await session.call('append', { sessionId: id, record: { ...message, at: Date.now() } })
   }
 
+  async function runSubagent(task: string, signal: AbortSignal): Promise<string> {
+    let answer = ''
+
+    const stream = model.stream(
+      'stream',
+      {
+        messages: [
+          {
+            role: 'system',
+            content: '你是一个隔离子代理。只完成交给你的任务，直接给结果，不要展开过程。',
+          },
+          { role: 'user', content: task },
+        ],
+        tools: [],
+      },
+      { signal },
+    ) as AsyncIterable<ModelChunk>
+
+    for await (const chunk of stream) {
+      if (signal.aborted) break
+      if (chunk.type === 'text') answer += chunk.text
+      if (chunk.type === 'done') break
+    }
+
+    return answer.trim().length > 0 ? answer : '子代理没有返回内容。'
+  }
+
   async function info(): Promise<{ id: string; resumed: boolean; messages: number; tokens: number }> {
     return { id: await ensureSession(), resumed, messages: transcript.length, tokens: sessionTokens }
   }
@@ -92,16 +139,53 @@ export function createTurn(
     context: TurnContext,
   ): AsyncGenerator<unknown> {
     await ensureSession()
-    const userMessage: ChatMessage = { role: 'user', content: payload.text }
+    const memory = loadMemory()
+    const skills = loadSkills()
+    const hooks = loadHooks()
+    let userText = expandCommand(payload.text, loadCommands())
+    const promptHook = runHooks(hooks, {
+      event: 'UserPromptSubmit',
+      prompt: userText,
+      cwd: process.cwd(),
+    })
+
+    if (promptHook.blocked) {
+      yield { type: 'text', text: `hook 阻止了这次提交：${promptHook.output}` }
+      return
+    }
+
+    if (promptHook.output.length > 0) {
+      userText = `${userText}\n\n[hook]\n${promptHook.output}`
+    }
+
+    const userMessage: ChatMessage = { role: 'user', content: userText }
     transcript.push(userMessage)
     await record(userMessage)
 
     const list = (await tools.call('list', {})) as ToolInfo[]
-    const descriptors = list.map(({ name, description, parameters }) => ({
-      name,
-      description,
-      parameters,
-    }))
+    const descriptors = [
+      ...list.map(({ name, description, parameters }) => ({
+        name,
+        description,
+        parameters,
+      })),
+      AGENT_TOOL,
+      ...(skills.length === 0
+        ? []
+        : [
+            {
+              name: 'skill',
+              description: skillToolDescription(skills),
+              parameters: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', description: '技能名' },
+                },
+                required: ['name'],
+              },
+            },
+          ]),
+    ]
 
     for (let step = 0; step < MAX_STEPS; step += 1) {
       const calls: ToolCall[] = []
@@ -110,7 +194,10 @@ export function createTurn(
       const stream = model.stream(
         'stream',
         {
-          messages: [...transcript],
+          messages:
+            memory.length === 0
+              ? [...transcript]
+              : [{ role: 'system', content: memory }, ...transcript],
           tools: descriptors,
           ...(payload.effort === undefined ? {} : { effort: payload.effort }),
         },
@@ -150,6 +237,11 @@ export function createTurn(
         const message: ChatMessage = { role: 'assistant', content: answer }
         transcript.push(message)
         await record(message)
+
+        const stopHook = runHooks(hooks, { event: 'Stop', cwd: process.cwd() })
+        if (stopHook.output.length > 0) {
+          yield { type: 'text', text: `\n[hook] ${stopHook.output}` }
+        }
         return
       }
 
@@ -159,19 +251,47 @@ export function createTurn(
 
       for (const call of calls) {
         const info = list.find((tool) => tool.name === call.name)
+        const isAgent = call.name === 'agent'
+        const isSkill = call.name === 'skill'
         const startedAt = Date.now()
+        const preHook = runHooks(hooks, {
+          event: 'PreToolUse',
+          tool: call.name,
+          args: JSON.stringify(call.args),
+          cwd: process.cwd(),
+        })
 
         try {
           await events.call('publish', {
             topic: 'tool.before',
-            payload: { name: call.name, kind: info?.kind ?? 'unknown' },
+            payload: {
+              name: call.name,
+              kind: info?.kind ?? (isAgent ? 'network' : isSkill ? 'read' : 'unknown'),
+            },
           })
         } catch {
           // 事件发不出去不该阻断工具执行
         }
 
         let output: string
-        if (info === undefined) {
+        if (preHook.blocked) {
+          output = `hook 阻止了 ${call.name}：${preHook.output}`
+        } else if (isAgent) {
+          const args = call.args as { task?: unknown }
+          const task = typeof args.task === 'string' ? args.task : ''
+          output =
+            task.trim().length === 0
+              ? '子代理需要 task 参数。下一步：把任务写进 task 字段'
+              : await runSubagent(task, context.signal)
+        } else if (isSkill) {
+          const args = call.args as { name?: unknown }
+          const name = typeof args.name === 'string' ? args.name : ''
+          const skill = skills.find((entry) => entry.name === name)
+          output =
+            skill === undefined
+              ? `没有这个技能：${name}。下一步：可用技能是 ${skills.map((entry) => entry.name).join('、')}`
+              : skill.body
+        } else if (info === undefined) {
           output = `没有这个工具：${call.name}。下一步：只调用列表里的工具`
         } else {
           const verdict = (await policy.call('decide', {
@@ -189,6 +309,16 @@ export function createTurn(
               output = `工具执行失败：${error instanceof Error ? error.message : String(error)}`
             }
           }
+        }
+
+        if (!preHook.blocked) {
+          const postHook = runHooks(hooks, {
+            event: 'PostToolUse',
+            tool: call.name,
+            args: JSON.stringify(call.args),
+            cwd: process.cwd(),
+          })
+          if (postHook.output.length > 0) output += `\n[hook] ${postHook.output}`
         }
 
         try {
@@ -214,6 +344,11 @@ export function createTurn(
         transcript.push(toolMessage)
         await record(toolMessage)
       }
+    }
+
+    const stopHook = runHooks(hooks, { event: 'Stop', cwd: process.cwd() })
+    if (stopHook.output.length > 0) {
+      yield { type: 'text', text: `\n[hook] ${stopHook.output}` }
     }
 
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }

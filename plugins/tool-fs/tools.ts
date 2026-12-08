@@ -1,11 +1,26 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const MAX_READ_BYTES = 200_000
+const CHECKPOINT_KEEP = 20
 
 import type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
 
 export type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
+
+export interface CheckpointOptions {
+  readonly enabled?: boolean
+  readonly directory?: string
+}
+
+interface Checkpoint {
+  readonly path: string
+  readonly absolute: string
+  readonly content: string
+  readonly at: number
+}
 
 function inside(workspace: string, target: string): string {
   const absolute = path.resolve(workspace, target)
@@ -29,8 +44,83 @@ function inside(workspace: string, target: string): string {
   return absolute
 }
 
-export function createTools(workspaceInput: string): Tools {
+export function createTools(workspaceInput: string, options: CheckpointOptions = {}): Tools {
   const workspace = fs.realpathSync(workspaceInput)
+  const checkpointEnabled =
+    options.enabled ?? process.env['XATION_CHECKPOINTING'] !== '0'
+  const checkpointDir =
+    options.directory ??
+    process.env['XATION_CHECKPOINT_DIR'] ??
+    path.join(os.homedir(), '.xation', 'checkpoints')
+
+  function checkpointFolder(target: string): string {
+    const hash = crypto.createHash('sha256').update(target).digest('hex').slice(0, 16)
+    return path.join(checkpointDir, hash)
+  }
+
+  function snapshot(target: string): void {
+    if (!checkpointEnabled || !fs.existsSync(target)) return
+
+    const stats = fs.statSync(target)
+    if (!stats.isFile()) return
+
+    const content = fs.readFileSync(target, 'utf8')
+    const folder = checkpointFolder(target)
+    fs.mkdirSync(folder, { recursive: true })
+
+    const record: Checkpoint = {
+      path: path.relative(workspace, target),
+      absolute: target,
+      content,
+      at: Date.now(),
+    }
+    fs.writeFileSync(
+      path.join(folder, `${record.at}-${Math.random().toString(16).slice(2, 8)}.json`),
+      JSON.stringify(record),
+      'utf8',
+    )
+
+    const files = fs
+      .readdirSync(folder)
+      .filter((name) => name.endsWith('.json'))
+      .sort()
+    for (const name of files.slice(0, Math.max(0, files.length - CHECKPOINT_KEEP))) {
+      fs.rmSync(path.join(folder, name), { force: true })
+    }
+  }
+
+  function latestCheckpoint(target?: string): Checkpoint | null {
+    if (!checkpointEnabled || !fs.existsSync(checkpointDir)) return null
+
+    const folders = target === undefined
+      ? fs.readdirSync(checkpointDir, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+      : [null]
+
+    let best: Checkpoint | null = null
+    for (const folder of folders) {
+      const directory =
+        target === undefined
+          ? path.join(checkpointDir, folder?.name ?? '')
+          : checkpointFolder(target)
+      if (!fs.existsSync(directory)) continue
+
+      for (const name of fs.readdirSync(directory)) {
+        if (!name.endsWith('.json')) continue
+        try {
+          const record = JSON.parse(
+            fs.readFileSync(path.join(directory, name), 'utf8'),
+          ) as Checkpoint
+          if (!record.absolute.startsWith(workspace + path.sep)) continue
+          if (target !== undefined && record.absolute !== target) continue
+          if (best === null || record.at > best.at) best = record
+        } catch {
+          // 坏掉的检查点跳过，不影响其余记录
+        }
+      }
+    }
+
+    return best
+  }
 
   return {
     list() {
@@ -56,6 +146,17 @@ export function createTools(workspaceInput: string): Tools {
               content: { type: 'string', description: '要写入的完整内容' },
             },
             required: ['path', 'content'],
+          },
+        },
+        {
+          name: 'rewind',
+          kind: 'edit',
+          description: '把最近一次写入前的文件内容恢复；不传路径时回退最近一次写入',
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: '相对工作目录的文件路径，可省略' },
+            },
           },
         },
         {
@@ -89,8 +190,27 @@ export function createTools(workspaceInput: string): Tools {
           if (!fs.existsSync(parent)) {
             throw new Error(`目录不存在：${parent}。下一步：先创建目录，或换一个已存在的路径`)
           }
+          if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== content) {
+            snapshot(target)
+          }
           fs.writeFileSync(target, content, 'utf8')
           return `已写入 ${path.relative(workspace, target)}（${content.length} 字符）`
+        }
+
+        case 'rewind': {
+          const wanted = String(call.args['path'] ?? '').trim()
+          const target = wanted.length === 0 ? undefined : inside(workspace, wanted)
+          const checkpoint = latestCheckpoint(target)
+
+          if (checkpoint === null) {
+            throw new Error(
+              `没有可回退的检查点${target === undefined ? '' : `：${wanted}`}。下一步：先写入一次文件再回退`,
+            )
+          }
+
+          snapshot(checkpoint.absolute)
+          fs.writeFileSync(checkpoint.absolute, checkpoint.content, 'utf8')
+          return `已回退 ${checkpoint.path} 到 ${new Date(checkpoint.at).toISOString()}`
         }
 
         case 'list': {

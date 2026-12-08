@@ -1,0 +1,132 @@
+# Claude Code 本地能力对照表
+
+来源：
+- 本机安装目录 `F:\!Softwares\Basic\Claude Code\data` 的配置、插件、键位、状态栏、项目记录。
+- npm 包 `@anthropic-ai/claude-code@2.1.50` 内的 `cli.js`（可读的打包实现），用于确认欢迎页、状态栏、快捷键与提示文案。
+- 官方文档 `code.claude.com/docs`。
+
+下面按能力分组。状态是相对于本项目当前实现而言。
+
+## 1. 会话与历史
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 会话记录 | `data/projects/*.jsonl`、`data/sessions` | 已有：磁盘 JSONL / 内存两种会话实现 |
+| 续接会话 | 会话文件、`--resume` | 已有：`XATION_RESUME=latest` |
+| 历史输入 | `data/history.jsonl` | 未做：输入历史目前只在进程内 |
+| 计划文件 | `data/plans/*.md` | 未做：计划只是对话内容 |
+| 文件检查点 | `data/file-history`、`fileCheckpointingEnabled` | 已做：写入前存旧内容，`/undo` 回退，每文件保留 20 份 |
+| 后台任务 | `data/jobs/*`、`data/daemon` | 未做 |
+| 会话成本 / 用量 | `.claude.json` 的 `lastCost`、token 字段、`stats-cache.json` | 部分：已有真实 token / 上下文，没有成本与统计缓存 |
+| 会话环境 | `data/session-env` | 未做 |
+| 转录模式 / 搜索 | `keybindings.json` 的 `app:toggleTranscript`、`history:search` | 未做 |
+
+## 2. 模型与提供商
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| Anthropic 官方 API | `settings.json` 的 `ANTHROPIC_*` | 已有：Anthropic 插件 |
+| 任意 OpenAI 兼容端点 | 自定义 `ANTHROPIC_BASE_URL` 的模式 | 已有：OpenAI 兼容插件 |
+| 首次选择提供商 | 安装目录无 agents/skills，但首次引导状态在 `.claude.json` | 已有：整屏向导 + 预设 + 连通性测试 |
+| 模型切换 | `switchModelsOnFlag`、`modelSettings` | 部分：启动时从设置读一个模型 |
+| 思考强度 | 状态栏脚本的 `effort` / `ultracode` | 已有：`/effort`，映射两个真实现 |
+| 上下文窗口与用量 | 状态栏脚本 `context_window.used_percentage` | 已有：真实输入 / 输出 token 与窗口 |
+| Bedrock / Vertex / Foundry | 官方文档 | 未做：需要新的真实模型实现，不能只加配置 |
+| 计费与成本 | `lastCost` | 未做 |
+
+## 3. 代理与子代理
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 子代理（隔离上下文） | `.claude.json` 的 `hasOpenedAgentsView`、`agentLastUsed`；`cli.js` 的 in-process teammate | 已做：模型可调用内置 `agent` 工具，子调用不带工具、不写主转录 |
+| 代理团队 / 任务面板 | `cli.js` 的 teammates / tasks | 未做 |
+| 代理进度与中断 | `ctrl+f kill agents` | 未做：只有主循环取消 |
+
+## 4. 扩展机制
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 插件市场 | `data/plugins/marketplaces`、`installed_plugins.json`、`known_marketplaces.json` | 未做：目前是目录即安装 |
+| 插件配置 | `pluginConfigs`、`data/plugins/data/*` | 部分：界面插件自带 `tui.json` |
+| 技能 | 插件市场内的 `skills/*/SKILL.md` | 已做：读取 `~/.xation/skills` 与 `./.xation/skills`，模型通过 `skill` 工具加载 |
+| 自定义斜杠命令 | `cli.js` 的 skill / command 展开 | 已做：读取 `commands/*.md`，支持 `$ARGUMENTS` |
+| Hooks | `cli.js` 的 `UserPromptSubmit`、`plugin hooks.json` | 已做：提示提交 / 工具前后 / 结束，退出码 2 阻止 |
+| MCP 服务 | `.claude.json` 的 `mcpServers`、`mcpContextUris` | 未做：需要 MCP 客户端与进程管理 |
+| LSP 集成 | `pluginUsageLspGraceAppliedIds`、`lspRecommendationIgnoredCount` | 未做 |
+| 项目约定文件 | `CLAUDE.md`、`hasClaudeMdExternalIncludesApproved` | 已做：读取 `XATION.md`，作为 system 消息进入模型 |
+| 输出风格 | `cli.js` 的 output style | 未做 |
+
+## 5. 权限与安全
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 默认权限模式 | `permissions.defaultMode` | 已有：四模式 |
+| 工具允许 / 拒绝 | `allowedTools`、`disabledMcpjsonServers` | 部分：只有会话内允许与四种模式，没有规则文件 |
+| 目录信任 | `hasTrustDialogAccepted` | 未做 |
+| 自动模式 | auto mode 提示与分类器 | 部分：有 auto 模式，没有分类器 |
+| 沙箱 | `sandbox.*` 设置 | 未做 |
+| 密钥遮罩 | 首次引导 / 权限提示 | 已有：引导页密钥显示为 `*` |
+
+## 6. 上下文管理
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 项目约定 | `CLAUDE.md` 外部包含 | 已做：`XATION.md` |
+| 自动记忆 | `autoMemoryEnabled` | 未做 |
+| 自动压缩 | `autoCompactEnabled`、`compaction` | 未做 |
+| 上下文百分比 | 状态栏脚本 | 已有：真实值，状态栏优先显示 |
+| 计划续接 | `data/plans` | 未做 |
+
+## 7. 界面
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 全屏 / 经典视图 | `tui` 设置、`/tui fullscreen` | 已有 |
+| 主题 | `theme`、`claudex-theme.json` | 部分：内置 claude / mono 两套 |
+| 键位自定义 | `keybindings.json`（上下文 + 动作） | 未做：键位固定 |
+| 状态栏命令 | `statusLine.command` + `statusline.sh` | 部分：内置优先级状态栏，不支持外部命令 |
+| 提示动词 | `spinnerVerbs` | 部分：Working 文案可配 |
+| 通知 | `preferredNotifChannel` | 未做 |
+| 终端进度条 | `terminalProgressBarEnabled` | 未做 |
+| 语言 / 时间格式 | `language`、`timeFormat` | 未做 |
+| 欢迎页 | `cli.js` 的 `Welcome to Claude Code` + mascot | 已做：自有整屏欢迎页，不使用花形字符 |
+| 快捷键提示 | `? for shortcuts`、`auto-accept edits on (shift+tab to cycle)` | 已有：底栏提示 + Shift+Tab |
+
+## 8. 后台与工作区
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 后台任务 / 进程守护 | `data/jobs`、`data/daemon` | 未做 |
+| Git worktree | `worktree.baseRef` | 未做 |
+| IDE 集成 | `data/ide` 锁文件、JetBrains / VS Code 探测 | 未做 |
+| 远程会话 / 设备桥 | `cli.js` 的 deviceBridge | 未做 |
+| 定时任务 | `cli.js` 的 scheduled run | 未做 |
+
+## 9. 诊断与发布
+
+| 能力 | 本地证据 | 本项目状态 |
+|---|---|---|
+| 体检命令 | `claude doctor` | 部分：`selftest` 是开发门禁，没有用户侧 doctor |
+| 调试日志 | `data/debug` | 部分：插件 stderr 与诊断事件 |
+| 遥测 / 统计 | `data/telemetry`、`stats-cache.json` | 未做 |
+| 更新检查 | `data/.last-update-result.json` | 未做 |
+| 变更日志 | `.claude.json` 的 `lastReleaseNotesSeen` | 未做 |
+
+## 这一轮实际编码的缺口
+
+- 子代理：内置 `agent` 工具，隔离子上下文，不递归带工具。
+- 技能：`SKILL.md` 发现与按需加载。
+- 自定义命令：markdown 命令，`$ARGUMENTS` 展开；未知斜杠命令交给模型处理。
+- 项目约定：`XATION.md` 作为 system 消息注入，不写进会话记录。
+- 文件检查点：写入前保存旧内容，`/undo` 回退，按文件保留最近 20 份。
+- Hooks：四类事件，退出码 2 阻止，其余输出附加到结果。
+- 提供商：预设 + 引导内连通性测试（上一轮已完成）。
+
+## 下一批建议顺序
+
+1. MCP 客户端
+2. 插件市场与安装/卸载
+3. 后台任务与 worktree
+4. 主题 / 键位外部配置
+5. 规则化权限（allow/deny 文件）
+6. 自动压缩与自动记忆

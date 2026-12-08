@@ -234,7 +234,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -265,6 +265,10 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
         messages: number
       }
       return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
+    }
+
+    case '/undo': {
+      return runTool('rewind', rest.length > 0 ? { path: rest } : {})
     }
 
     case '/ls':
@@ -298,7 +302,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
     }
 
     default:
-      return `未知命令：${command}。敲 /help 看看`
+      return null
   }
 }
 
@@ -845,7 +849,11 @@ function runInteractive(): void {
     if (text.startsWith('/')) {
       try {
         const output = await executeCommand(text, askApproval)
-        if (output !== null) set({ type: 'tool', text: output })
+        if (output === null) {
+          void runTurn(text)
+          return
+        }
+        set({ type: 'tool', text: output })
         set({ type: 'status', status: { mode } })
       } catch (error) {
         set({ type: 'notice', text: `出错了：${messageOf(error)}` })
@@ -1026,11 +1034,14 @@ async function runPipe(): Promise<void> {
     if (text.startsWith('/')) {
       try {
         const output = await executeCommand(text, noApproval)
-        if (output !== null) process.stdout.write(`${output}\n`)
+        if (output !== null) {
+          process.stdout.write(`${output}\n`)
+          continue
+        }
       } catch (error) {
         process.stderr.write(`${messageOf(error)}\n`)
+        continue
       }
-      continue
     }
 
     try {

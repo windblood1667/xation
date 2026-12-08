@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import type { Client } from '../../../sdk/src/index.ts'
 import type { ModelChunk, ModelRequest } from '../../../contracts/chat-model/types.ts'
@@ -152,8 +155,7 @@ test('允许修改时，写工具被真的执行', async () => {
   assert.deepEqual(executions, [{ name: 'write', args: { path: 'x.txt', content: 'hi' } }])
 })
 
-test('用量被转发并累计，effort 透传给模型', async () => {
-  const seen: ModelRequest[] = []
+test('用量被转发并累计，effort 透传给模型', async () => {  const seen: ModelRequest[] = []
   const model = fakeModel((request) => {
     seen.push(request)
     return [
