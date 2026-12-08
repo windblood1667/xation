@@ -468,7 +468,7 @@ test('tool card: 默认折叠，展开后显示完整输出', () => {
   renderer.render(state)
   let visible = stripControl(terminal.output())
   assert.ok(visible.includes('read'))
-  assert.ok(visible.includes('Enter 展开'))
+  assert.ok(visible.includes('点击或 Ctrl+E 展开'))
   assert.ok(!visible.includes('第二行'))
 
   const before = terminal.output().length
@@ -476,7 +476,28 @@ test('tool card: 默认折叠，展开后显示完整输出', () => {
   renderer.render(state)
   visible = stripControl(terminal.output().slice(before))
   assert.ok(visible.includes('第二行'))
-  assert.ok(visible.includes('Enter 收起'))
+  assert.ok(visible.includes('点击收起'))
+})
+
+test('tool card: 点击卡片热区返回消息 id', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'tool', title: 'read', text: '文件内容' })
+  renderer.render(state)
+
+  let row = 0
+  for (let y = 1; y <= 16; y += 1) {
+    if (renderer.hitCard(5, y) !== null) {
+      row = y
+      break
+    }
+  }
+
+  assert.ok(row > 0)
+  assert.equal(renderer.hitCard(5, row), 'tool-0')
+  assert.equal(renderer.hitCard(5, 16), null)
 })
 
 test('transcript: 全屏显示历史消息并支持滚动', () => {  const terminal = fakeTerminal(50, 10)

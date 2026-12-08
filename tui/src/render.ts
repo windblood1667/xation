@@ -18,6 +18,7 @@ export interface Renderer {
   update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
   hit(x: number, y: number): 'mode' | 'model' | null
   hitLink(x: number, y: number): string | null
+  hitCard(x: number, y: number): string | null
   close(): void
 }
 
@@ -116,6 +117,7 @@ export function createRenderer(
     readonly model: { start: number; end: number } | null
   } = { row: 0, mode: { start: 0, end: 0 }, model: null }
   let linkHits: LinkHit[] = []
+  let cardHits: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
 
   function clearPrompt(): void {
     if (!promptVisible) return
@@ -325,7 +327,7 @@ export function createRenderer(
 
   function shortcutLine(state: ViewState, width: number): string {
     const left = state.busy ? 'Ctrl-C 中断' : 'Enter 发送 · /help 命令'
-    const right = 'Shift+Tab 模式 · Ctrl+J/K 卡片 · /settings 设置'
+    const right = 'Shift+Tab 模式 · Ctrl+E 展开 · /settings 设置'
     const gap = width - textWidth(left) - textWidth(right) - 1
 
     return ` ${theme.dim(left)}${' '.repeat(Math.max(1, gap))}${theme.dim(right)}`
@@ -438,6 +440,7 @@ export function createRenderer(
   function frameLines(state: ViewState): string[] {
     const width = terminal.columns
     const height = terminal.rows
+    cardHits = []
     if (state.setup !== null) return setupLines(state, width, height)
     if (state.transcript) return transcriptLines(state, width, height)
     const lines: string[] = ['']
@@ -451,6 +454,7 @@ export function createRenderer(
     const hasNoticeLine = state.modal !== null || state.busy || state.notice !== null
     const bodyHeight = Math.max(1, height - 6 - (hasNoticeLine ? 1 : 0))
     let body: string[] = []
+    const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
 
     if (state.modal !== null) {
       body.push(theme.accent(`— ${state.modal.title} —`))
@@ -478,14 +482,17 @@ export function createRenderer(
           const expanded = state.expandTools || state.expandedCards.includes(message.id)
           const cardPrefix = focused ? theme.accent('> ') : prefix
           const lines = message.text.split('\n').length
+          const start = body.length
           if (!expanded) {
-            body.push(`${cardPrefix}${theme.dim(`思考 · ${lines} 行 · Enter 展开`)}`)
+            body.push(`${cardPrefix}${theme.dim(`思考 · ${lines} 行 · 点击或 Ctrl+E 展开`)}`)
+            spans.push({ id: message.id, start, end: body.length })
             return
           }
-          body.push(`${cardPrefix}${theme.dim('思考 · Enter 收起')}`)
+          body.push(`${cardPrefix}${theme.dim('思考 · 点击收起')}`)
           for (const line of message.text.split('\n')) {
             body.push(`  ${theme.dim(truncate(line, Math.max(4, width - 2)))}`)
           }
+          spans.push({ id: message.id, start, end: body.length })
           return
         }
 
@@ -495,16 +502,21 @@ export function createRenderer(
           const cardPrefix = focused ? theme.accent('> ') : prefix
           const title = message.title ?? '工具'
           const detail = message.text
+          const start = body.length
           if (!expanded) {
             const lines = detail.split('\n').length
-            body.push(`${cardPrefix}${theme.bold(title)}${theme.dim(` · ${lines} 行 · Enter 展开`)}`)
+            body.push(
+              `${cardPrefix}${theme.bold(title)}${theme.dim(` · ${lines} 行 · 点击或 Ctrl+E 展开`)}`,
+            )
+            spans.push({ id: message.id, start, end: body.length })
             return
           }
 
-          body.push(`${cardPrefix}${theme.bold(title)}${theme.dim(' · Enter 收起')}`)
+          body.push(`${cardPrefix}${theme.bold(title)}${theme.dim(' · 点击收起')}`)
           for (const line of detail.split('\n')) {
             body.push(`  ${theme.dim(truncate(line, Math.max(4, width - 2)))}`)
           }
+          spans.push({ id: message.id, start, end: body.length })
           return
         }
 
@@ -519,9 +531,24 @@ export function createRenderer(
     const maxScroll = Math.max(0, body.length - bodyHeight)
     const offset = Math.min(state.scroll, maxScroll)
     const end = body.length - offset
-    const visible = body.slice(Math.max(0, end - bodyHeight), end)
+    const startIndex = Math.max(0, end - bodyHeight)
+    const visible = body.slice(startIndex, end)
+    const padding = bodyHeight - visible.length
     while (visible.length < bodyHeight) visible.unshift('')
     lines.push(...visible)
+
+    cardHits = spans.flatMap(({ id, start, end: spanEnd }) => {
+      const from = Math.max(start, startIndex)
+      const to = Math.min(spanEnd, startIndex + bodyHeight)
+      if (to <= from) return []
+      return [
+        {
+          id,
+          start: 2 + padding + (from - startIndex),
+          end: 2 + padding + (to - startIndex) - 1,
+        },
+      ]
+    })
 
     if (hasNoticeLine) {
       if (state.modal !== null) lines.push(theme.accent(`  ${notice ?? ''}`))
@@ -673,6 +700,15 @@ export function createRenderer(
       const column = x - 1
       for (const hit of linkHits) {
         if (hit.row === y && column >= hit.start && column < hit.end) return hit.url
+      }
+      return null
+    },
+
+    hitCard(x, y) {
+      if (mode !== 'fullscreen') return null
+      if (x < 1) return null
+      for (const hit of cardHits) {
+        if (y >= hit.start && y <= hit.end) return hit.id
       }
       return null
     },

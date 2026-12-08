@@ -45,8 +45,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/history [关键词]` —— 最近输入历史；带关键词时做包含匹配
 - `/outline [list|show|save|delete]` —— 计划文件；`save` 不写正文时保存上一轮回答
 - 助手消息按 Markdown 渲染：标题、列表、粗体、行内代码、代码块、表格；代码块按常见语言给关键字/字符串/注释/数字上色，diff 代码块按增删着色，链接是 OSC 8 可点击链接，也可以用鼠标点开（只允许 http/https）。
-- 工具调用显示为卡片，默认折叠成一行（工具名 + 行数）；`Ctrl+J/K` 选卡片，`Enter` 展开/收起当前卡片，`Ctrl+E` 全部展开/收起。
-- 思考流单独显示为“思考”卡片，同样支持焦点与展开；两个真模型实现分别解析 OpenAI 的 reasoning_content 与 Anthropic 的 thinking_delta。
+- 工具调用显示为卡片，默认折叠成一行（工具名 + 行数）；点击卡片或 `Ctrl+E` 展开/收起，`Ctrl+J/K` 可移动焦点后按 `Enter` 切换单张。
+- 思考流单独显示为“思考”卡片，同样支持鼠标点击、`Ctrl+E` 与焦点展开；两个真模型实现分别解析 OpenAI 的 reasoning_content 与 Anthropic 的 thinking_delta。
 - `/trust` —— 当前目录是否已信任
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本

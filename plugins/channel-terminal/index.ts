@@ -1125,6 +1125,11 @@ function runInteractive(): void {
         openExternal(link)
         return
       }
+      const card = renderer.hitCard(key.x, key.y)
+      if (card !== null) {
+        set({ type: 'card.toggle', id: card })
+        return
+      }
       const target = renderer.hit(key.x, key.y)
       if (target === 'mode') void cycleMode()
       if (target === 'model') settingsModal()
