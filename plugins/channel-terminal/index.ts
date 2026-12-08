@@ -234,7 +234,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /permissions  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -269,6 +269,20 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
     case '/undo': {
       return runTool('rewind', rest.length > 0 ? { path: rest } : {})
+    }
+
+    case '/permissions': {
+      const info = (await policy.call('permissions', {})) as {
+        rules: { allow: string[]; ask: string[]; deny: string[] }
+        warnings: string[]
+      }
+      const lines = [
+        `allow：${info.rules.allow.join(', ') || '（空）'}`,
+        `ask：${info.rules.ask.join(', ') || '（空）'}`,
+        `deny：${info.rules.deny.join(', ') || '（空）'}`,
+      ]
+      if (info.warnings.length > 0) lines.push(`配置问题：${info.warnings.join('；')}`)
+      return lines.join('\n')
     }
 
     case '/ls':

@@ -1,3 +1,6 @@
+import type { PermissionRules } from './permissions.ts'
+import { loadRules, ruleDecision } from './permissions.ts'
+
 export type Mode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
 export type ToolKind = 'read' | 'edit' | 'execute' | 'network'
 export type Decision = 'allow' | 'deny' | 'ask'
@@ -21,13 +24,31 @@ export interface Policy {
   allowForSession(name: string): boolean
 }
 
-export function createPolicy(initial: Mode = 'manual'): Policy {
+export type RulesProvider = () => PermissionRules
+
+export function createPolicy(
+  initial: Mode = 'manual',
+  rules: RulesProvider = () => loadRules().rules,
+): Policy {
   let mode: Mode = initial
   const allowed = new Set<string>()
 
   return {
     decide(input) {
       const { name, kind } = input.tool
+
+      const ruled = ruleDecision(rules(), name)
+      if (ruled !== null) {
+        return {
+          decision: ruled,
+          reason:
+            ruled === 'deny'
+              ? `${name} 被权限规则拒绝`
+              : ruled === 'ask'
+                ? `${name} 被权限规则要求确认`
+                : `${name} 被权限规则放行`,
+        }
+      }
 
       if (allowed.has(name)) {
         return { decision: 'allow', reason: `本会话已允许 ${name}` }

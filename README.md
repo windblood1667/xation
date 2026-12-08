@@ -73,6 +73,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **项目约定**：项目根目录的 `XATION.md` 会作为 system 消息进入模型，不写进会话记录；也可用 `XATION_MEMORY_FILE` 指定别的文件。
 - **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退；`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
+- **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
 - 完整的 Claude Code 本地能力盘点与差距见 `docs/claude-code-feature-map.md`。
 
 ## 界面配置

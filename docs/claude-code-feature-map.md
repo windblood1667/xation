@@ -61,7 +61,7 @@
 | 能力 | 本地证据 | 本项目状态 |
 |---|---|---|
 | 默认权限模式 | `permissions.defaultMode` | 已有：四模式 |
-| 工具允许 / 拒绝 | `allowedTools`、`disabledMcpjsonServers` | 部分：只有会话内允许与四种模式，没有规则文件 |
+| 工具允许 / 拒绝 | `allowedTools`、`disabledMcpjsonServers` | 已做：`permissions.json` 的 allow/ask/deny，支持通配，`/permissions` 查看 |
 | 目录信任 | `hasTrustDialogAccepted` | 未做 |
 | 自动模式 | auto mode 提示与分类器 | 部分：有 auto 模式，没有分类器 |
 | 沙箱 | `sandbox.*` 设置 | 未做 |
@@ -120,6 +120,7 @@
 - 项目约定：`XATION.md` 作为 system 消息注入，不写进会话记录。
 - 文件检查点：写入前保存旧内容，`/undo` 回退，按文件保留最近 20 份。
 - Hooks：四类事件，退出码 2 阻止，其余输出附加到结果。
+- 规则化权限：`permissions.json` 的 allow / ask / deny，规则优先于模式。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
@@ -128,5 +129,4 @@
 2. 插件市场与安装/卸载
 3. 后台任务与 worktree
 4. 主题 / 键位外部配置
-5. 规则化权限（allow/deny 文件）
-6. 自动压缩与自动记忆
+5. 自动压缩与自动记忆

@@ -2,9 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createPolicy } from '../policy.ts'
+import { EMPTY_RULES } from '../permissions.ts'
 
 function decide(mode: 'manual' | 'acceptEdits' | 'plan' | 'auto', kind: 'read' | 'edit' | 'execute' | 'network'): string {
-  const policy = createPolicy(mode)
+  const policy = createPolicy(mode, () => EMPTY_RULES)
   return policy.decide({ tool: { name: 'x', kind } }).decision
 }
 
@@ -35,13 +36,13 @@ test('auto 模式全部放行', () => {
 })
 
 test('本会话允许后不再询问', () => {
-  const policy = createPolicy('manual')
+  const policy = createPolicy('manual', () => EMPTY_RULES)
   assert.equal(policy.decide({ tool: { name: 'write', kind: 'edit' } }).decision, 'ask')
   policy.allowForSession('write')
   assert.equal(policy.decide({ tool: { name: 'write', kind: 'edit' } }).decision, 'allow')
 })
 
 test('未知模式被拒绝并给出可选值', () => {
-  const policy = createPolicy()
+  const policy = createPolicy('manual', () => EMPTY_RULES)
   assert.throws(() => policy.setMode('yolo'), /下一步/)
 })
