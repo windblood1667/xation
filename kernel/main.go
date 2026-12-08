@@ -112,6 +112,7 @@ func runPlan(root string) {
 }
 
 func runBoot(runtime, console, root string) {
+	seedHome()
 	_ = os.Setenv("XATION_HOME", homeDir())
 
 	if runtime == "" {
@@ -187,7 +188,31 @@ func homeDir() string {
 	if configured := os.Getenv("XATION_HOME"); configured != "" {
 		return configured
 	}
-	return filepath.Join(executableDir(), ".xation")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(executableDir(), ".xation")
+	}
+	return filepath.Join(home, ".xation")
+}
+
+func seedHome() {
+	if os.Getenv("XATION_HOME") != "" {
+		return
+	}
+	template := filepath.Join(executableDir(), ".xation")
+	home := homeDir()
+	if template == home {
+		return
+	}
+	if _, err := os.Stat(home); err == nil {
+		return
+	}
+	if _, err := os.Stat(template); err != nil {
+		return
+	}
+	if err := os.CopyFS(home, os.DirFS(template)); err == nil {
+		fmt.Fprintf(os.Stderr, "首次运行：已初始化 %s\n", home)
+	}
 }
 
 func defaultRuntime() string {
