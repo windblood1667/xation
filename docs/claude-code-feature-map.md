@@ -64,7 +64,7 @@
 | 工具允许 / 拒绝 | `allowedTools`、`disabledMcpjsonServers` | 已做：`permissions.json` 的 allow/ask/deny，支持通配，`/permissions` 查看 |
 | 目录信任 | `hasTrustDialogAccepted` | 已做：首次进入整屏确认，记住到 `trust.json` |
 | 自动模式 | auto mode 提示与分类器 | 部分：有 auto 模式，没有分类器 |
-| 沙箱 | `sandbox.*` 设置 | 未做 |
+| 沙箱 | `sandbox.*` 设置 | 部分：macOS sandbox-exec、Linux bwrap（有则用）；Windows 无内置沙箱，require 拒绝 |
 | 密钥遮罩 | 首次引导 / 权限提示 | 已有：引导页密钥显示为 `*` |
 
 ## 6. 上下文管理

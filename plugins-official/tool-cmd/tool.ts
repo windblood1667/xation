@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { buildSandbox, sandboxMode } from './sandbox.ts'
 import type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
 
 const COMMANDS = new Set(process.platform === 'win32' ? [] : ['ls', 'cat', 'pwd', 'wc'])
@@ -15,8 +16,7 @@ const GIT_READONLY = new Set([
   '--version',
 ])
 
-export function createCommandTool(workspaceInput: string): Tools {
-  const workspace = fs.realpathSync(workspaceInput)
+export function createCommandTool(workspaceInput: string): Tools {  const workspace = fs.realpathSync(workspaceInput)
 
   const descriptor: ToolDescriptor = {
     name: 'run',
@@ -61,10 +61,12 @@ export function createCommandTool(workspaceInput: string): Tools {
         }
       }
 
+      const plan = buildSandbox(process.platform, command, args, workspace, sandboxMode())
+
       try {
-        const output = execFileSync(command, args, {
+        const output = execFileSync(plan.program, [...plan.args], {
           cwd: workspace,
-          timeout: 5000,
+          timeout: plan.sandboxed ? 15_000 : 5000,
           maxBuffer: 200_000,
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -72,7 +74,7 @@ export function createCommandTool(workspaceInput: string): Tools {
         return output.slice(0, 20_000)
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
-        throw new Error(`命令失败：${command} ${args.join(' ')}：${reason}。下一步：检查参数`)
+        throw new Error(`命令失败：${command} ${args.join(' ')}：${reason}。下一步：检查参数或沙箱设置`)
       }
     },
   }
