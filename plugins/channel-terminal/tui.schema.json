@@ -30,6 +30,19 @@
       "type": "string",
       "minLength": 1,
       "description": "一轮结束后的总结模板，可用 {duration} 与 {tokens}"
+    },
+    "notify": {
+      "enum": ["on", "off"],
+      "description": "一轮结束后是否响铃提醒"
+    },
+    "themeFile": {
+      "type": "string",
+      "description": "自定义主题 JSON 的路径；空字符串使用内置配色"
+    },
+    "bindings": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "按键到命令的映射，例如 { \"ctrl-t\": \"/settings\" }"
     }
   }
 }

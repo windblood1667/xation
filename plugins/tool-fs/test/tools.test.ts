@@ -3,8 +3,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 
 import { createTools } from '../tools.ts'
+
+// Windows 的临时目录不记录所有者，git 会拒绝操作；只影响本测试进程
+process.env['GIT_CONFIG_COUNT'] = '1'
+process.env['GIT_CONFIG_KEY_0'] = 'safe.directory'
+process.env['GIT_CONFIG_VALUE_0'] = '*'
 
 function workspace(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-tools-'))
@@ -92,4 +98,62 @@ test('关闭检查点时不会写记录，也不能回退', () => {
   assert.deepEqual(fs.readdirSync(checkpoints), [])
   assert.throws(() => tools.call({ name: 'rewind', args: {} }), /没有可回退/)
   fs.rmSync(checkpoints, { recursive: true, force: true })
+})
+
+function gitAvailable(): boolean {
+  return spawnSync('git', ['--version'], { encoding: 'utf8' }).status === 0
+}
+
+test('worktree: 创建、列出、删除', { skip: !gitAvailable() }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-git-'))
+  const run = (args: string[]) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+  }
+
+  run(['init'])
+  run(['-c', 'user.name=test', '-c', 'user.email=t@example.test', 'commit', '--allow-empty', '-m', 'init'])
+
+  try {
+    const tools = createTools(root)
+    const created = tools.call({
+      name: 'worktree',
+      args: { action: 'create', path: '.worktrees/one', branch: 'one' },
+    })
+    assert.ok(created.length > 0)
+
+    const list = tools.call({ name: 'worktree', args: { action: 'list' } })
+    assert.match(list, /\.worktrees\/one|\.worktrees\\\\one/)
+
+    tools.call({ name: 'worktree', args: { action: 'remove', path: '.worktrees/one' } })
+    assert.equal(fs.existsSync(path.join(root, '.worktrees', 'one')), false)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('worktree: 分支名与路径受限制', { skip: !gitAvailable() }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-git-'))
+  spawnSync('git', ['init'], { cwd: root })
+  spawnSync('git', ['-c', 'user.name=test', '-c', 'user.email=t@example.test', 'commit', '--allow-empty', '-m', 'init'], {
+    cwd: root,
+  })
+
+  try {
+    const tools = createTools(root)
+    assert.throws(
+      () =>
+        tools.call({
+          name: 'worktree',
+          args: { action: 'create', path: '.worktrees/bad', branch: '--force' },
+        }),
+      /分支名不合法/,
+    )
+    assert.throws(
+      () => tools.call({ name: 'worktree', args: { action: 'create', path: '../escape' } }),
+      /路径越界/,
+    )
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -5,5 +5,8 @@
   "banner": "on",
   "prompt": "> ",
   "workingFormat": "Working… ({time} · {tokens} tok)",
-  "workedFormat": "Worked for {duration}, took {tokens} tok."
+  "workedFormat": "Worked for {duration}, took {tokens} tok.",
+  "notify": "off",
+  "themeFile": "",
+  "bindings": {}
 }

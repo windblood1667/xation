@@ -87,7 +87,10 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
   "banner": "on",
   "prompt": "> ",
   "workingFormat": "Working… ({time} · {tokens} tok)",
-  "workedFormat": "Worked for {duration}, took {tokens} tok."
+  "workedFormat": "Worked for {duration}, took {tokens} tok.",
+  "notify": "off",
+  "themeFile": "",
+  "bindings": { "ctrl-t": "/settings" }
 }
 ```
 
@@ -96,6 +99,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `banner`：空会话是否显示启动横幅
 - `prompt`：输入行提示符
 - `workingFormat` / `workedFormat`：回答中与一轮结束后的文案模板
+- `notify`：一轮结束是否响铃
+- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色
+- `bindings`：Ctrl 键到命令的映射，例如 `{ "ctrl-t": "/settings" }`
 
 配置写错不会让界面起不来：对应的键回退默认值，并在界面顶部提示原因。token 数目前按流式文本估算；等模型插件回报真实用量后会替换。
 

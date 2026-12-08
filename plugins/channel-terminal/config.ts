@@ -1,9 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import type { ThemeColors } from '../../tui/src/index.ts'
+
 export type TuiTheme = 'claude' | 'mono'
 export type TuiSpacing = 'compact' | 'comfortable'
 export type TuiBanner = 'on' | 'off'
+export type TuiNotify = 'on' | 'off'
 
 export interface TuiConfig {
   readonly theme: TuiTheme
@@ -12,6 +15,9 @@ export interface TuiConfig {
   readonly prompt: string
   readonly workingFormat: string
   readonly workedFormat: string
+  readonly notify: TuiNotify
+  readonly themeFile: string
+  readonly bindings: Readonly<Record<string, string>>
 }
 
 export interface LoadedTuiConfig {
@@ -26,11 +32,15 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   prompt: '> ',
   workingFormat: 'Working… ({time} · {tokens} tok)',
   workedFormat: 'Worked for {duration}, took {tokens} tok.',
+  notify: 'off',
+  themeFile: '',
+  bindings: {},
 }
 
 const THEMES: readonly TuiTheme[] = ['claude', 'mono']
 const SPACINGS: readonly TuiSpacing[] = ['compact', 'comfortable']
 const BANNERS: readonly TuiBanner[] = ['on', 'off']
+const NOTIFY: readonly TuiNotify[] = ['on', 'off']
 
 export function tuiConfigPath(): string {
   return fileURLToPath(new URL('./tui.json', import.meta.url))
@@ -69,6 +79,38 @@ function pickText(
   return fallback
 }
 
+function pickOptionalText(
+  raw: Record<string, unknown>,
+  key: string,
+  fallback: string,
+  warnings: string[],
+): string {
+  const value = raw[key]
+  if (value === undefined) return fallback
+  if (typeof value === 'string') return value
+  warnings.push(`${key} 必须是字符串，已用默认值`)
+  return fallback
+}
+
+function pickBindings(
+  raw: Record<string, unknown>,
+  warnings: string[],
+): Record<string, string> {
+  const value = raw['bindings']
+  if (value === undefined) return {}
+
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    warnings.push('bindings 必须是“按键: 命令”的对象，已忽略')
+    return {}
+  }
+
+  const bindings: Record<string, string> = {}
+  for (const [key, command] of Object.entries(value)) {
+    if (typeof command === 'string' && command.length > 0) bindings[key] = command
+  }
+  return bindings
+}
+
 export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { config: DEFAULT_TUI_CONFIG, warning: 'tui.json 必须是对象，已用默认配置' }
@@ -84,6 +126,9 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
     prompt: pickText(source, 'prompt', DEFAULT_TUI_CONFIG.prompt, warnings),
     workingFormat: pickText(source, 'workingFormat', DEFAULT_TUI_CONFIG.workingFormat, warnings),
     workedFormat: pickText(source, 'workedFormat', DEFAULT_TUI_CONFIG.workedFormat, warnings),
+    notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings),
+    themeFile: pickOptionalText(source, 'themeFile', DEFAULT_TUI_CONFIG.themeFile, warnings),
+    bindings: pickBindings(source, warnings),
   }
 
   return { config, warning: warnings.length === 0 ? null : warnings.join('；') }
@@ -116,6 +161,71 @@ export function loadTuiConfig(source: URL = new URL('./tui.json', import.meta.ur
 
 export function fillTemplate(template: string, values: Record<string, string>): string {
   return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, key: string) => values[key] ?? whole)
+}
+
+const COLOR_KEYS: readonly (keyof ThemeColors)[] = [
+  'accent',
+  'dim',
+  'bold',
+  'cyan',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'red',
+  'gray',
+  'reversed',
+]
+
+function colorCode(value: string): string | null {
+  if (/^#[0-9a-fA-F]{6}$/.test(value)) {
+    const red = Number.parseInt(value.slice(1, 3), 16)
+    const green = Number.parseInt(value.slice(3, 5), 16)
+    const blue = Number.parseInt(value.slice(5, 7), 16)
+    return `38;2;${red};${green};${blue}`
+  }
+  if (/^[0-9;]+$/.test(value)) return value
+  return null
+}
+
+export function loadThemeFile(file: string): {
+  colors: Partial<ThemeColors> | null
+  warning: string | null
+} {
+  if (file.length === 0) return { colors: null, warning: null }
+  if (!existsSync(file)) return { colors: null, warning: `主题文件不存在：${file}` }
+
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { colors: null, warning: `主题文件必须是对象：${file}` }
+    }
+
+    const record = parsed as Record<string, unknown>
+    const colors: Partial<Record<keyof ThemeColors, string>> = {}
+    const warnings: string[] = []
+
+    for (const key of COLOR_KEYS) {
+      const raw = record[key]
+      if (raw === undefined) continue
+      const code = typeof raw === 'string' ? colorCode(raw) : null
+      if (code === null) {
+        warnings.push(`${key} 需要 #RRGGBB 或 ANSI 代码`)
+        continue
+      }
+      colors[key] = code
+    }
+
+    return {
+      colors: colors as Partial<ThemeColors>,
+      warning: warnings.length > 0 ? warnings.join('；') : null,
+    }
+  } catch (error) {
+    return {
+      colors: null,
+      warning: `主题文件读不到或不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
 }
 
 export function saveTuiConfig(

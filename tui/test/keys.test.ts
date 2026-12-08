@@ -15,3 +15,7 @@ test('鼠标松开与滚轮不会当成点击', () => {
   assert.deepEqual(parseKeys('\x1b[<0;12;15m'), [])
   assert.deepEqual(parseKeys('\x1b[<64;12;15M'), [])
 })
+
+test('Ctrl 组合键解析为可绑定按键', () => {
+  assert.deepEqual(parseKeys('\x14'), [{ type: 'ctrl', key: 't' }])
+})

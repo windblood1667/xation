@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 
 const MAX_READ_BYTES = 200_000
 const CHECKPOINT_KEEP = 20
@@ -22,8 +23,7 @@ interface Checkpoint {
   readonly at: number
 }
 
-function inside(workspace: string, target: string): string {
-  const absolute = path.resolve(workspace, target)
+function inside(workspace: string, target: string): string {  const absolute = path.resolve(workspace, target)
 
   if (absolute !== workspace && !absolute.startsWith(workspace + path.sep)) {
     throw new Error(`路径越界：${target}。下一步：只访问工作目录内的文件`)
@@ -42,6 +42,30 @@ function inside(workspace: string, target: string): string {
   }
 
   return absolute
+}
+
+function git(workspace: string, args: readonly string[]): string {
+  const result = spawnSync('git', args, {
+    cwd: workspace,
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+
+  if (result.error !== undefined || result.status !== 0) {
+    const detail = (result.stderr || result.stdout || result.error?.message || '').trim()
+    throw new Error(
+      `git ${args.join(' ')} 失败：${detail || '没有输出'}。下一步：确认这是 git 仓库且工作区干净`,
+    )
+  }
+
+  return (result.stdout || '').trim()
+}
+
+function branchName(value: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes('..') || value.startsWith('-')) {
+    throw new Error(`分支名不合法：${value}。下一步：只用字母、数字、点、下划线、斜杠`)
+  }
+  return value
 }
 
 export function createTools(workspaceInput: string, options: CheckpointOptions = {}): Tools {
@@ -160,6 +184,20 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           },
         },
         {
+          name: 'worktree',
+          kind: 'execute',
+          description: '管理 git worktree：list 列出，create 新建，remove 删除',
+          parameters: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', description: 'list / create / remove' },
+              path: { type: 'string', description: '工作目录内的相对路径' },
+              branch: { type: 'string', description: '新建时的分支名，可省略' },
+            },
+            required: ['action'],
+          },
+        },
+        {
           name: 'list',
           kind: 'read',
           description: '列出目录内容',
@@ -211,6 +249,35 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           snapshot(checkpoint.absolute)
           fs.writeFileSync(checkpoint.absolute, checkpoint.content, 'utf8')
           return `已回退 ${checkpoint.path} 到 ${new Date(checkpoint.at).toISOString()}`
+        }
+
+        case 'worktree': {
+          const action = String(call.args['action'] ?? 'list')
+          const relative = String(call.args['path'] ?? '').trim()
+
+          if (action === 'list') return git(workspace, ['worktree', 'list', '--porcelain'])
+
+          if (relative.length === 0) {
+            throw new Error(`worktree ${action} 需要 path。下一步：给出工作目录内的相对路径`)
+          }
+
+          const target = inside(workspace, relative)
+          if (target === workspace) {
+            throw new Error('worktree 不能直接占用工作目录本身。下一步：用一个子目录，例如 .worktrees/name')
+          }
+
+          if (action === 'create') {
+            const branchValue = String(call.args['branch'] ?? '').trim()
+            fs.mkdirSync(path.dirname(target), { recursive: true })
+            const command = ['worktree', 'add']
+            if (branchValue.length > 0) command.push('-b', branchName(branchValue))
+            command.push(target)
+            return git(workspace, command)
+          }
+
+          if (action === 'remove') return git(workspace, ['worktree', 'remove', target])
+
+          throw new Error(`未知 worktree 操作：${action}。下一步：用 list / create / remove`)
         }
 
         case 'list': {

@@ -21,7 +21,8 @@
 - 真实用量：chat-model 契约新增 usage 块与可选 effort；OpenAI 兼容与 Anthropic 两个实现都回报输入 / 输出 token 与上下文窗口，loop 累计会话用量
 - 交互：`Shift+Tab` 循环四模式；`/settings` 界面内设置页（↑↓ / Enter / Esc），改完立即写回 `tui.json` 并生效；`/effort` 设置思考强度
 - 首次进入：整屏向导（选提供商 → 填地址/密钥/模型 → 发最小请求测试连接），成功后才算配置完成；`/setup` 可重走
-- 扩展面：内置子代理工具、技能按需加载（`SKILL.md`）、markdown 自定义命令（`$ARGUMENTS`）、项目约定 `XATION.md`、文件检查点与 `/undo`、四类 hooks、规则化权限（`permissions.json` + `/permissions`）
+- 扩展面：内置子代理工具、技能按需加载（`SKILL.md`）、markdown 自定义命令（`$ARGUMENTS`）、项目约定 `XATION.md`、文件检查点与 `/undo`、四类 hooks、规则化权限（`permissions.json` + `/permissions`）、git worktree 工具
+- 界面配置：响铃开关、自定义主题文件（十六进制或 ANSI 色）、Ctrl 键位映射
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
 - 界面标记统一用 `> - · /` 等通用字符，不再依赖特殊符号字体
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看

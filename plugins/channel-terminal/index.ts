@@ -18,8 +18,8 @@ import {
   readMode,
   writeMode,
 } from '../../tui/src/index.ts'
-import type { Key, Renderer, ViewEvent, ViewModal, ViewSetup } from '../../tui/src/index.ts'
-import { fillTemplate, loadTuiConfig, saveTuiConfig, tuiConfigPath } from './config.ts'
+import type { Key, Renderer, ThemeColors, ViewEvent, ViewModal, ViewSetup } from '../../tui/src/index.ts'
+import { fillTemplate, loadThemeFile, loadTuiConfig, saveTuiConfig, tuiConfigPath } from './config.ts'
 import type { TuiConfig } from './config.ts'
 import { testConnection } from './connectivity.ts'
 import { createTurnView } from './view.ts'
@@ -330,6 +330,24 @@ function runInteractive(): void {
   const loaded = loadTuiConfig()
   let tuiConfig = loaded.config
   const warning = loaded.warning
+  let customColors: Partial<ThemeColors> | null = null
+  let themeWarning: string | null = null
+
+  function colors(): ThemeColors {
+    return {
+      ...(tuiConfig.theme === 'mono' ? MONO_COLORS : CLAUDE_COLORS),
+      ...(customColors ?? {}),
+    }
+  }
+
+  function refreshTheme(): void {
+    const theme = loadThemeFile(tuiConfig.themeFile)
+    customColors = theme.colors
+    themeWarning = theme.warning
+  }
+
+  refreshTheme()
+
   let state = applyEvent(initialState(readMode()), {
     type: 'status',
     status: { mode, model: modelName },
@@ -337,7 +355,10 @@ function runInteractive(): void {
   state = applyEvent(state, { type: 'cwd', text: process.cwd() })
   state = applyEvent(state, { type: 'plugins', plugins: startPlugins })
   state = applyEvent(state, { type: 'effort', effort })
-  if (warning !== null) state = applyEvent(state, { type: 'notice', text: warning })
+  const startupWarning = [warning, themeWarning].filter((value) => value !== null).join('；')
+  if (startupWarning.length > 0) {
+    state = applyEvent(state, { type: 'notice', text: startupWarning })
+  }
 
   let editor = createEditor()
   let active: AbortController | null = null
@@ -370,7 +391,7 @@ function runInteractive(): void {
 
   const renderer: Renderer = createRenderer(terminal, {
     color: colorEnabled(),
-    colors: tuiConfig.theme === 'mono' ? MONO_COLORS : CLAUDE_COLORS,
+    colors: colors(),
     layout: {
       spacing: tuiConfig.spacing === 'comfortable' ? 1 : 0,
       banner: tuiConfig.banner === 'on',
@@ -382,8 +403,9 @@ function runInteractive(): void {
 
   function applyTuiConfig(patch: Partial<TuiConfig>): void {
     tuiConfig = saveTuiConfig(patch)
+    refreshTheme()
     renderer.update({
-      colors: tuiConfig.theme === 'mono' ? MONO_COLORS : CLAUDE_COLORS,
+      colors: colors(),
       layout: {
         spacing: tuiConfig.spacing === 'comfortable' ? 1 : 0,
         banner: tuiConfig.banner === 'on',
@@ -486,6 +508,7 @@ function runInteractive(): void {
       active = null
       set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
       set({ type: 'busy', busy: false })
+      if (tuiConfig.notify === 'on') process.stdout.write('\x07')
       if (!failed)
         set({
           type: 'system',
@@ -660,6 +683,8 @@ function runInteractive(): void {
     { key: 'prompt', label: '提示符' },
     { key: 'workingFormat', label: 'Working 文案' },
     { key: 'workedFormat', label: 'Worked 文案' },
+    { key: 'notify', label: '响铃' },
+    { key: 'themeFile', label: '主题文件' },
   ]
 
   function settingsModal(): void {
@@ -718,6 +743,12 @@ function runInteractive(): void {
 
     if (item.key === 'banner') {
       saveSetting({ banner: tuiConfig.banner === 'on' ? 'off' : 'on' })
+      settingsModal()
+      return
+    }
+
+    if (item.key === 'notify') {
+      saveSetting({ notify: tuiConfig.notify === 'on' ? 'off' : 'on' })
       settingsModal()
       return
     }
@@ -946,6 +977,12 @@ function runInteractive(): void {
 
     if (key.type === 'shift-tab') {
       void cycleMode()
+      return
+    }
+
+    if (key.type === 'ctrl') {
+      const command = tuiConfig.bindings[`ctrl-${key.key}`]
+      if (command !== undefined && !modalClose && approval === null) void submit(command)
       return
     }
 

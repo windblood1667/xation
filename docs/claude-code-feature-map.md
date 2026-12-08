@@ -82,11 +82,11 @@
 | 能力 | 本地证据 | 本项目状态 |
 |---|---|---|
 | 全屏 / 经典视图 | `tui` 设置、`/tui fullscreen` | 已有 |
-| 主题 | `theme`、`claudex-theme.json` | 部分：内置 claude / mono 两套 |
-| 键位自定义 | `keybindings.json`（上下文 + 动作） | 未做：键位固定 |
+| 主题 | `theme`、`claudex-theme.json` | 已做：内置两套 + 自定义主题文件 |
+| 键位自定义 | `keybindings.json`（上下文 + 动作） | 部分：支持 Ctrl 键到命令的映射，方向键等仍固定 |
 | 状态栏命令 | `statusLine.command` + `statusline.sh` | 部分：内置优先级状态栏，不支持外部命令 |
 | 提示动词 | `spinnerVerbs` | 部分：Working 文案可配 |
-| 通知 | `preferredNotifChannel` | 未做 |
+| 通知 | `preferredNotifChannel` | 已做：一轮结束响铃开关 |
 | 终端进度条 | `terminalProgressBarEnabled` | 未做 |
 | 语言 / 时间格式 | `language`、`timeFormat` | 未做 |
 | 欢迎页 | `cli.js` 的 `Welcome to Claude Code` + mascot | 已做：自有整屏欢迎页，不使用花形字符 |
@@ -97,7 +97,7 @@
 | 能力 | 本地证据 | 本项目状态 |
 |---|---|---|
 | 后台任务 / 进程守护 | `data/jobs`、`data/daemon` | 未做 |
-| Git worktree | `worktree.baseRef` | 未做 |
+| Git worktree | `worktree.baseRef` | 已做：工具 `worktree` 的 list / create / remove |
 | IDE 集成 | `data/ide` 锁文件、JetBrains / VS Code 探测 | 未做 |
 | 远程会话 / 设备桥 | `cli.js` 的 deviceBridge | 未做 |
 | 定时任务 | `cli.js` 的 scheduled run | 未做 |
@@ -121,12 +121,15 @@
 - 文件检查点：写入前保存旧内容，`/undo` 回退，按文件保留最近 20 份。
 - Hooks：四类事件，退出码 2 阻止，其余输出附加到结果。
 - 规则化权限：`permissions.json` 的 allow / ask / deny，规则优先于模式。
+- worktree：文件工具新增 list / create / remove。
+- 通知、主题文件、Ctrl 键位映射。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
 
-1. MCP 客户端
+1. MCP 客户端（需要先把工具契约改成异步，属于契约决策）
 2. 插件市场与安装/卸载
-3. 后台任务与 worktree
-4. 主题 / 键位外部配置
-5. 自动压缩与自动记忆
+3. 后台任务与进程守护
+4. LSP
+5. 成本统计（需要提供商价格数据）
+6. 自动压缩与自动记忆

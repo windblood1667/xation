@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import {
   DEFAULT_TUI_CONFIG,
   fillTemplate,
+  loadThemeFile,
   loadTuiConfig,
   parseTuiConfig,
   saveTuiConfig,
@@ -75,6 +76,49 @@ test('config.workedFormat.default: unknown keys do not break the config', () => 
   const { config, warning } = parseTuiConfig({ workedFormat: null, extra: true })
   assert.equal(config.workedFormat, DEFAULT_TUI_CONFIG.workedFormat)
   assert.ok(warning?.includes('workedFormat'))
+})
+
+test('config.notify.on: 一轮结束会响铃', () => {
+  const { config } = parseTuiConfig({ notify: 'on' })
+  assert.equal(config.notify, 'on')
+})
+
+test('config.notify.off: 默认不响铃', () => {
+  const { config } = parseTuiConfig({ notify: 'off' })
+  assert.equal(config.notify, 'off')
+})
+
+test('config.themeFile.custom: 读取十六进制颜色', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-theme-'))
+  const file = join(dir, 'theme.json')
+  writeFileSync(file, JSON.stringify({ accent: '#112233', dim: '2' }))
+
+  try {
+    const { config } = parseTuiConfig({ themeFile: file })
+    assert.equal(config.themeFile, file)
+    const theme = loadThemeFile(config.themeFile)
+    assert.equal(theme.colors?.accent, '38;2;17;34;51')
+    assert.equal(theme.colors?.dim, '2')
+    assert.equal(theme.warning, null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('config.themeFile.empty: 默认使用内置主题', () => {
+  const { config } = parseTuiConfig({})
+  assert.equal(config.themeFile, '')
+  assert.equal(loadThemeFile(config.themeFile).colors, null)
+})
+
+test('config.bindings.custom: 读取按键映射', () => {
+  const { config } = parseTuiConfig({ bindings: { 'ctrl-t': '/settings' } })
+  assert.deepEqual(config.bindings, { 'ctrl-t': '/settings' })
+})
+
+test('config.bindings.empty: 默认没有自定义键位', () => {
+  const { config } = parseTuiConfig({})
+  assert.deepEqual(config.bindings, {})
 })
 
 test('invalid JSON falls back to defaults and explains why', () => {

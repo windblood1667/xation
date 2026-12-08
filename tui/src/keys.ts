@@ -16,6 +16,7 @@ export type Key =
   | { readonly type: 'ctrl-l' }
   | { readonly type: 'ctrl-c' }
   | { readonly type: 'ctrl-d' }
+  | { readonly type: 'ctrl'; readonly key: string }
   | { readonly type: 'shift-tab' }
   | { readonly type: 'mouse'; readonly x: number; readonly y: number; readonly button: number }
   | { readonly type: 'escape' }
@@ -89,7 +90,11 @@ export function parseKeys(chunk: Buffer | string): Key[] {
         keys.push({ type: 'ctrl-l' })
         break
       default:
-        keys.push({ type: 'text', text: character })
+        if (character.charCodeAt(0) >= 1 && character.charCodeAt(0) <= 26) {
+          keys.push({ type: 'ctrl', key: String.fromCharCode(character.charCodeAt(0) + 96) })
+        } else {
+          keys.push({ type: 'text', text: character })
+        }
     }
 
     index += 1

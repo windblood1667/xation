@@ -9,7 +9,10 @@
     "banner": "on | off：空会话横幅",
     "prompt": "输入行提示符",
     "workingFormat": "回答中状态行模板（{time} {tokens}）",
-    "workedFormat": "一轮结束总结模板（{duration} {tokens}）"
+    "workedFormat": "一轮结束总结模板（{duration} {tokens}）",
+    "notify": "on | off：一轮结束后响铃",
+    "themeFile": "自定义主题 JSON 路径",
+    "bindings": "按键到命令的映射"
   },
   "requires": {
     "chat-loop": "^1.0.0",
