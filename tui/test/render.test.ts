@@ -451,7 +451,7 @@ test('tool card: 默认折叠，展开后显示完整输出', () => {
   renderer.render(state)
   let visible = stripControl(terminal.output())
   assert.ok(visible.includes('read'))
-  assert.ok(visible.includes('Ctrl+E 展开'))
+  assert.ok(visible.includes('Enter 展开'))
   assert.ok(!visible.includes('第二行'))
 
   const before = terminal.output().length
@@ -459,7 +459,7 @@ test('tool card: 默认折叠，展开后显示完整输出', () => {
   renderer.render(state)
   visible = stripControl(terminal.output().slice(before))
   assert.ok(visible.includes('第二行'))
-  assert.ok(visible.includes('Ctrl+E 收起'))
+  assert.ok(visible.includes('Enter 收起'))
 })
 
 test('transcript: 全屏显示历史消息并支持滚动', () => {  const terminal = fakeTerminal(50, 10)

@@ -60,6 +60,21 @@ test('思考流生成独立的 thinking 消息', () => {
   assert.equal(state.messages[0]?.done, true)
 })
 
+test('单卡片展开状态与焦点独立保存', () => {
+  let state = applyEvent(initialState('fullscreen'), {
+    type: 'tool',
+    title: 'read',
+    text: '内容',
+  })
+  const id = state.messages[0]?.id ?? ''
+  state = applyEvent(state, { type: 'card.toggle', id })
+  state = applyEvent(state, { type: 'focus.card', index: 0 })
+  assert.deepEqual(state.expandedCards, [id])
+  assert.equal(state.focusCard, 0)
+  state = applyEvent(state, { type: 'card.toggle', id })
+  assert.deepEqual(state.expandedCards, [])
+})
+
 test('工具消息保留标题，展开状态可切换', () => {  let state = applyEvent(initialState('fullscreen'), {
     type: 'tool',
     title: 'read',

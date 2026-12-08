@@ -296,7 +296,7 @@ export function createRenderer(
 
   function shortcutLine(state: ViewState, width: number): string {
     const left = state.busy ? 'Ctrl-C 中断' : 'Enter 发送 · /help 命令'
-    const right = 'Shift+Tab 模式 · /settings 设置'
+    const right = 'Shift+Tab 模式 · Ctrl+J/K 卡片 · /settings 设置'
     const gap = width - textWidth(left) - textWidth(right) - 1
 
     return ` ${theme.dim(left)}${' '.repeat(Math.max(1, gap))}${theme.dim(right)}`
@@ -445,12 +445,15 @@ export function createRenderer(
         }
 
         if (message.role === 'thinking') {
+          const focused = state.focusCard === index
+          const expanded = state.expandTools || state.expandedCards.includes(message.id)
+          const cardPrefix = focused ? theme.accent('> ') : prefix
           const lines = message.text.split('\n').length
-          if (!state.expandTools) {
-            body.push(`${prefix}${theme.dim(`思考 · ${lines} 行 · Ctrl+E 展开`)}`)
+          if (!expanded) {
+            body.push(`${cardPrefix}${theme.dim(`思考 · ${lines} 行 · Enter 展开`)}`)
             return
           }
-          body.push(`${prefix}${theme.dim('思考 · Ctrl+E 收起')}`)
+          body.push(`${cardPrefix}${theme.dim('思考 · Enter 收起')}`)
           for (const line of message.text.split('\n')) {
             body.push(`  ${theme.dim(truncate(line, Math.max(4, width - 2)))}`)
           }
@@ -458,15 +461,18 @@ export function createRenderer(
         }
 
         if (message.role === 'tool') {
+          const focused = state.focusCard === index
+          const expanded = state.expandTools || state.expandedCards.includes(message.id)
+          const cardPrefix = focused ? theme.accent('> ') : prefix
           const title = message.title ?? '工具'
           const detail = message.text
-          if (!state.expandTools) {
+          if (!expanded) {
             const lines = detail.split('\n').length
-            body.push(`${prefix}${theme.bold(title)}${theme.dim(` · ${lines} 行 · Ctrl+E 展开`)}`)
+            body.push(`${cardPrefix}${theme.bold(title)}${theme.dim(` · ${lines} 行 · Enter 展开`)}`)
             return
           }
 
-          body.push(`${prefix}${theme.bold(title)}${theme.dim(' · Ctrl+E 收起')}`)
+          body.push(`${cardPrefix}${theme.bold(title)}${theme.dim(' · Enter 收起')}`)
           for (const line of detail.split('\n')) {
             body.push(`  ${theme.dim(truncate(line, Math.max(4, width - 2)))}`)
           }

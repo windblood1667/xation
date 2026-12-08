@@ -1119,6 +1119,41 @@ function runInteractive(): void {
 
     if (
       key.type === 'ctrl' &&
+      (key.key === 'j' || key.key === 'k') &&
+      state.setup === null &&
+      !settingsOpen
+    ) {
+      const cards = state.messages
+        .map((message, index) => ({ message, index }))
+        .filter((entry) => entry.message.role === 'tool' || entry.message.role === 'thinking')
+      if (cards.length > 0) {
+        const current = cards.findIndex((entry) => entry.index === state.focusCard)
+        const step = key.key === 'j' ? 1 : -1
+        const next = (current + step + cards.length) % cards.length
+        set({ type: 'focus.card', index: cards[next]?.index ?? -1 })
+      }
+      return
+    }
+
+    if (key.type === 'escape' && state.focusCard >= 0) {
+      set({ type: 'focus.card', index: -1 })
+      return
+    }
+
+    if (key.type === 'text' && state.focusCard >= 0) {
+      set({ type: 'focus.card', index: -1 })
+    }
+
+    if (key.type === 'enter' && state.focusCard >= 0) {
+      const focused = state.messages[state.focusCard]
+      if (focused !== undefined && (focused.role === 'tool' || focused.role === 'thinking')) {
+        set({ type: 'card.toggle', id: focused.id })
+      }
+      return
+    }
+
+    if (
+      key.type === 'ctrl' &&
       key.key === 'o' &&
       state.setup === null &&
       !settingsOpen &&

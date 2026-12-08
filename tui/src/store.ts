@@ -65,6 +65,8 @@ export interface ViewState {
   readonly transcript: boolean
   readonly transcriptScroll: number
   readonly expandTools: boolean
+  readonly focusCard: number
+  readonly expandedCards: readonly string[]
 }
 
 export type ViewEvent =
@@ -98,6 +100,8 @@ export type ViewEvent =
   | { readonly type: 'transcript'; readonly open: boolean }
   | { readonly type: 'transcript.scroll'; readonly scroll: number }
   | { readonly type: 'expand.tools'; readonly expanded: boolean }
+  | { readonly type: 'focus.card'; readonly index: number }
+  | { readonly type: 'card.toggle'; readonly id: string }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -120,6 +124,8 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     transcript: false,
     transcriptScroll: 0,
     expandTools: false,
+    focusCard: -1,
+    expandedCards: [],
   }
 }
 
@@ -154,6 +160,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return {
         ...state,
         notice: null,
+        focusCard: -1,
         messages: [
           ...state.messages,
           { id: `user-${state.messages.length}`, role: 'user', text: event.text, done: true },
@@ -231,5 +238,14 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, transcriptScroll: Math.max(0, event.scroll) }
     case 'expand.tools':
       return { ...state, expandTools: event.expanded }
+    case 'focus.card':
+      return { ...state, focusCard: Math.min(Math.max(-1, event.index), state.messages.length - 1) }
+    case 'card.toggle':
+      return {
+        ...state,
+        expandedCards: state.expandedCards.includes(event.id)
+          ? state.expandedCards.filter((id) => id !== event.id)
+          : [...state.expandedCards, event.id],
+      }
   }
 }

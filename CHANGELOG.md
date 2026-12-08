@@ -34,6 +34,7 @@
 - 后台任务：独立 `job-runner` 插件，支持启动、列表、日志、停止进程
 - 界面：助手消息 Markdown 渲染、OSC 8 可点击链接、工具卡片默认折叠、Ctrl+E 展开
 - 思考流：chat-model 契约新增 thinking 块；OpenAI 兼容与 Anthropic 都回报，终端显示为可展开卡片
+- 卡片焦点：Ctrl+J/K 在工具/思考卡片间移动，Enter 只展开当前卡片，Ctrl+E 全部展开
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
 - 界面标记统一用 `> - · /` 等通用字符，不再依赖特殊符号字体
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看
