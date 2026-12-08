@@ -176,10 +176,49 @@ function interpretEvent(event: string): InterpretedEvent {
   }
 }
 
-function requestBody(request: ModelRequest, model: string): string {
+function wireMessages(
+  messages: ModelRequest['messages'],
+  reasoning: string | null,
+): readonly Record<string, unknown>[] {
+  let lastToolCall = -1
+  messages.forEach((message, index) => {
+    if (message.role === 'assistant' && (message.toolCalls?.length ?? 0) > 0) lastToolCall = index
+  })
+
+  return messages.map((message, index) => {
+    if (message.role === 'tool') {
+      return {
+        role: 'tool',
+        content: message.content,
+        tool_call_id: message.toolCallId ?? '',
+      }
+    }
+
+    if (message.role === 'assistant' && message.toolCalls !== undefined && message.toolCalls.length > 0) {
+      return {
+        role: 'assistant',
+        content: message.content,
+        ...(reasoning === null ? {} : { reasoning_content: index === lastToolCall ? reasoning : '' }),
+        tool_calls: message.toolCalls.map((call) => ({
+          id: call.id,
+          type: 'function',
+          function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
+        })),
+      }
+    }
+
+    return { role: message.role, content: message.content }
+  })
+}
+
+function requestBody(
+  request: ModelRequest,
+  model: string,
+  reasoning: string | null,
+): string {
   return JSON.stringify({
     model,
-    messages: request.messages,
+    messages: wireMessages(request.messages, reasoning),
     stream: true,
     stream_options: { include_usage: true },
     ...(request.effort === undefined ? {} : { reasoning_effort: request.effort }),
@@ -203,6 +242,8 @@ export function createModel(options: ModelOptions): ChatModel {
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 60_000
   const url = `${options.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  let withReasoning = false
+  let lastThinking = ''
 
   async function* stream(
     request: ModelRequest,
@@ -219,21 +260,40 @@ export function createModel(options: ModelOptions): ChatModel {
     const timer = setTimeout(() => controller.abort(), timeoutMs)
 
     try {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${options.apiKey}`,
-        },
-        body: requestBody(request, options.model),
-        signal: controller.signal,
-      })
+      const hasToolCalls = request.messages.some(
+        (message) => message.role === 'assistant' && (message.toolCalls?.length ?? 0) > 0,
+      )
+
+      const send = (reasoning: boolean): Promise<Response> =>
+        fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${options.apiKey}`,
+          },
+          body: requestBody(request, options.model, reasoning ? lastThinking : null),
+          signal: controller.signal,
+        })
+
+      let response = await send(withReasoning)
 
       if (!response.ok) {
         const body = await response.text()
-        throw new ModelRequestError(
-          `请求失败（${response.status}）：${extractError(body)}。下一步：检查密钥、地址与模型名后重试。`,
-        )
+        const retryable = !withReasoning && hasToolCalls && /reasoning_content/i.test(body)
+        if (!retryable) {
+          throw new ModelRequestError(
+            `请求失败（${response.status}）：${extractError(body)}。下一步：检查密钥、地址与模型名后重试。`,
+          )
+        }
+
+        withReasoning = true
+        response = await send(true)
+        if (!response.ok) {
+          const retryBody = await response.text()
+          throw new ModelRequestError(
+            `请求失败（${response.status}）：${extractError(retryBody)}。下一步：检查密钥、地址与模型名后重试。`,
+          )
+        }
       }
 
       if (response.body === null) {
@@ -259,7 +319,11 @@ export function createModel(options: ModelOptions): ChatModel {
           }
           if (interpreted.usage !== null) usageRef = interpreted.usage
           if (interpreted.text !== undefined) texts.push(interpreted.text)
-          if (interpreted.thinking !== undefined) thinkingTexts.push(interpreted.thinking)
+          if (interpreted.thinking !== undefined) {
+            withReasoning = true
+            lastThinking += interpreted.thinking
+            thinkingTexts.push(interpreted.thinking)
+          }
           if (interpreted.truncated) truncated = true
 
           for (const delta of interpreted.toolDeltas) {

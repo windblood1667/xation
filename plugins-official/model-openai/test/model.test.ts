@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
-import type { ModelChunk } from '../types.ts'
+import type { ChatMessage, ModelChunk } from '../types.ts'
 
 const encoder = new TextEncoder()
 
@@ -259,4 +259,98 @@ test('解析工具调用，并把分片参数拼起来', async () => {
 
   assert.deepEqual(call?.call, { id: 'c1', name: 'read', args: { path: 'a.txt' } })
   assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'tool_calls' })
+})
+
+test('把工具调用与结果转换成 OpenAI 线上格式', async () => {
+  let captured: Record<string, unknown> = {}
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    captured = JSON.parse(String(init?.body)) as Record<string, unknown>
+    return responseFrom([bytes('data: [DONE]\n\n')])
+  }
+  const model = createModel({ ...options, fetchImpl })
+
+  const messages: ChatMessage[] = [
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'read', args: { path: 'a.txt' } }] },
+    { role: 'tool', content: 'ok', toolCallId: 'c1', toolName: 'read' },
+  ]
+
+  for await (const _chunk of model.stream({ messages }, { signal: new AbortController().signal })) {
+    // 只检查请求体，不需要处理响应
+  }
+
+  const sent = captured['messages'] as Array<Record<string, unknown>>
+  assert.deepEqual(sent[1]?.['tool_calls'], [
+    { id: 'c1', type: 'function', function: { name: 'read', arguments: '{"path":"a.txt"}' } },
+  ])
+  assert.equal(sent[1]?.['toolCalls'], undefined)
+  assert.equal(sent[2]?.['tool_call_id'], 'c1')
+  assert.equal(sent[2]?.['toolCallId'], undefined)
+})
+
+test('思考模式要求回传 reasoning_content 时自动重试一次', async () => {
+  const bodies: string[] = []
+  let calls = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    bodies.push(String(init?.body))
+    calls += 1
+    if (calls === 1) {
+      return new Response(
+        JSON.stringify({ error: { message: 'The reasoning_content must be passed back to the API.' } }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return responseFrom([bytes('data: [DONE]\n\n')])
+  }
+
+  const model = createModel({ ...options, fetchImpl })
+  const messages: ChatMessage[] = [
+    { role: 'user', content: '列出目录' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'list', args: {} }] },
+    { role: 'tool', content: '["a.txt"]', toolCallId: 'c1', toolName: 'list' },
+  ]
+
+  for await (const _chunk of model.stream({ messages }, { signal: new AbortController().signal })) {
+    // 只验证重试后的请求体
+  }
+
+  assert.equal(calls, 2)
+  const retry = JSON.parse(bodies[1] ?? '{}') as { messages?: Array<Record<string, unknown>> }
+  assert.equal(retry.messages?.[1]?.['reasoning_content'], '')
+})
+
+test('流里出现思考后，下一轮主动带上 reasoning_content', async () => {
+  const bodies: string[] = []
+  let calls = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    bodies.push(String(init?.body))
+    calls += 1
+    if (calls === 1) {
+      return responseFrom([
+        bytes('data: {"choices":[{"delta":{"reasoning_content":"想一想"}}]}\n\n'),
+        bytes('data: [DONE]\n\n'),
+      ])
+    }
+    return responseFrom([bytes('data: [DONE]\n\n')])
+  }
+
+  const model = createModel({ ...options, fetchImpl })
+  for await (const _chunk of model.stream(
+    { messages: [{ role: 'user', content: 'hi' }] },
+    { signal: new AbortController().signal },
+  )) {
+    // 先触发一次带思考的响应
+  }
+
+  const messages: ChatMessage[] = [
+    { role: 'user', content: '列出目录' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'list', args: {} }] },
+    { role: 'tool', content: '["a.txt"]', toolCallId: 'c1', toolName: 'list' },
+  ]
+  for await (const _chunk of model.stream({ messages }, { signal: new AbortController().signal })) {
+    // 检查第二轮请求体
+  }
+
+  const second = JSON.parse(bodies[1] ?? '{}') as { messages?: Array<Record<string, unknown>> }
+  assert.equal(second.messages?.[1]?.['reasoning_content'], '想一想')
 })
