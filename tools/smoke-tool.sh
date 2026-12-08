@@ -15,7 +15,7 @@ trap 'rm -f "$BIN"; rm -rf "$WORK"' EXIT
 
 ASSEMBLY="$WORK/assembly"
 mkdir -p "$ASSEMBLY"
-for plugin in model-echo policy-basic session-jsonl settings-file intro events diagnostics loop-basic channel-terminal; do
+for plugin in model-echo policy-basic session-jsonl settings-file intro events diagnostics loop-basic job-runner channel-terminal; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 ln -s "$ROOT/plugins-official/tool-cmd" "$ASSEMBLY/tool-cmd"

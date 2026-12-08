@@ -16,7 +16,7 @@
 | 历史输入 | `data/history.jsonl` | 已做：持久到 `~/.xation/history.jsonl`，`/history` 搜索 |
 | 计划文件 | `data/plans/*.md` | 部分：手动 `/outline save/list/show/delete`，还没有 plan 模式自动落盘 |
 | 文件检查点 | `data/file-history`、`fileCheckpointingEnabled` | 已做：写入前存旧内容，`/undo` 回退，每文件保留 20 份 |
-| 后台任务 | `data/jobs/*`、`data/daemon` | 未做 |
+| 后台任务 | `data/jobs/*`、`data/daemon` | 部分：独立插件管理进程任务（启动/日志/停止），没有守护与持久化 |
 | 会话成本 / 用量 | `.claude.json` 的 `lastCost`、token 字段、`stats-cache.json` | 已做：真实 token + 可配置单价估算，`/cost` 查看；没有统计缓存 |
 | 会话环境 | `data/session-env` | 未做 |
 | 转录模式 / 搜索 | `keybindings.json` 的 `app:toggleTranscript`、`history:search` | 已做：`Ctrl+O` / `/transcript` 全屏浏览；搜索走 `/history` |
@@ -132,13 +132,14 @@
 - 异步工具契约 + MCP stdio 客户端。
 - LSP：诊断、跳转定义、悬停。
 - 插件市场：本地目录 / git 安装，显式信任。
+- 后台任务：独立监督插件，进程级启动 / 日志 / 停止。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
 
-1. 后台任务独立监督插件
-2. 沙箱（Windows / macOS / Linux）
-3. 插件市场的 npm 安装与签名索引
-4. MCP 的 HTTP/SSE 与 OAuth
-5. LSP 的重命名 / 引用
+1. 沙箱（Windows / macOS / Linux）
+2. 插件市场的 npm 安装与签名索引
+3. MCP 的 HTTP/SSE 与 OAuth
+4. LSP 的重命名 / 引用
+5. 后台任务的守护与持久化
 6. 自动压缩改为模型总结

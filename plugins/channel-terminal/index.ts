@@ -85,6 +85,7 @@ let setup: Client
 let diagnostics: Client
 let settings: Client
 let model: Client
+let jobs: Client
 let mode = 'unknown'
 let modes: string[] = []
 let effort: 'low' | 'medium' | 'high' | null = null
@@ -99,6 +100,7 @@ const runtime = await serve({
   requires: {
     'chat-loop': '^1.0.0',
     'chat-model': '^1.1.0',
+    jobs: '^1.0.0',
     tool: '^1.1.0',
     policy: '^1.0.0',
     host: '^1.0.0',
@@ -117,6 +119,7 @@ setup = runtime.client('setup')
 settings = runtime.client('settings')
 diagnostics = runtime.client('diagnostics')
 model = runtime.client('chat-model')
+jobs = runtime.client('jobs')
 mode = String(await policy.call('getMode', {}))
 try {
   const listed = (await policy.call('modes', {})) as string[]
@@ -243,7 +246,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /market [list|install|remove]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /market [list|install|remove]  /job [list|start|logs|stop]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -365,6 +368,44 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       }
 
       return `未知市场操作：${action}。下一步：list / install / remove`
+    }
+
+    case '/job': {
+      const action = rest.split(/\s+/)[0] ?? 'list'
+      const remainder = rest.slice(action.length).trim()
+
+      if (rest.length === 0 || action === 'list') {
+        const running = (await jobs.call('list', {})) as Array<{
+          id: string
+          command: string
+          status: string
+        }>
+        return running.length === 0
+          ? '没有后台任务'
+          : running.map((job) => `${job.id}  ${job.status}  ${job.command}`).join('\n')
+      }
+
+      if (action === 'start') {
+        if (remainder.length === 0) return '用法：/job start <命令>'
+        const started = (await jobs.call('start', { command: remainder })) as { id: string }
+        return `已启动 ${started.id}`
+      }
+
+      if (action === 'logs') {
+        if (remainder.length === 0) return '用法：/job logs <id>'
+        const output = (await jobs.call('logs', { id: remainder })) as {
+          stdout: string
+          stderr: string
+        }
+        return [`stdout：\n${output.stdout || '（空）'}`, `stderr：\n${output.stderr || '（空）'}`].join('\n')
+      }
+
+      if (action === 'stop') {
+        if (remainder.length === 0) return '用法：/job stop <id>'
+        return (await jobs.call('stop', { id: remainder })) ? `已停止 ${remainder}` : `${remainder} 已经结束`
+      }
+
+      return `未知后台操作：${action}。下一步：list / start / logs / stop`
     }
 
     case '/trust': {

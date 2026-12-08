@@ -30,7 +30,7 @@ assemble() {
   target=$1
   shift
   mkdir -p "$target"
-  for plugin in policy-basic session-jsonl settings-file intro events diagnostics tool-fs loop-basic channel-terminal; do
+  for plugin in policy-basic session-jsonl settings-file intro events diagnostics tool-fs loop-basic job-runner channel-terminal; do
     ln -s "$ROOT/plugins/$plugin" "$target/$plugin"
   done
 }

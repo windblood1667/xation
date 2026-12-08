@@ -26,7 +26,7 @@ trap cleanup EXIT
 
 ASSEMBLY="$WORK/assembly"
 mkdir -p "$ASSEMBLY"
-for plugin in policy-basic session-jsonl settings-file intro events diagnostics tool-fs loop-basic channel-terminal; do
+for plugin in policy-basic session-jsonl settings-file intro events diagnostics tool-fs loop-basic job-runner channel-terminal; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 ln -s "$ROOT/plugins-official/model-openai" "$ASSEMBLY/model-openai"
