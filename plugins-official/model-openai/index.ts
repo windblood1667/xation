@@ -52,6 +52,7 @@ const runtime = await serve({
       const options = await currentOptions()
       yield* createModel(options).stream(payload as ModelRequest, { signal: context.signal })
     },
+    describe: async () => ({ model: (await currentOptions()).model }),
   },
 })
 

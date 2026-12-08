@@ -73,3 +73,8 @@ test('契约一致性：工具调用以 done:tool_calls 收尾', async () => {
   assert.notEqual(usageOf(chunks), null)
   assertEndsWithDone(chunks, 'tool_calls')
 })
+
+test('契约一致性：describe 返回当前模型名', () => {
+  const model = createModel({ baseUrl: 'http://example.test/v1', apiKey: 'k', model: 'test-model' })
+  assert.deepEqual(model.describe?.(), { model: 'test-model' })
+})

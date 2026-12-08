@@ -448,5 +448,5 @@ export function createModel(options: ModelOptions): ChatModel {
     }
   }
 
-  return { stream }
+  return { stream, describe: () => ({ model: options.model }) }
 }

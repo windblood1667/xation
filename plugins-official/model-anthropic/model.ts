@@ -356,5 +356,5 @@ export function createModel(options: AnthropicOptions): ChatModel {
     }
   }
 
-  return { stream }
+  return { stream, describe: () => ({ model: options.model }) }
 }
