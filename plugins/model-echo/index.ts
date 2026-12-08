@@ -45,7 +45,8 @@ await serve({
       const content = last?.content ?? ''
 
       if (content.trim() === '记得多少') {
-        const answer = `我记得 ${request.messages.length} 条。`
+        const conversations = request.messages.filter((message) => message.role !== 'system')
+        const answer = `我记得 ${conversations.length} 条。`
         yield { type: 'text', text: answer }
         yield usage(requestText, answer)
         yield { type: 'done', reason: 'stop' }

@@ -16,6 +16,7 @@ import {
 } from './extensions.ts'
 import { compactMessages, compactionOptions } from './compaction.ts'
 import { loadHooks, runHooks } from './hooks.ts'
+import { buildSystemPrompt, workspaceDir } from './system.ts'
 
 export interface TurnPayload {
   readonly text: string
@@ -191,6 +192,27 @@ export function createTurn(
           ]),
     ]
 
+    let modelName = '未知模型'
+    try {
+      const info = (await model.call('describe', {})) as { model?: unknown } | null
+      if (info !== null && typeof info.model === 'string' && info.model.length > 0) {
+        modelName = info.model
+      }
+    } catch {
+      // 旧模型插件没有 describe；系统提示里用通用名称，不影响对话
+    }
+
+    const systemText = [
+      buildSystemPrompt({
+        cwd: workspaceDir(),
+        model: modelName,
+        tools: descriptors.map(({ name, description }) => ({ name, description })),
+      }),
+      memory,
+    ]
+      .filter((part) => part.length > 0)
+      .join('\n\n')
+
     for (let step = 0; step < MAX_STEPS; step += 1) {
       const calls: ToolCall[] = []
       let answer = ''
@@ -205,9 +227,9 @@ export function createTurn(
       }
 
       const requestMessages =
-        memory.length === 0
+        systemText.length === 0
           ? compacted.messages
-          : [{ role: 'system', content: memory }, ...compacted.messages]
+          : [{ role: 'system', content: systemText }, ...compacted.messages]
 
       const stream = model.stream(
         'stream',

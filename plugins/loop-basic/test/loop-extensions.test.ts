@@ -90,7 +90,7 @@ function turnWith(model: Client) {
 test('子代理使用独立上下文，结果回到主循环', async () => {
   const seen: ModelRequest[] = []
   const model = fakeModel((request) => {
-    if (request.messages.length === 2 && request.messages[0]?.role === 'system') {
+    if ((request.tools?.length ?? 0) === 0) {
       return [{ type: 'text', text: '子答案' }, { type: 'done', reason: 'stop' }]
     }
     if (request.messages.some((message) => message.role === 'tool')) {
@@ -109,7 +109,7 @@ test('子代理使用独立上下文，结果回到主循环', async () => {
     turnWith(model)({ text: '委托' }, { signal: new AbortController().signal }),
   )
 
-  const subRequest = seen.find((request) => request.messages[0]?.role === 'system')
+  const subRequest = seen.find((request) => (request.tools?.length ?? 0) === 0)
   assert.deepEqual(subRequest?.tools, [])
   assert.equal(subRequest?.messages.at(-1)?.content, '查一件事')
 
@@ -188,7 +188,7 @@ test('项目约定以 system 消息进入模型请求，但不算对话记录', 
     await collect(turnWith(model)({ text: '你好' }, { signal: new AbortController().signal }))
 
     assert.equal(seen[0]?.messages[0]?.role, 'system')
-    assert.equal(seen[0]?.messages[0]?.content, '项目约定：先写测试。')
+    assert.match(String(seen[0]?.messages[0]?.content), /项目约定：先写测试/)
     assert.equal(seen[0]?.messages.at(-1)?.content, '你好')
   } finally {
     delete process.env['XATION_MEMORY_FILE']
@@ -220,6 +220,28 @@ test('自动记忆：旧记忆进入上下文，本轮摘要写回文件', async
     delete process.env['XATION_MEMORY_FILE']
     delete process.env['XATION_AUTO_MEMORY']
     delete process.env['XATION_AUTO_MEMORY_FILE']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('系统提示使用工作目录、模型名与可用工具', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-workspace-'))
+  process.env['XATION_WORKSPACE'] = dir
+
+  try {
+    const seen: ModelRequest[] = []
+    const model = fakeModel(() => [{ type: 'done', reason: 'stop' }], seen)
+
+    await collect(turnWith(model)({ text: '你好' }, { signal: new AbortController().signal }))
+
+    const system = String(seen[0]?.messages[0]?.content)
+    assert.equal(seen[0]?.messages[0]?.role, 'system')
+    assert.ok(system.includes(dir))
+    assert.match(system, /Xation/)
+    assert.match(system, /未知模型/)
+    assert.match(system, /- agent：/)
+  } finally {
+    delete process.env['XATION_WORKSPACE']
     rmSync(dir, { recursive: true, force: true })
   }
 })

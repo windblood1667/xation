@@ -42,7 +42,14 @@ for (const [name, source] of sources) {
   const manifest = JSON.parse(fs.readFileSync(path.join(source, 'manifest.json'), 'utf8'))
   manifest.main = 'index.mjs'
   fs.writeFileSync(path.join(target, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+
+  if (name === 'loop-basic') {
+    fs.copyFileSync(path.join(source, 'system.default.md'), path.join(target, 'system.default.md'))
+  }
 }
+
+const loop = path.join(root, 'plugins', 'loop-basic')
+fs.copyFileSync(path.join(loop, 'system.default.md'), path.join(home, 'system.md'))
 
 const channel = path.join(root, 'plugins', 'channel-terminal')
 fs.copyFileSync(path.join(channel, 'tui.json'), path.join(home, 'tui.json'))

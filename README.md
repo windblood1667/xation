@@ -78,6 +78,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **子代理**：模型可以调用内置 `agent` 工具，把独立任务交给隔离子对话；子对话不带工具，不写主会话记录。
 - **技能**：在 `~/.xation/skills/<名字>/SKILL.md` 或项目内 `.xation/skills/<名字>/SKILL.md` 放说明，模型按需通过 `skill` 工具加载正文。
 - **自定义命令**：在 `~/.xation/commands/*.md` 或项目内 `.xation/commands/*.md` 放 markdown；`$ARGUMENTS` 会被替换，未知斜杠命令会当作普通输入交给模型。
+- **系统提示**：默认告诉模型它是 Xation 的终端助手，并带上当前工作目录、调用模型名和可用工具。可在 `~/.xation/system.md` 或项目内 `.xation/system.md` 改写，项目优先；支持 `{{cwd}}`、`{{model}}`、`{{tools}}` 占位符。`XATION_SYSTEM_FILE` 可指向别的文件，`.json` 文件读取 `prompt` 字段。删掉占位符就能让提示保持固定。
 - **项目约定**：项目根目录的 `XATION.md` 会作为 system 消息进入模型，不写进会话记录；也可用 `XATION_MEMORY_FILE` 指定别的文件。
 - **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退；`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
