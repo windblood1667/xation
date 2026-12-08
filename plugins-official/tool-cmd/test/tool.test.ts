@@ -5,6 +5,13 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createCommandTool } from '../tool.ts'
+import type { Tools } from '../../../contracts/tool/types.ts'
+
+function call(tools: Tools, input: Parameters<Tools['call']>[0]): string {
+  const result = tools.call(input)
+  if (typeof result !== 'string') throw new Error('测试期待同步结果')
+  return result
+}
 
 function workspace(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-cmd-'))
@@ -18,19 +25,19 @@ test('允许列表内的命令能跑', () => {
 
   if (process.platform === 'win32') {
     assert.match(
-      tool.call({ name: 'run', args: { command: 'git', args: ['--version'] } }),
+      call(tool, { name: 'run', args: { command: 'git', args: ['--version'] } }),
       /git version/,
     )
     return
   }
 
-  assert.equal(tool.call({ name: 'run', args: { command: 'pwd' } }).trim(), root)
-  assert.equal(tool.call({ name: 'run', args: { command: 'cat', args: ['hello.txt'] } }), '你好')
+  assert.equal(call(tool, { name: 'run', args: { command: 'pwd' } }).trim(), root)
+  assert.equal(call(tool, { name: 'run', args: { command: 'cat', args: ['hello.txt'] } }), '你好')
 })
 
 test('命令不在允许列表就被拒绝', () => {
   const tool = createCommandTool(workspace())
-  assert.throws(() => tool.call({ name: 'run', args: { command: 'rm' } }), /允许列表/)
+  assert.throws(() => call(tool, { name: 'run', args: { command: 'rm' } }), /允许列表/)
 })
 
 test('绝对路径与 .. 被拒绝', () => {
@@ -39,11 +46,11 @@ test('绝对路径与 .. 被拒绝', () => {
   const prefix = process.platform === 'win32' ? ['status'] : []
 
   assert.throws(
-    () => tool.call({ name: 'run', args: { command, args: [...prefix, '/etc/passwd'] } }),
+    () => call(tool, { name: 'run', args: { command, args: [...prefix, '/etc/passwd'] } }),
     /越界/,
   )
   assert.throws(
-    () => tool.call({ name: 'run', args: { command, args: [...prefix, '../secret'] } }),
+    () => call(tool, { name: 'run', args: { command, args: [...prefix, '../secret'] } }),
     /越界/,
   )
 })
@@ -51,7 +58,7 @@ test('绝对路径与 .. 被拒绝', () => {
 test('git 的写子命令被拒绝', () => {
   const tool = createCommandTool(workspace())
   assert.throws(
-    () => tool.call({ name: 'run', args: { command: 'git', args: ['push'] } }),
+    () => call(tool, { name: 'run', args: { command: 'git', args: ['push'] } }),
     /不在允许列表/,
   )
 })

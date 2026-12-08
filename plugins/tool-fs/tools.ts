@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
+import type { McpBridge } from './mcp.ts'
+
 const MAX_READ_BYTES = 200_000
 const CHECKPOINT_KEEP = 20
 
@@ -14,6 +16,7 @@ export type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types
 export interface CheckpointOptions {
   readonly enabled?: boolean
   readonly directory?: string
+  readonly mcp?: McpBridge
 }
 
 interface Checkpoint {
@@ -149,6 +152,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
   return {
     list() {
       return [
+        ...(options.mcp?.tools ?? []),
         {
           name: 'read',
           kind: 'read',
@@ -290,6 +294,9 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         }
 
         default:
+          if (call.name.startsWith('mcp__') && options.mcp !== undefined) {
+            return options.mcp.call(call.name, call.args)
+          }
           throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
       }
     },

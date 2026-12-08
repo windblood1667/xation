@@ -18,11 +18,11 @@ export function runToolConformance(name: string, create: () => Tools): void {
     }
   })
 
-  test(`${name}：未知工具报错并点名，给出下一步`, () => {
+  test(`${name}：未知工具报错并点名，给出下一步`, async () => {
     const tools = create()
 
-    assert.throws(
-      () => tools.call({ name: 'definitely-not-a-tool', args: {} }),
+    await assert.rejects(
+      async () => tools.call({ name: 'definitely-not-a-tool', args: {} }),
       (error: unknown) =>
         error instanceof Error &&
         error.message.includes('definitely-not-a-tool') &&

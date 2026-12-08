@@ -14,5 +14,5 @@ export interface ToolCall {
 
 export interface Tools {
   list(): readonly ToolDescriptor[]
-  call(call: ToolCall): string
+  call(call: ToolCall): string | Promise<string>
 }

@@ -10,7 +10,7 @@ const runtime = await serve({
   provides: { 'chat-loop': '1.0.0' },
   requires: {
     'chat-model': '^1.1.0',
-    tool: '^1.0.0',
+    tool: '^1.1.0',
     policy: '^1.0.0',
     session: '^1.0.0',
     events: '^1.0.0',

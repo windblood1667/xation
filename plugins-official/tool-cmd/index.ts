@@ -7,7 +7,7 @@ const tool = createCommandTool(process.env['XATION_WORKSPACE'] ?? process.cwd())
 await serve({
   name: 'tool-cmd',
   version: '0.0.1',
-  provides: { tool: '1.0.0' },
+  provides: { tool: '1.1.0' },
   methods: {
     list: () => tool.list(),
     call: (payload) => tool.call(payload as ToolCall),

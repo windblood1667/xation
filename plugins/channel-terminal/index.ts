@@ -98,7 +98,7 @@ const runtime = await serve({
   requires: {
     'chat-loop': '^1.0.0',
     'chat-model': '^1.1.0',
-    tool: '^1.0.0',
+    tool: '^1.1.0',
     policy: '^1.0.0',
     host: '^1.0.0',
     setup: '^1.0.0',

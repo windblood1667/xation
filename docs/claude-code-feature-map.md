@@ -51,8 +51,8 @@
 | 技能 | 插件市场内的 `skills/*/SKILL.md` | 已做：读取 `~/.xation/skills` 与 `./.xation/skills`，模型通过 `skill` 工具加载 |
 | 自定义斜杠命令 | `cli.js` 的 skill / command 展开 | 已做：读取 `commands/*.md`，支持 `$ARGUMENTS` |
 | Hooks | `cli.js` 的 `UserPromptSubmit`、`plugin hooks.json` | 已做：提示提交 / 工具前后 / 结束，退出码 2 阻止 |
-| MCP 服务 | `.claude.json` 的 `mcpServers`、`mcpContextUris` | 未做：需要 MCP 客户端与进程管理 |
-| LSP 集成 | `pluginUsageLspGraceAppliedIds`、`lspRecommendationIgnoredCount` | 未做 |
+| MCP 服务 | `.claude.json` 的 `mcpServers`、`mcpContextUris` | 已做：stdio 服务器、工具发现与调用；HTTP/SSE 与 OAuth 未做 |
+| LSP 集成 | `pluginUsageLspGraceAppliedIds`、`lspRecommendationIgnoredCount` | 未做：异步工具契约已就绪，还缺语言服务器接入 |
 | 项目约定文件 | `CLAUDE.md`、`hasClaudeMdExternalIncludesApproved` | 已做：读取 `XATION.md`，作为 system 消息进入模型 |
 | 输出风格 | `cli.js` 的 output style | 未做 |
 
@@ -129,13 +129,14 @@
 - 目录信任与计划文件：整屏确认、`/outline` 管理。
 - 全屏转录浏览：`Ctrl+O` / `/transcript`。
 - 成本统计：真实 token + 可配置单价，`/cost`。
+- 异步工具契约 + MCP stdio 客户端。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
 
-1. MCP 客户端（需要先把工具契约改成异步，属于契约决策）
-2. 插件市场与安装/卸载
-3. 后台任务与进程守护
-4. LSP
-5. 成本统计（需要提供商价格数据）
-6. 历史搜索与计划文件
+1. LSP（异步工具契约已就绪，接语言服务器）
+2. 插件市场与安装/卸载（本地导入 + git/npm 显式信任）
+3. 后台任务独立监督插件
+4. 沙箱（Windows / macOS / Linux）
+5. MCP 的 HTTP/SSE 与 OAuth
+6. 自动压缩改为模型总结

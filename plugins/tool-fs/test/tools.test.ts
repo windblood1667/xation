@@ -6,6 +6,13 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import { createTools } from '../tools.ts'
+import type { Tools } from '../tools.ts'
+
+function call(tools: Tools, input: Parameters<Tools['call']>[0]): string {
+  const result = tools.call(input)
+  if (typeof result !== 'string') throw new Error('测试期待同步结果')
+  return result
+}
 
 // Windows 的临时目录不记录所有者，git 会拒绝操作；只影响本测试进程
 process.env['GIT_CONFIG_COUNT'] = '1'
@@ -21,21 +28,21 @@ function workspace(): string {
 
 test('读取工作目录内的文件', () => {
   const tools = createTools(workspace())
-  assert.equal(tools.call({ name: 'read', args: { path: 'hello.txt' } }), '你好')
+  assert.equal(call(tools, { name: 'read', args: { path: 'hello.txt' } }), '你好')
 })
 
 test('写入并读回', () => {
   const root = workspace()
   const tools = createTools(root)
 
-  tools.call({ name: 'write', args: { path: 'sub/new.txt', content: '写进来的' } })
+  call(tools, { name: 'write', args: { path: 'sub/new.txt', content: '写进来的' } })
 
   assert.equal(fs.readFileSync(path.join(root, 'sub/new.txt'), 'utf8'), '写进来的')
 })
 
 test('列出目录时目录带斜杠', () => {
   const tools = createTools(workspace())
-  const listing = tools.call({ name: 'list', args: {} })
+  const listing = call(tools, { name: 'list', args: {} })
 
   assert.ok(listing.includes('hello.txt'))
   assert.ok(listing.includes('sub/'))
@@ -43,7 +50,7 @@ test('列出目录时目录带斜杠', () => {
 
 test('未知工具给出可执行的下一步', () => {
   const tools = createTools(workspace())
-  assert.throws(() => tools.call({ name: 'nope', args: {} }), /没有这个工具/)
+  assert.throws(() => call(tools, { name: 'nope', args: {} }), /没有这个工具/)
 })
 
 test('写入前的旧内容可以回退', () => {
@@ -51,8 +58,8 @@ test('写入前的旧内容可以回退', () => {
   const checkpoints = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-cp-'))
   const tools = createTools(root, { directory: checkpoints })
 
-  tools.call({ name: 'write', args: { path: 'hello.txt', content: '新内容' } })
-  tools.call({ name: 'rewind', args: { path: 'hello.txt' } })
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: '新内容' } })
+  call(tools, { name: 'rewind', args: { path: 'hello.txt' } })
 
   assert.equal(fs.readFileSync(path.join(root, 'hello.txt'), 'utf8'), '你好')
   fs.rmSync(checkpoints, { recursive: true, force: true })
@@ -63,9 +70,9 @@ test('不传路径时回退最近一次写入', () => {
   const checkpoints = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-cp-'))
   const tools = createTools(root, { directory: checkpoints })
 
-  tools.call({ name: 'write', args: { path: 'hello.txt', content: '第一次' } })
-  tools.call({ name: 'write', args: { path: 'hello.txt', content: '第二次' } })
-  tools.call({ name: 'rewind', args: {} })
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: '第一次' } })
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: '第二次' } })
+  call(tools, { name: 'rewind', args: {} })
 
   assert.equal(fs.readFileSync(path.join(root, 'hello.txt'), 'utf8'), '第一次')
   fs.rmSync(checkpoints, { recursive: true, force: true })
@@ -77,7 +84,7 @@ test('检查点只保留最近 20 份', () => {
   const tools = createTools(root, { directory: checkpoints })
 
   for (let index = 0; index < 25; index += 1) {
-    tools.call({ name: 'write', args: { path: 'hello.txt', content: `版本 ${index}` } })
+    call(tools, { name: 'write', args: { path: 'hello.txt', content: `版本 ${index}` } })
   }
 
   let total = 0
@@ -93,10 +100,10 @@ test('关闭检查点时不会写记录，也不能回退', () => {
   const checkpoints = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-cp-'))
   const tools = createTools(root, { enabled: false, directory: checkpoints })
 
-  tools.call({ name: 'write', args: { path: 'hello.txt', content: '新内容' } })
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: '新内容' } })
 
   assert.deepEqual(fs.readdirSync(checkpoints), [])
-  assert.throws(() => tools.call({ name: 'rewind', args: {} }), /没有可回退/)
+  assert.throws(() => call(tools, { name: 'rewind', args: {} }), /没有可回退/)
   fs.rmSync(checkpoints, { recursive: true, force: true })
 })
 
@@ -116,16 +123,16 @@ test('worktree: 创建、列出、删除', { skip: !gitAvailable() }, () => {
 
   try {
     const tools = createTools(root)
-    const created = tools.call({
+    const created = call(tools, {
       name: 'worktree',
       args: { action: 'create', path: '.worktrees/one', branch: 'one' },
     })
     assert.ok(created.length > 0)
 
-    const list = tools.call({ name: 'worktree', args: { action: 'list' } })
+    const list = call(tools, { name: 'worktree', args: { action: 'list' } })
     assert.match(list, /\.worktrees\/one|\.worktrees\\\\one/)
 
-    tools.call({ name: 'worktree', args: { action: 'remove', path: '.worktrees/one' } })
+    call(tools, { name: 'worktree', args: { action: 'remove', path: '.worktrees/one' } })
     assert.equal(fs.existsSync(path.join(root, '.worktrees', 'one')), false)
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
@@ -143,14 +150,14 @@ test('worktree: 分支名与路径受限制', { skip: !gitAvailable() }, () => {
     const tools = createTools(root)
     assert.throws(
       () =>
-        tools.call({
+        call(tools, {
           name: 'worktree',
           args: { action: 'create', path: '.worktrees/bad', branch: '--force' },
         }),
       /分支名不合法/,
     )
     assert.throws(
-      () => tools.call({ name: 'worktree', args: { action: 'create', path: '../escape' } }),
+      () => call(tools, { name: 'worktree', args: { action: 'create', path: '../escape' } }),
       /路径越界/,
     )
   } finally {
