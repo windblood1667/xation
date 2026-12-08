@@ -1,6 +1,16 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+
+const home = fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'xation-selftest-'))
+const run = fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'xation-run-'))
+process.env['XATION_HOME'] = home
+process.env['XDG_RUNTIME_DIR'] = run
+process.on('exit', () => {
+  fs.rmSync(home, { recursive: true, force: true })
+  fs.rmSync(run, { recursive: true, force: true })
+})
 
 interface Stage {
   readonly name: string

@@ -160,7 +160,7 @@ sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
 dist/xation/xation            # 直接跑：内核、运行时、插件、用户数据都在 .xation/
 ```
 
-发行目录只有内核和 `.xation/`：`.xation/runtime` 是运行时，`.xation/plugins` 是全部插件（每个插件是自包含模块），配置、会话与信任文件也在 `.xation/`。复制文件夹即安装，删除即卸载；插件和用户数据一起搬走。没有 `data/`、`sdk/`、`contracts/`、`tui/` 或 `package.json` 散在安装目录里。
+发行目录只有内核和 `.xation/` 模板。首次运行会把模板里缺失的部分初始化到 `~/.xation/`（运行时、插件、配置、会话都在这里）；之后安装目录只用于启动。可用 `XATION_HOME` 指定别的数据根（便携模式）。复制文件夹即安装；用户数据在 `~/.xation`，卸载安装目录不会删除它。
 
 `build-dist-all.sh` 会下载对应平台的 Node 运行时，产出 `dist/xation-win`（PE32+ x64）和 `dist/xation-linux`（ELF x64）。这两份只验证了产物格式与目录结构；Windows / Linux 的实机运行需要对应系统。
 

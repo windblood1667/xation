@@ -43,6 +43,7 @@ OUTPUT=$(printf '/ls\n/read package.json\n/plugins\n你好\n' | \
   XATION_API_KEY=test \
   XATION_MODEL=test \
   XATION_SESSION_DIR="$SESSIONS" \
+  XATION_HOME="$OUT/.xation" \
   "$OUT/$BINARY" 2>&1)
 STATUS=$?
 set -e
