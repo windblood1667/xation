@@ -30,7 +30,18 @@ function append(target: string[], chunk: string): void {
 
 export function createJobs(workspace: string) {
   const jobs = new Map<string, Job>()
+  const completions = new Map<string, Promise<JobSummary>>()
   let next = 1
+
+  function summary(job: Job): JobSummary {
+    return {
+      id: job.id,
+      command: job.command,
+      status: job.status,
+      startedAt: job.startedAt,
+      exitCode: job.exitCode,
+    }
+  }
 
   return {
     start(command: string): JobSummary {
@@ -56,17 +67,30 @@ export function createJobs(workspace: string) {
       child.stderr?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: string) => append(job.stdout, chunk))
       child.stderr?.on('data', (chunk: string) => append(job.stderr, chunk))
-      child.on('exit', (code) => {
-        job.status = code === 0 ? 'done' : 'failed'
-        job.exitCode = code
+
+      const completion = new Promise<JobSummary>((resolve) => {
+        child.on('close', (code) => {
+          if (job.status !== 'stopped') job.status = code === 0 ? 'done' : 'failed'
+          job.exitCode = code
+          resolve(summary(job))
+        })
       })
+      completions.set(id, completion)
 
       jobs.set(id, job)
-      return this.summary(job)
+      return summary(job)
     },
 
     list(): JobSummary[] {
-      return [...jobs.values()].map((job) => this.summary(job))
+      return [...jobs.values()].map((job) => summary(job))
+    },
+
+    wait(id: string): Promise<JobSummary> {
+      const completion = completions.get(id)
+      if (completion === undefined) {
+        throw new Error(`没有这个后台任务：${id}。下一步：用 /job list 查看`)
+      }
+      return completion
     },
 
     logs(id: string): { stdout: string; stderr: string } {
@@ -88,14 +112,5 @@ export function createJobs(workspace: string) {
       return true
     },
 
-    summary(job: Job): JobSummary {
-      return {
-        id: job.id,
-        command: job.command,
-        status: job.status,
-        startedAt: job.startedAt,
-        exitCode: job.exitCode,
-      }
-    },
   }
 }
