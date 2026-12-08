@@ -31,6 +31,7 @@ cp "$NODE" "$OUT/data/runtime/$RUNTIME"
 chmod +x "$OUT/data/runtime/$RUNTIME" 2>/dev/null || true
 
 cp -R "$ROOT/plugins/." "$OUT/plugins/"
+cp -R "$ROOT/plugins-official" "$OUT/plugins-official"
 cp -R "$ROOT/contracts" "$OUT/contracts"
 cp -R "$ROOT/sdk" "$OUT/sdk"
 cp -R "$ROOT/tui" "$OUT/tui"
