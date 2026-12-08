@@ -42,6 +42,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 ## 交互命令
 
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>`、`/undo [文件]` —— 文件工具；写入前自动留检查点，`/undo` 回退最近一次（或指定文件）的写入
+- `/history [关键词]` —— 最近输入历史；带关键词时做包含匹配
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）

@@ -22,6 +22,7 @@ import type { Key, Renderer, ThemeColors, ViewEvent, ViewModal, ViewSetup } from
 import { fillTemplate, loadThemeFile, loadTuiConfig, saveTuiConfig, tuiConfigPath } from './config.ts'
 import type { TuiConfig } from './config.ts'
 import { testConnection } from './connectivity.ts'
+import { appendHistory, loadHistory, searchHistory } from './history.ts'
 import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -234,7 +235,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /permissions  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /permissions  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -269,6 +270,12 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
     case '/undo': {
       return runTool('rewind', rest.length > 0 ? { path: rest } : {})
+    }
+
+    case '/history': {
+      const entries = searchHistory(rest, 20)
+      if (entries.length === 0) return '没有匹配的历史输入'
+      return entries.map((entry) => `${new Date(entry.at).toISOString()}  ${entry.text}`).join('\n')
     }
 
     case '/permissions': {
@@ -360,7 +367,7 @@ function runInteractive(): void {
     state = applyEvent(state, { type: 'notice', text: startupWarning })
   }
 
-  let editor = createEditor()
+  let editor = createEditor(loadHistory())
   let active: AbortController | null = null
   let approval: ((approved: boolean) => void) | null = null
   let modalClose = false
@@ -895,6 +902,7 @@ function runInteractive(): void {
       try {
         const output = await executeCommand(text, askApproval)
         if (output === null) {
+          appendHistory(text)
           void runTurn(text)
           return
         }
@@ -911,6 +919,7 @@ function runInteractive(): void {
       return
     }
 
+    appendHistory(text)
     await runTurn(text)
   }
 
