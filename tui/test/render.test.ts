@@ -442,6 +442,23 @@ test('setup: 凭据页遮住密钥并显示当前输入', () => {
   assert.ok(visible.includes('API 地址'))
 })
 
+test('link hit: 点击 Markdown 链接返回 URL', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '[文档](https://example.com)' })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  const before = raw.slice(0, raw.indexOf('文档'))
+  const rows = [...before.matchAll(/\x1b\[(\d+);1H/g)]
+  const row = Number(rows.at(-1)?.[1] ?? 0)
+  assert.ok(row > 0)
+  assert.equal(renderer.hitLink(3, row), 'https://example.com')
+  assert.equal(renderer.hitLink(1, row), null)
+})
+
 test('tool card: 默认折叠，展开后显示完整输出', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)

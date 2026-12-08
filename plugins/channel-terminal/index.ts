@@ -1,5 +1,6 @@
 import readline from 'node:readline'
 
+import { spawn } from 'node:child_process'
 import { serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import {
@@ -59,6 +60,20 @@ interface PluginStatus {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function openExternal(url: string): void {
+  if (!/^https?:\/\//.test(url)) return
+  const command =
+    process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
+  try {
+    spawn(command[0] as string, command[1] as string[], {
+      detached: true,
+      stdio: 'ignore',
+    }).unref()
+  } catch {
+    // 打开浏览器失败时不影响终端交互
+  }
 }
 
 function needsConfig(error: string): boolean {
@@ -1092,6 +1107,11 @@ function runInteractive(): void {
 
     if (key.type === 'mouse') {
       if (state.modal !== null || state.setup !== null || state.transcript) return
+      const link = renderer.hitLink(key.x, key.y)
+      if (link !== null) {
+        openExternal(link)
+        return
+      }
       const target = renderer.hit(key.x, key.y)
       if (target === 'mode') void cycleMode()
       if (target === 'model') settingsModal()

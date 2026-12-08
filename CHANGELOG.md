@@ -37,6 +37,7 @@
 - 卡片焦点：Ctrl+J/K 在工具/思考卡片间移动，Enter 只展开当前卡片，Ctrl+E 全部展开
 - Markdown：表格按列对齐，diff 代码块按增删着色
 - 代码块语法高亮：常见语言的类型脚本/JS/JSON/Go/Python/Shell
+- 链接鼠标热区：点击 Markdown 链接用系统浏览器打开，非 http/https 拒绝
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
 - 界面标记统一用 `> - · /` 等通用字符，不再依赖特殊符号字体
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看

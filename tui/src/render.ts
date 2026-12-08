@@ -17,6 +17,7 @@ export interface Renderer {
   redraw(): void
   update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
   hit(x: number, y: number): 'mode' | 'model' | null
+  hitLink(x: number, y: number): string | null
   close(): void
 }
 
@@ -64,6 +65,33 @@ function fillFormat(template: string, values: Record<string, string>): string {
   return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, key: string) => values[key] ?? whole)
 }
 
+function stripAnsi(text: string): string {
+  return text
+    .replace(/\x1b\][^\x07]*\x07/g, '')
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+}
+
+interface LinkHit {
+  readonly row: number
+  readonly start: number
+  readonly end: number
+  readonly url: string
+}
+
+function linksInLine(line: string, row: number): LinkHit[] {
+  const hits: LinkHit[] = []
+  const pattern = /\x1b\]8;;([^\x07]*)\x07([\s\S]*?)\x1b\]8;;\x07/g
+
+  for (const match of line.matchAll(pattern)) {
+    const url = match[1] ?? ''
+    const label = stripAnsi(match[2] ?? '')
+    const start = textWidth(stripAnsi(line.slice(0, match.index ?? 0)))
+    hits.push({ row, start, end: start + textWidth(label), url })
+  }
+
+  return hits
+}
+
 export function createRenderer(
   terminal: Terminal,
   options: RendererOptions = {},
@@ -87,6 +115,7 @@ export function createRenderer(
     readonly mode: { start: number; end: number }
     readonly model: { start: number; end: number } | null
   } = { row: 0, mode: { start: 0, end: 0 }, model: null }
+  let linkHits: LinkHit[] = []
 
   function clearPrompt(): void {
     if (!promptVisible) return
@@ -527,6 +556,7 @@ export function createRenderer(
 
   function renderFull(state: ViewState): void {
     const lines = frameLines(state)
+    linkHits = lines.flatMap((line, index) => linksInLine(line, index + 1))
 
     let firstDifference = 0
 
@@ -634,6 +664,15 @@ export function createRenderer(
         column < statusHits.model.end
       ) {
         return 'model'
+      }
+      return null
+    },
+
+    hitLink(x, y) {
+      if (mode !== 'fullscreen') return null
+      const column = x - 1
+      for (const hit of linkHits) {
+        if (hit.row === y && column >= hit.start && column < hit.end) return hit.url
       }
       return null
     },
