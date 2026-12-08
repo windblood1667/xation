@@ -54,7 +54,6 @@ export interface ViewState {
   readonly cursor: number
   readonly scroll: number
   readonly unread: number
-  readonly notice: string | null
   readonly modal: ViewModal | null
   readonly plugins: readonly string[]
   readonly cwd: string
@@ -77,7 +76,6 @@ export type ViewEvent =
   | { readonly type: 'thinking.end'; readonly id: string }
   | { readonly type: 'tool'; readonly text: string; readonly title?: string }
   | { readonly type: 'system'; readonly text: string }
-  | { readonly type: 'notice'; readonly text: string }
   | { readonly type: 'mode'; readonly mode: ViewMode }
   | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
   | { readonly type: 'input'; readonly text: string }
@@ -113,7 +111,6 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     cursor: 0,
     scroll: 0,
     unread: 0,
-    notice: null,
     modal: null,
     plugins: [],
     cwd: '',
@@ -170,7 +167,6 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
     case 'user':
       return {
         ...state,
-        notice: null,
         focusCard: -1,
         messages: [
           ...state.messages,
@@ -207,8 +203,6 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
           { id: `system-${state.messages.length}`, role: 'system', text: event.text, done: true },
         ],
       }
-    case 'notice':
-      return { ...state, notice: event.text }
     case 'mode':
       return { ...state, mode: event.mode }
     case 'status':

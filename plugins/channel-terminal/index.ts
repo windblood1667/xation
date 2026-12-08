@@ -288,7 +288,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       if (rest.length === 0) return `当前模式：${mode}`
       try {
         mode = String(await policy.call('setMode', { mode: rest }))
-        return `模式已切到 ${mode}`
+        return ''
       } catch (error) {
         return messageOf(error)
       }
@@ -539,7 +539,7 @@ function runInteractive(): void {
   state = applyEvent(state, { type: 'effort', effort })
   const startupWarning = [warning, themeWarning].filter((value) => value !== null).join('；')
   if (startupWarning.length > 0) {
-    state = applyEvent(state, { type: 'notice', text: startupWarning })
+    state = applyEvent(state, { type: 'system', text: startupWarning })
   }
 
   let editor = createEditor(loadHistory())
@@ -631,8 +631,13 @@ function runInteractive(): void {
   }
 
   function askApproval(reason: string, modal: ViewModal): Promise<boolean> {
-    set({ type: 'modal', modal })
-    set({ type: 'notice', text: `${reason}：按 y 允许并记住本次会话，其它键取消` })
+    set({
+      type: 'modal',
+      modal: {
+        ...modal,
+        lines: [...modal.lines, '', `${reason}：按 y 允许并记住本次会话，其它键取消`],
+      },
+    })
     return new Promise((resolve) => {
       approval = resolve
     })
@@ -705,7 +710,7 @@ function runInteractive(): void {
         return
       }
 
-      set({ type: 'notice', text: `出错了：${message}` })
+      set({ type: 'system', text: `出错了：${message}` })
     } finally {
       clearInterval(ticker)
       active = null
@@ -781,7 +786,7 @@ function runInteractive(): void {
   function cancelSetup(): void {
     retryText = null
     set({ type: 'setup', setup: null })
-    set({ type: 'notice', text: '已跳过配置，随时 /setup 重新开始' })
+    set({ type: 'system', text: '已跳过配置，随时 /setup 重新开始' })
   }
 
   function backSetup(): void {
@@ -836,10 +841,12 @@ function runInteractive(): void {
 
     const trimmed = value.trim()
     if (trimmed.length === 0) {
-      set({ type: 'notice', text: `${field.label} 不能为空` })
+      setupMessage = `${field.label} 不能为空`
+      publishSetup()
       return
     }
 
+    setupMessage = null
     setupValues[field.key] = trimmed
 
     if (setupFieldIndex < setupFieldsMeta.length - 1) {
@@ -893,26 +900,24 @@ function runInteractive(): void {
       const value = String(tuiConfig[item.key])
       return `${item.label.padEnd(6, ' ')} ${value}`
     })
+    lines.push('', '↑↓ 选择 · Enter 修改 · Esc 关闭')
     set({
       type: 'modal',
       modal: { title: '设置', lines, selected: settingsIndex },
     })
-    set({ type: 'notice', text: '↑↓ 选择 · Enter 修改 · Esc 关闭' })
     settingsOpen = true
   }
 
   function closeSettings(): void {
     settingsOpen = false
     set({ type: 'modal', modal: null })
-    set({ type: 'notice', text: '' })
   }
 
   function saveSetting(patch: Partial<TuiConfig>): void {
     try {
       applyTuiConfig(patch)
-      set({ type: 'notice', text: '设置已保存' })
     } catch (error) {
-      set({ type: 'notice', text: `保存失败：${messageOf(error)}` })
+      set({ type: 'system', text: `保存失败：${messageOf(error)}` })
     }
   }
 
@@ -923,7 +928,7 @@ function runInteractive(): void {
     set({ type: 'modal', modal: null })
     set({ type: 'input', text: '' })
     set({ type: 'cursor', cursor: 0 })
-    set({ type: 'notice', text: `输入 ${item.label}，Enter 保存，Esc 取消` })
+    set({ type: 'system', text: `输入 ${item.label}，Enter 保存，Esc 取消` })
   }
 
   function activateSetting(): void {
@@ -985,9 +990,8 @@ function runInteractive(): void {
     try {
       mode = String(await policy.call('setMode', { mode: next }))
       set({ type: 'status', status: { mode } })
-      set({ type: 'notice', text: `模式已切到 ${mode}` })
     } catch (error) {
-      set({ type: 'notice', text: messageOf(error) })
+      set({ type: 'system', text: messageOf(error) })
     }
   }
 
@@ -996,9 +1000,9 @@ function runInteractive(): void {
       await settings.call('set', { key: 'model.effort', value: value ?? '' })
       effort = value
       set({ type: 'effort', effort })
-      set({ type: 'notice', text: value === null ? 'effort 已关闭' : `effort 已设为 ${value}` })
+      set({ type: 'system', text: value === null ? 'effort 已关闭' : `effort 已设为 ${value}` })
     } catch (error) {
-      set({ type: 'notice', text: `保存失败：${messageOf(error)}` })
+      set({ type: 'system', text: `保存失败：${messageOf(error)}` })
     }
   }
 
@@ -1013,7 +1017,7 @@ function runInteractive(): void {
       const value = text.trim()
 
       if (value.length === 0) {
-        set({ type: 'notice', text: '不能为空，重新输入或按 Esc 取消' })
+        set({ type: 'system', text: '不能为空，重新输入或按 Esc 取消' })
         return
       }
 
@@ -1033,7 +1037,7 @@ function runInteractive(): void {
       const current = state.mode === 'fullscreen' ? 'fullscreen' : 'classic'
 
       if (arg.length === 0) {
-        set({ type: 'notice', text: `当前视图：${current}。用 /tui fullscreen 或 /tui classic 切换` })
+        set({ type: 'system', text: `当前视图：${current}。用 /tui fullscreen 或 /tui classic 切换` })
         return
       }
 
@@ -1053,13 +1057,13 @@ function runInteractive(): void {
         return
       }
 
-      set({ type: 'notice', text: `未知视图：${arg}。下一步：/tui fullscreen 或 /tui classic` })
+      set({ type: 'system', text: `未知视图：${arg}。下一步：/tui fullscreen 或 /tui classic` })
       return
     }
 
     if (text === '/config') {
       set({
-        type: 'notice',
+        type: 'system',
         text: `主题 ${tuiConfig.theme} · 间距 ${tuiConfig.spacing} · 横幅 ${tuiConfig.banner} · 配置 ${tuiConfigPath()}`,
       })
       return
@@ -1078,11 +1082,11 @@ function runInteractive(): void {
     if (text === '/effort' || text.startsWith('/effort ')) {
       const arg = text.slice('/effort'.length).trim()
       if (arg.length === 0) {
-        set({ type: 'notice', text: `当前 effort：${effort ?? 'off'}。用 /effort low|medium|high|off` })
+        set({ type: 'system', text: `当前 effort：${effort ?? 'off'}。用 /effort low|medium|high|off` })
         return
       }
       if (arg !== 'off' && arg !== 'low' && arg !== 'medium' && arg !== 'high') {
-        set({ type: 'notice', text: `未知 effort：${arg}。下一步：/effort low|medium|high|off` })
+        set({ type: 'system', text: `未知 effort：${arg}。下一步：/effort low|medium|high|off` })
         return
       }
       await saveEffort(arg === 'off' ? null : arg)
@@ -1091,8 +1095,8 @@ function runInteractive(): void {
 
     if (text === '/plugins') {
       const lines = await pluginDetails()
+      lines.push('', '按任意键关闭')
       set({ type: 'modal', modal: { title: '插件', lines } })
-      set({ type: 'notice', text: '按任意键关闭' })
       modalClose = true
       return
     }
@@ -1105,16 +1109,16 @@ function runInteractive(): void {
           void runTurn(text)
           return
         }
-        set({ type: 'system', text: output })
+        if (output.length > 0) set({ type: 'system', text: output })
         set({ type: 'status', status: { mode } })
       } catch (error) {
-        set({ type: 'notice', text: `出错了：${messageOf(error)}` })
+        set({ type: 'system', text: `出错了：${messageOf(error)}` })
       }
       return
     }
 
     if (active !== null) {
-      set({ type: 'notice', text: '正在回答，等这一轮结束' })
+      set({ type: 'system', text: '正在回答，等这一轮结束' })
       return
     }
 
@@ -1285,7 +1289,8 @@ function runInteractive(): void {
         editor.text.trim().length === 0
       ) {
         const field = setupFieldsMeta[setupFieldIndex]
-        set({ type: 'notice', text: `${field?.label ?? '这一项'} 不能为空` })
+        setupMessage = `${field?.label ?? '这一项'} 不能为空`
+        publishSetup()
         return
       }
     }
@@ -1330,7 +1335,6 @@ function runInteractive(): void {
     if (modalClose) {
       modalClose = false
       set({ type: 'modal', modal: null })
-      set({ type: 'notice', text: '' })
       return
     }
 
@@ -1339,7 +1343,6 @@ function runInteractive(): void {
       approval = null
       const approved = key.type === 'text' && (key.text === 'y' || key.text === 'Y')
       set({ type: 'modal', modal: null })
-      set({ type: 'notice', text: approved ? '已允许' : '已取消' })
       resolve(approved)
       return
     }

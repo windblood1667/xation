@@ -125,7 +125,6 @@ test('全屏视图显示写入预览，而不是把内容混进对话', () => {
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('写入 a.txt'))
   assert.ok(visible.includes('+ 第一行'))
-  assert.ok(visible.includes('按任意键关闭'))
 })
 
 test('全屏视图显示插件状态行', () => {
@@ -665,4 +664,14 @@ test('statusline: 四个模式使用 Pi 调色板', () => {
     renderer.render(state)
     assert.ok(terminal.output().includes(`\x1b[${code}m${mode}`), `${mode} 颜色不对`)
   }
+})
+
+test('fullscreen: 新对话在顶部显示按键提示', () => {
+  const terminal = fakeTerminal(80, 16)
+  const renderer = createRenderer(terminal)
+  renderer.render(initialState('fullscreen'))
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('Shift+Tab 循环模式'))
+  assert.ok(visible.includes('Tab 补全命令'))
 })

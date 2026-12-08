@@ -115,7 +115,6 @@ export function createRenderer(
   const printed = new Map<string, number>()
   const ended = new Set<string>()
   let previousFrame: string[] = []
-  let lastNotice: string | null = null
   let promptVisible = false
   let atLineStart = true
   let lastModalKey = ''
@@ -166,12 +165,6 @@ export function createRenderer(
         ended.add(message.id)
         atLineStart = true
       }
-    }
-
-    if (state.notice !== null && state.notice !== lastNotice) {
-      terminal.write(`${theme.dim(`· ${state.notice}`)}\n`)
-      lastNotice = state.notice
-      atLineStart = true
     }
 
     const modalKey = state.modal === null ? '' : JSON.stringify(state.modal)
@@ -256,7 +249,7 @@ export function createRenderer(
       `  ${meta}`,
       `  ${theme.dim(state.cwd || '.')}`,
       '',
-      `  ${theme.dim('输入内容开始 · /help 命令 · /settings 设置')}`,
+      `  ${theme.dim('Shift+Tab 循环模式 · Tab 补全命令 · Ctrl+E 展开过程')}`,
     ]
   }
 
@@ -409,6 +402,7 @@ export function createRenderer(
           `  ${theme.accent('>')} ${field.label}  ${before}${theme.reversed(at)}${after}`,
         )
       })
+      if (setup.message !== null) lines.push('', `  ${theme.dim(setup.message)}`)
       hint = 'Enter 下一步 · Esc 返回'
     }
 
@@ -474,13 +468,7 @@ export function createRenderer(
     if (state.transcript) return transcriptLines(state, width, height)
     const lines: string[] = ['']
 
-    const notice =
-      state.modal !== null
-        ? state.notice ?? '按任意键关闭'
-        : state.busy
-          ? null
-          : state.notice
-    const hasNoticeLine = state.modal !== null || state.busy || state.notice !== null
+    const hasBusyLine = state.busy
     const suggestionLimit = Math.max(0, Math.min(6, height - 9))
     const suggestions =
       state.modal === null && suggestionLimit > 0
@@ -488,7 +476,7 @@ export function createRenderer(
         : []
     const baseHeight = Math.max(
       1,
-      height - 6 - (hasNoticeLine ? 1 : 0) - suggestions.length,
+      height - 6 - (hasBusyLine ? 1 : 0) - suggestions.length,
     )
     let body: string[] = []
     const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
@@ -589,20 +577,17 @@ export function createRenderer(
       ]
     })
 
-    if (hasNoticeLine) {
-      if (state.modal !== null) lines.push(theme.accent(`  ${notice ?? ''}`))
-      else if (state.busy) {
-        const frames = ['-', '\\', '|', '/']
-        const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
-        lines.push(
-          `  ${theme.accent(frame)} ${theme.accent(
-            fillFormat(layout.workingFormat, {
-              time: formatDuration(state.status.elapsedMs),
-              tokens: formatTokens(state.status.tokens),
-            }),
-          )}`,
-        )
-      } else lines.push(theme.dim(`  · ${notice ?? ''}`))
+    if (hasBusyLine) {
+      const frames = ['-', '\\', '|', '/']
+      const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
+      lines.push(
+        `  ${theme.accent(frame)} ${theme.accent(
+          fillFormat(layout.workingFormat, {
+            time: formatDuration(state.status.elapsedMs),
+            tokens: formatTokens(state.status.tokens),
+          }),
+        )}`,
+      )
     }
 
     if (scrolled) {
