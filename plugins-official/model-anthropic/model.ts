@@ -181,6 +181,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
       const decoder = new TextDecoder()
       const blocks = new Map<number, { id: string; name: string; args: string }>()
       const pendingText: string[] = []
+      const pendingThinking: string[] = []
       let buffer = ''
       let finished = false
       let stopReason = ''
@@ -231,6 +232,8 @@ export function createModel(options: AnthropicOptions): ChatModel {
 
               if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string') {
                 pendingText.push(delta['text'])
+              } else if (delta['type'] === 'thinking_delta' && typeof delta['thinking'] === 'string') {
+                pendingThinking.push(delta['thinking'])
               } else if (delta['type'] === 'input_json_delta' && typeof delta['partial_json'] === 'string') {
                 const block = blocks.get(index)
                 if (block !== undefined) block.args += delta['partial_json']
@@ -274,11 +277,17 @@ export function createModel(options: AnthropicOptions): ChatModel {
         buffer = parsed.rest
         consume(parsed.events)
 
+        for (const text of pendingThinking.splice(0)) {
+          yield { type: 'thinking', text }
+        }
         for (const text of pendingText.splice(0)) {
           yield { type: 'text', text }
         }
       }
 
+      for (const text of pendingThinking.splice(0)) {
+        yield { type: 'thinking', text }
+      }
       for (const text of pendingText.splice(0)) {
         yield { type: 'text', text }
       }

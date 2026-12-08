@@ -28,6 +28,7 @@ export interface ModelRequest {
 
 export type ModelChunk =
   | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'thinking'; readonly text: string }
   | { readonly type: 'tool_call'; readonly call: ToolCall }
   | {
       readonly type: 'usage'

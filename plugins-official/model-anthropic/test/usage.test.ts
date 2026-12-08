@@ -66,6 +66,29 @@ test('usage: 没有用量时也产出零值块', async () => {
   })
 })
 
+test('thinking: thinking_delta 作为独立块流出', async () => {
+  const model = createModel({
+    apiKey: 'k',
+    model: 'claude-test',
+    fetchImpl: async () =>
+      sse([
+        {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'thinking_delta', thinking: '推理一下' },
+        },
+        { type: 'message_stop' },
+      ]),
+  })
+
+  const chunks = await collect(model)
+  const thinking = chunks
+    .filter((chunk) => chunk.type === 'thinking')
+    .map((chunk) => (chunk as { text: string }).text)
+    .join('')
+  assert.equal(thinking, '推理一下')
+})
+
 test('effort: 映射为 thinking 预算，未设置时不出现', async () => {
   const bodies: string[] = []
   const model = createModel({

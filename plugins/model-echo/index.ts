@@ -27,7 +27,7 @@ function usage(input: string, answer: string): {
 await serve({
   name: 'model-echo',
   version: '0.0.1',
-  provides: { 'chat-model': '1.1.0' },
+  provides: { 'chat-model': '1.2.0' },
   methods: {
     async *stream(payload) {
       const request = payload as ModelRequest

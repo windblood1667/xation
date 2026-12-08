@@ -80,6 +80,28 @@ test('usage: 没有回报时也产出零值块，不让上层猜', async () => {
   })
 })
 
+test('thinking: reasoning_content 作为独立块流出', async () => {
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: async () =>
+      new Response(
+        streamOf(
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '想一下' } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: '答案' } }] })}\n\ndata: [DONE]\n\n`,
+        ),
+        { status: 200 },
+      ),
+  })
+
+  const chunks = await collect(model)
+  const thinking = chunks
+    .filter((chunk) => chunk.type === 'thinking')
+    .map((chunk) => (chunk as { text: string }).text)
+    .join('')
+  assert.equal(thinking, '想一下')
+})
+
 test('effort: 映射为 reasoning_effort，未设置时不出现', async () => {
   const bodies: string[] = []
   const model = createModel({

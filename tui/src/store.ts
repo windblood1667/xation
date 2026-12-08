@@ -1,5 +1,5 @@
 export type ViewMode = 'inline' | 'fullscreen'
-export type ViewRole = 'user' | 'assistant' | 'tool' | 'system'
+export type ViewRole = 'user' | 'assistant' | 'thinking' | 'tool' | 'system'
 
 export interface ViewMessage {
   readonly id: string
@@ -71,6 +71,8 @@ export type ViewEvent =
   | { readonly type: 'user'; readonly text: string }
   | { readonly type: 'assistant.delta'; readonly id: string; readonly text: string }
   | { readonly type: 'assistant.end'; readonly id: string }
+  | { readonly type: 'thinking.delta'; readonly id: string; readonly text: string }
+  | { readonly type: 'thinking.end'; readonly id: string }
   | { readonly type: 'tool'; readonly text: string; readonly title?: string }
   | { readonly type: 'system'; readonly text: string }
   | { readonly type: 'notice'; readonly text: string }
@@ -121,13 +123,19 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
   }
 }
 
-function upsert(state: ViewState, id: string, text: string, done: boolean): ViewState {
+function upsert(
+  state: ViewState,
+  id: string,
+  text: string,
+  done: boolean,
+  role: 'assistant' | 'thinking' = 'assistant',
+): ViewState {
   const index = state.messages.findIndex((message) => message.id === id)
 
   if (index === -1) {
     return {
       ...state,
-      messages: [...state.messages, { id, role: 'assistant', text, done }],
+      messages: [...state.messages, { id, role, text, done }],
     }
   }
 
@@ -155,6 +163,10 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return upsert(state, event.id, event.text, false)
     case 'assistant.end':
       return upsert(state, event.id, '', true)
+    case 'thinking.delta':
+      return upsert(state, event.id, event.text, false, 'thinking')
+    case 'thinking.end':
+      return upsert(state, event.id, '', true, 'thinking')
     case 'tool':
       return {
         ...state,

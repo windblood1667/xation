@@ -32,6 +32,8 @@ function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
       return theme.cyan('> ')
     case 'assistant':
       return theme.accent('· ')
+    case 'thinking':
+      return theme.dim('· ')
     case 'tool':
       return theme.magenta('- ')
     case 'system':
@@ -439,6 +441,19 @@ export function createRenderer(
           rendered.forEach((line, lineIndex) => {
             body.push(lineIndex === 0 ? `${prefix}${line}` : `  ${line}`)
           })
+          return
+        }
+
+        if (message.role === 'thinking') {
+          const lines = message.text.split('\n').length
+          if (!state.expandTools) {
+            body.push(`${prefix}${theme.dim(`思考 · ${lines} 行 · Ctrl+E 展开`)}`)
+            return
+          }
+          body.push(`${prefix}${theme.dim('思考 · Ctrl+E 收起')}`)
+          for (const line of message.text.split('\n')) {
+            body.push(`  ${theme.dim(truncate(line, Math.max(4, width - 2)))}`)
+          }
           return
         }
 

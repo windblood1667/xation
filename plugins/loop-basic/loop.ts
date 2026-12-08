@@ -228,6 +228,11 @@ export function createTurn(
           continue
         }
 
+        if (chunk.type === 'thinking') {
+          yield { type: 'thinking', text: chunk.text }
+          continue
+        }
+
         if (chunk.type === 'tool_call') {
           calls.push(chunk.call)
           continue

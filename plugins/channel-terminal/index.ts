@@ -99,7 +99,7 @@ const runtime = await serve({
   provides: { channel: '1.0.0' },
   requires: {
     'chat-loop': '^1.0.0',
-    'chat-model': '^1.1.0',
+    'chat-model': '^1.2.0',
     jobs: '^1.0.0',
     tool: '^1.1.0',
     policy: '^1.0.0',
@@ -209,6 +209,7 @@ async function turn(
   text: string,
   effort: 'low' | 'medium' | 'high' | null,
   onText: (chunk: string) => void,
+  onThinking: (chunk: string) => void,
   onUsage: (usage: UsageEvent) => void,
   onTool: (name: string, output: string) => void,
   signal?: AbortSignal,
@@ -229,6 +230,7 @@ async function turn(
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
+    if (chunk.type === 'thinking') onThinking(chunk.text ?? '')
     if (chunk.type === 'tool') onTool(chunk.name ?? '工具', chunk.output ?? '')
     if (chunk.type === 'usage') {
       onUsage({
@@ -637,6 +639,7 @@ function runInteractive(): void {
           lastAnswer = answerText
           set({ type: 'assistant.delta', id, text: chunk })
         },
+        (chunk) => set({ type: 'thinking.delta', id: `t-${id}`, text: chunk }),
         (usage) => {
           sessionInput += usage.inputTokens
           sessionOutput += usage.outputTokens
@@ -653,6 +656,7 @@ function runInteractive(): void {
         controller.signal,
       )
       set({ type: 'assistant.end', id })
+      set({ type: 'thinking.end', id: `t-${id}` })
     } catch (error) {
       failed = true
       const message = messageOf(error)
@@ -1379,7 +1383,7 @@ async function runPipe(): Promise<void> {
           process.stderr.write(`连接失败：${messageOf(error)}\n`)
           continue
         }
-        await turn(text, null, (chunk) => process.stdout.write(chunk), () => {}, () => {})
+        await turn(text, null, (chunk) => process.stdout.write(chunk), () => {}, () => {}, () => {})
         process.stdout.write('\n')
         continue
       }

@@ -45,6 +45,7 @@ interface ToolDelta {
 interface InterpretedEvent {
   readonly finished: boolean
   readonly text: string | undefined
+  readonly thinking: string | undefined
   readonly truncated: boolean
   readonly finishReason: string | undefined
   readonly toolDeltas: readonly ToolDelta[]
@@ -117,6 +118,7 @@ function interpretEvent(event: string): InterpretedEvent {
   const empty = {
     finished: false,
     text: undefined,
+    thinking: undefined,
     truncated: false,
     finishReason: undefined,
     toolDeltas: [],
@@ -158,11 +160,15 @@ function interpretEvent(event: string): InterpretedEvent {
 
   const delta = choice['delta']
   const content = isRecord(delta) ? delta['content'] : undefined
+  const reasoning = isRecord(delta)
+    ? (delta['reasoning_content'] ?? delta['reasoning'])
+    : undefined
   const finishReason = typeof choice['finish_reason'] === 'string' ? choice['finish_reason'] : undefined
 
   return {
     finished: false,
     text: typeof content === 'string' ? content : undefined,
+    thinking: typeof reasoning === 'string' ? reasoning : undefined,
     truncated: finishReason === 'length',
     finishReason,
     toolDeltas: toolDeltasOf(choice),
@@ -237,6 +243,7 @@ export function createModel(options: ModelOptions): ChatModel {
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       const texts: string[] = []
+      const thinkingTexts: string[] = []
       const toolCalls = new Map<number, { id: string; name: string; args: string }>()
       let buffer = ''
       let finished = false
@@ -252,6 +259,7 @@ export function createModel(options: ModelOptions): ChatModel {
           }
           if (interpreted.usage !== null) usageRef = interpreted.usage
           if (interpreted.text !== undefined) texts.push(interpreted.text)
+          if (interpreted.thinking !== undefined) thinkingTexts.push(interpreted.thinking)
           if (interpreted.truncated) truncated = true
 
           for (const delta of interpreted.toolDeltas) {
@@ -277,6 +285,9 @@ export function createModel(options: ModelOptions): ChatModel {
         buffer = parsed.rest
         consume(parsed.events)
 
+        for (const text of thinkingTexts.splice(0)) {
+          yield { type: 'thinking', text }
+        }
         for (const text of texts.splice(0)) {
           yield { type: 'text', text }
         }
@@ -297,6 +308,9 @@ export function createModel(options: ModelOptions): ChatModel {
         }
       }
 
+      for (const text of thinkingTexts.splice(0)) {
+        yield { type: 'thinking', text }
+      }
       for (const text of texts.splice(0)) {
         yield { type: 'text', text }
       }

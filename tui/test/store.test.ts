@@ -48,8 +48,19 @@ test('transcript 开关会重置滚动位置', () => {
   assert.equal(state.transcriptScroll, 0)
 })
 
-test('工具消息保留标题，展开状态可切换', () => {
+test('思考流生成独立的 thinking 消息', () => {
   let state = applyEvent(initialState('fullscreen'), {
+    type: 'thinking.delta',
+    id: 't-1',
+    text: '推理',
+  })
+  state = applyEvent(state, { type: 'thinking.end', id: 't-1' })
+  assert.equal(state.messages[0]?.role, 'thinking')
+  assert.equal(state.messages[0]?.text, '推理')
+  assert.equal(state.messages[0]?.done, true)
+})
+
+test('工具消息保留标题，展开状态可切换', () => {  let state = applyEvent(initialState('fullscreen'), {
     type: 'tool',
     title: 'read',
     text: '第一行\n第二行',
