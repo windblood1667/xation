@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createRenderer } from '../src/render.ts'
-import { MONO_COLORS } from '../src/theme.ts'
+import { CLAUDE_COLORS, MONO_COLORS } from '../src/theme.ts'
 import { applyEvent, initialState } from '../src/store.ts'
 import { wrap } from '../src/wrap.ts'
 
@@ -617,4 +617,52 @@ test('fullscreen: 向上滚动时显示回到底部按钮', () => {
     if (renderer.hit(5, y) === 'bottom') stillThere = true
   }
   assert.equal(stillThere, false)
+})
+
+test('input: 有效命令用强调色，并显示补全候选', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, {
+    color: true,
+    colors: { ...CLAUDE_COLORS, accent: '31' },
+  })
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'input', text: '/help' })
+  state = applyEvent(state, { type: 'cursor', cursor: 5 })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[31m/help'))
+
+  state = applyEvent(state, { type: 'input', text: '/he' })
+  state = applyEvent(state, { type: 'cursor', cursor: 3 })
+  renderer.render(state)
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('/help'))
+  assert.ok(visible.includes('显示命令'))
+})
+
+test('statusline: 四个模式使用 Pi 调色板', () => {
+  const cases: Array<[string, string]> = [
+    ['manual', '35'],
+    ['plan', '34'],
+    ['acceptEdits', '33'],
+    ['auto', '32'],
+  ]
+
+  for (const [mode, code] of cases) {
+    const terminal = fakeTerminal(80, 16)
+    const renderer = createRenderer(terminal, {
+      color: true,
+      colors: {
+        ...CLAUDE_COLORS,
+        magenta: '35',
+        blue: '34',
+        yellow: '33',
+        green: '32',
+      },
+    })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, { type: 'status', status: { mode } })
+    renderer.render(state)
+    assert.ok(terminal.output().includes(`\x1b[${code}m${mode}`), `${mode} 颜色不对`)
+  }
 })

@@ -1,0 +1,67 @@
+export interface CommandInfo {
+  readonly name: string
+  readonly description: string
+}
+
+export const COMMANDS: readonly CommandInfo[] = [
+  { name: '/help', description: '显示命令' },
+  { name: '/mode', description: '切换权限模式' },
+  { name: '/approver', description: '切换自动审批器' },
+  { name: '/settings', description: '打开设置' },
+  { name: '/setup', description: '重新配置模型' },
+  { name: '/tui', description: '切换 fullscreen / classic' },
+  { name: '/effort', description: '调整思考强度' },
+  { name: '/ls', description: '列出目录' },
+  { name: '/read', description: '读取文件' },
+  { name: '/write', description: '写入文件' },
+  { name: '/undo', description: '撤销最近写入' },
+  { name: '/transcript', description: '浏览完整转录' },
+  { name: '/cost', description: '查看 token 与成本' },
+  { name: '/history', description: '搜索输入历史' },
+  { name: '/outline', description: '计划文件' },
+  { name: '/permissions', description: '查看权限规则' },
+  { name: '/trust', description: '查看目录信任' },
+  { name: '/market', description: '插件市场' },
+  { name: '/job', description: '后台任务' },
+  { name: '/plugins', description: '插件状态' },
+  { name: '/events', description: '最近事件' },
+  { name: '/session', description: '会话信息' },
+  { name: '/config', description: '查看界面配置' },
+]
+
+export function isKnownCommand(token: string): boolean {
+  return COMMANDS.some((command) => command.name === token)
+}
+
+function commandPrefix(input: string): string | null {
+  return /^\/[A-Za-z]*$/.test(input) ? input : null
+}
+
+export function matchingCommands(input: string): readonly CommandInfo[] {
+  if (commandPrefix(input) === null) return []
+  return COMMANDS.filter((command) => command.name.startsWith(input))
+}
+
+export function commandSuggestions(input: string, limit = 6): readonly CommandInfo[] {
+  const matches = matchingCommands(input)
+  if (matches.length === 0 || isKnownCommand(input)) return []
+  return matches.slice(0, limit)
+}
+
+export function completeCommand(input: string): string | null {
+  const prefix = commandPrefix(input)
+  if (prefix === null) return null
+
+  const matches = matchingCommands(prefix)
+  if (matches.length === 0) return null
+  if (matches.length === 1) return matches[0]?.name === prefix ? null : (matches[0]?.name ?? null)
+  if (isKnownCommand(prefix)) return null
+
+  let common = matches[0]?.name ?? prefix
+  for (const command of matches) {
+    while (common.length > 0 && !command.name.startsWith(common)) common = common.slice(0, -1)
+  }
+
+  if (common.length > prefix.length) return common
+  return matches[0]?.name ?? null
+}

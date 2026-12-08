@@ -4,6 +4,7 @@ import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
 import { formatDuration, formatTokens } from './format.ts'
 import { renderMarkdown } from './markdown.ts'
+import { commandSuggestions, isKnownCommand } from './commands.ts'
 import { textWidth, truncate, wrap } from './wrap.ts'
 
 export interface Terminal {
@@ -50,12 +51,20 @@ function modeColor(theme: Theme, mode: string): string {
     case 'acceptEdits':
       return theme.yellow(mode)
     case 'auto':
-      return theme.magenta(mode)
+      return theme.green(mode)
     case 'yolo':
       return theme.red(mode)
     default:
-      return theme.green(mode)
+      return theme.magenta(mode)
   }
+}
+
+function tintCommand(theme: Theme, text: string): string {
+  const match = /^(\/[A-Za-z]+)(?=$|\s)/.exec(text)
+  if (match === null) return text
+  const token = match[1] ?? ''
+  if (!isKnownCommand(token)) return text
+  return `${theme.accent(token)}${text.slice(token.length)}`
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -197,7 +206,7 @@ export function createRenderer(
       window = window.slice(1)
     }
 
-    return `${theme.accent(prompt)}${window}`
+    return `${theme.accent(prompt)}${tintCommand(theme, window)}`
   }
 
   function inputLine(state: ViewState, width: number): string {
@@ -215,7 +224,21 @@ export function createRenderer(
     const at = windowText.slice(localCursor, localCursor + 1) || ' '
     const after = windowText.slice(localCursor + 1)
 
-    const body = `${theme.accent(prompt)}${before}${theme.reversed(at)}${after}`
+    const command = /^(\/[A-Za-z]+)(?=$|\s)/.exec(text)
+    const tokenLength = command !== null && isKnownCommand(command[1] ?? '') ? (command[1]?.length ?? 0) : 0
+    const paint = (segment: string, absoluteStart: number): string => {
+      if (tokenLength === 0) return segment
+      const absoluteEnd = absoluteStart + segment.length
+      if (absoluteEnd <= tokenLength) return theme.accent(segment)
+      if (absoluteStart >= tokenLength) return segment
+      const split = tokenLength - absoluteStart
+      return `${theme.accent(segment.slice(0, split))}${segment.slice(split)}`
+    }
+
+    const body = `${theme.accent(prompt)}${paint(before, start)}${theme.reversed(at)}${paint(
+      after,
+      start + localCursor + 1,
+    )}`
     const used = textWidth(prompt + windowText) + 1
     const padding = Math.max(0, width - used)
 
@@ -327,7 +350,11 @@ export function createRenderer(
   }
 
   function shortcutLine(state: ViewState, width: number): string {
-    const left = state.busy ? 'Ctrl-C 中断' : 'Enter 发送 · /help 命令'
+    const left = state.busy
+      ? 'Ctrl-C 中断'
+      : state.input.startsWith('/')
+        ? 'Tab 补全 · Enter 执行'
+        : 'Enter 发送 · /help 命令'
     const right = 'Shift+Tab 模式 · Ctrl+E 展开 · PgUp/PgDn 滚动'
     const gap = width - textWidth(left) - textWidth(right) - 1
 
@@ -454,7 +481,15 @@ export function createRenderer(
           ? null
           : state.notice
     const hasNoticeLine = state.modal !== null || state.busy || state.notice !== null
-    const baseHeight = Math.max(1, height - 6 - (hasNoticeLine ? 1 : 0))
+    const suggestionLimit = Math.max(0, Math.min(6, height - 9))
+    const suggestions =
+      state.modal === null && suggestionLimit > 0
+        ? commandSuggestions(state.input, suggestionLimit)
+        : []
+    const baseHeight = Math.max(
+      1,
+      height - 6 - (hasNoticeLine ? 1 : 0) - suggestions.length,
+    )
     let body: string[] = []
     const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
 
@@ -574,6 +609,10 @@ export function createRenderer(
       const label = state.unread > 0 ? ` 回到底部 · ${state.unread} 条新内容 ` : ' 回到底部 '
       lines.push(`  ${theme.reversed(label)}`)
       bottomRow = lines.length
+    }
+
+    for (const command of suggestions) {
+      lines.push(`  ${theme.accent(command.name)} ${theme.dim(command.description)}`)
     }
 
     const innerWidth = Math.max(0, width - 2)

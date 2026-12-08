@@ -25,3 +25,11 @@ export { parseKeys } from './keys.ts'
 export type { EditorState, KeyResult } from './editor.ts'
 export { applyKey, createEditor } from './editor.ts'
 export { configPath, readMode, writeMode } from './config.ts'
+export type { CommandInfo } from './commands.ts'
+export {
+  COMMANDS,
+  commandSuggestions,
+  completeCommand,
+  isKnownCommand,
+  matchingCommands,
+} from './commands.ts'

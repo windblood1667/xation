@@ -8,6 +8,8 @@ import {
   applyKey,
   CLAUDE_COLORS,
   colorEnabled,
+  COMMANDS,
+  completeCommand,
   createEditor,
   createRenderer,
   estimateTokens,
@@ -267,7 +269,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /approver [provider]  /market [list|install|remove]  /job [list|start|logs|stop]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|classic]'
+      return ['命令（Tab 补全）：', ...COMMANDS.map((entry) => `  ${entry.name}  ${entry.description}`)].join('\n')
 
     case '/approver': {
       const allowed = ['current', 'endpoint', 'allow-all', 'ask']
@@ -857,17 +859,13 @@ function runInteractive(): void {
 
     try {
       await setup.call('submit', setupValues)
-      const reply = await testConnection(model)
+      await testConnection(model)
       await settings.call('set', { key: 'model.verified', value: 'true' })
       const stored = (await settings.call('all', {})) as Record<string, string>
       prices = pricesFrom(process.env, stored)
       modelName = process.env['XATION_MODEL'] ?? setupValues['model.model'] ?? ''
       set({ type: 'setup', setup: null })
       set({ type: 'status', status: { model: modelName } })
-      set({
-        type: 'notice',
-        text: reply.length > 0 ? `连接成功 · ${reply.slice(0, 40)}` : '连接成功',
-      })
 
       const retry = retryText
       retryText = null
@@ -1107,7 +1105,7 @@ function runInteractive(): void {
           void runTurn(text)
           return
         }
-        set({ type: 'tool', text: output })
+        set({ type: 'system', text: output })
         set({ type: 'status', status: { mode } })
       } catch (error) {
         set({ type: 'notice', text: `出错了：${messageOf(error)}` })
@@ -1311,6 +1309,15 @@ function runInteractive(): void {
     }
 
     if (key.type === 'ctrl') {
+      if (key.key === 'i') {
+        const completed = completeCommand(state.input)
+        if (completed !== null) {
+          editor = { ...editor, text: completed, cursor: completed.length, historyIndex: -1 }
+          set({ type: 'input', text: completed })
+          set({ type: 'cursor', cursor: completed.length })
+        }
+        return
+      }
       if (key.key === 'e') {
         set({ type: 'expand.tools', expanded: !state.expandTools })
         return
