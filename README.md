@@ -126,11 +126,23 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 首次启动如果没有可用配置，会先确认是否信任当前目录，再进入整屏引导：
 
 0. 目录信任：第一次在某个目录启动会问“是否信任这个目录”，信任后记住；选“否”直接退出。
-1. 选择提供商（OpenAI 兼容 / Anthropic / DeepSeek / 自定义），↑↓ 选择、Enter 确认。
+1. 选择提供商：预设来自你自己的 `~/.xation/providers.json`，程序不内置任何厂商和模型；没有这个文件时只有“自定义”，直接填地址、密钥、模型。
 2. 填 API 地址、密钥、模型名；密钥显示为 `*`。
 3. 自动发一条最小请求测试连接；成功才写入完成标记并进入主界面，失败会显示原因，Enter 重试、Esc 修改。
 
 之后可以随时敲 `/setup` 重走；Esc 可跳过。
+
+`providers.json` 格式：
+
+```json
+{
+  "providers": [
+    { "id": "work", "label": "公司端点", "baseUrl": "https://your-endpoint/v1", "model": "your-model" }
+  ]
+}
+```
+
+条目只影响引导页的候选地址与模型；密钥仍然单独填写。
 
 也可以用环境变量覆盖（`XATION_BASE_URL` / `XATION_API_KEY` / `XATION_MODEL` / `XATION_CONTEXT_WINDOW`），设置文件作为兜底。
 

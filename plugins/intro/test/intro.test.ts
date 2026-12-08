@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { createIntro } from '../intro.ts'
 import type { SettingsClient } from '../intro.ts'
 
@@ -32,12 +36,37 @@ test('缺配置时需要引导，验证通过后才算完成', async () => {
   assert.deepEqual(await intro.status(), { configured: true })
 })
 
-test('预设覆盖常见提供商，自定义保持空白', () => {
-  const intro = createIntro(memorySettings())
-  const presets = intro.presets()
-  assert.ok(presets.some((preset) => preset.id === 'deepseek'))
-  const custom = presets.find((preset) => preset.id === 'custom')
-  assert.equal(custom?.baseUrl, '')
+test('预设只来自用户 providers.json，自定义始终存在', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-providers-'))
+  const file = join(dir, 'providers.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      providers: [{ id: 'mine', label: '我的端点', baseUrl: 'https://example.test/v1', model: 'm' }],
+    }),
+  )
+  process.env['XATION_PROVIDERS_FILE'] = file
+
+  try {
+    const presets = createIntro(memorySettings()).presets()
+    assert.ok(presets.some((preset) => preset.id === 'mine'))
+    assert.equal(presets.find((preset) => preset.id === 'custom')?.baseUrl, '')
+  } finally {
+    delete process.env['XATION_PROVIDERS_FILE']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('没有 providers.json 时只有自定义，不内置任何提供商', () => {
+  process.env['XATION_PROVIDERS_FILE'] = join(tmpdir(), 'xation-no-providers.json')
+  try {
+    assert.deepEqual(
+      createIntro(memorySettings()).presets().map((preset) => preset.id),
+      ['custom'],
+    )
+  } finally {
+    delete process.env['XATION_PROVIDERS_FILE']
+  }
 })
 
 test('少填一项会被拒绝，并点名是哪一项', async () => {

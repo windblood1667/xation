@@ -42,6 +42,7 @@
 - MCP：HTTP/SSE 传输、会话 ID、静态 Bearer 头
 - 沙箱：命令工具在 macOS 用 sandbox-exec，Linux 用 bwrap；preferred 降级、require 拒绝
 - 自动审批器：auto 模式把工具调用交给当前模型、通用端点或明确放行/询问；`/approver` 切换
+- 引导页：删除内置厂商/地址/模型预设，改读用户自己的 `providers.json`，默认只有自定义
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
 - 界面标记统一用 `> - · /` 等通用字符，不再依赖特殊符号字体
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看

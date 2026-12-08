@@ -1,3 +1,8 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { xationHome } from '../../sdk/src/index.ts'
+
 export interface Field {
   readonly key: string
   readonly label: string
@@ -12,32 +17,42 @@ export interface Preset {
   readonly model: string
 }
 
-export const PRESETS: readonly Preset[] = [
-  {
-    id: 'openai',
-    label: 'OpenAI 兼容',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4.1-mini',
-  },
-  {
-    id: 'anthropic',
-    label: 'Anthropic（需 Anthropic 模型插件）',
-    baseUrl: 'https://api.anthropic.com/v1',
-    model: 'claude-sonnet-4-5',
-  },
-  {
-    id: 'deepseek',
-    label: 'DeepSeek（OpenAI 兼容）',
-    baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
-  },
-  {
-    id: 'custom',
-    label: '自定义',
-    baseUrl: '',
-    model: '',
-  },
-]
+const CUSTOM: Preset = { id: 'custom', label: '自定义', baseUrl: '', model: '' }
+
+function providersFile(): string {
+  return process.env['XATION_PROVIDERS_FILE'] ?? path.join(xationHome(), 'providers.json')
+}
+
+export function loadPresets(file: string = providersFile()): Preset[] {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const raw = Array.isArray(parsed)
+      ? parsed
+      : parsed !== null && typeof parsed === 'object' && Array.isArray((parsed as { providers?: unknown }).providers)
+        ? (parsed as { providers: unknown[] }).providers
+        : []
+
+    const presets: Preset[] = []
+    for (const entry of raw) {
+      if (entry === null || typeof entry !== 'object') continue
+      const record = entry as Record<string, unknown>
+      if (typeof record['id'] !== 'string' || record['id'].length === 0) continue
+      if (typeof record['label'] !== 'string' || record['label'].length === 0) continue
+      presets.push({
+        id: record['id'],
+        label: record['label'],
+        baseUrl: typeof record['baseUrl'] === 'string' ? record['baseUrl'] : '',
+        model: typeof record['model'] === 'string' ? record['model'] : '',
+      })
+    }
+
+    if (!presets.some((preset) => preset.id === 'custom')) presets.push(CUSTOM)
+    return presets
+  } catch {
+    // 没有配置文件或格式错误：只提供自定义输入
+    return [CUSTOM]
+  }
+}
 
 export interface SettingsClient {
   call(method: string, payload?: unknown): Promise<unknown>
@@ -47,10 +62,10 @@ const FIELDS: readonly Field[] = [
   {
     key: 'model.baseUrl',
     label: 'API 地址',
-    example: 'https://api.deepseek.com/v1 或 https://api.anthropic.com/v1',
+    example: 'https://your-endpoint/v1',
   },
   { key: 'model.apiKey', label: 'API 密钥', example: 'sk-...', secret: true },
-  { key: 'model.model', label: '模型名', example: 'deepseek-chat / claude-sonnet-4-5' },
+  { key: 'model.model', label: '模型名', example: 'your-model' },
 ]
 
 export function createIntro(settings: SettingsClient) {
@@ -67,7 +82,7 @@ export function createIntro(settings: SettingsClient) {
   return {
     fields: () => FIELDS.map((field) => ({ ...field })),
 
-    presets: () => PRESETS.map((preset) => ({ ...preset })),
+    presets: () => loadPresets(),
 
     needsSetup,
 
