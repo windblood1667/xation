@@ -44,6 +44,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>`、`/undo [文件]` —— 文件工具；写入前自动留检查点，`/undo` 回退最近一次（或指定文件）的写入
 - `/history [关键词]` —— 最近输入历史；带关键词时做包含匹配
 - `/outline [list|show|save|delete]` —— 计划文件；`save` 不写正文时保存上一轮回答
+- 助手消息按 Markdown 渲染：标题、列表、粗体、行内代码、代码块；链接变成终端可点击的 OSC 8 链接。
+- 工具调用显示为卡片，默认折叠成一行（工具名 + 行数），`Ctrl+E` 展开/收起完整输出。
 - `/trust` —— 当前目录是否已信任
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本

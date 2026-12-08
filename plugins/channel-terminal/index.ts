@@ -210,6 +210,7 @@ async function turn(
   effort: 'low' | 'medium' | 'high' | null,
   onText: (chunk: string) => void,
   onUsage: (usage: UsageEvent) => void,
+  onTool: (name: string, output: string) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
@@ -219,6 +220,8 @@ async function turn(
     const chunk = event as {
       readonly type?: string
       readonly text?: string
+      readonly name?: string
+      readonly output?: string
       readonly inputTokens?: number
       readonly outputTokens?: number
       readonly contextWindow?: number
@@ -226,6 +229,7 @@ async function turn(
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
+    if (chunk.type === 'tool') onTool(chunk.name ?? '工具', chunk.output ?? '')
     if (chunk.type === 'usage') {
       onUsage({
         type: 'usage',
@@ -642,6 +646,9 @@ function runInteractive(): void {
             tokens = reported
             set({ type: 'status', status: { tokens: reported } })
           }
+        },
+        (name, output) => {
+          set({ type: 'tool', title: name, text: output })
         },
         controller.signal,
       )
@@ -1196,6 +1203,10 @@ function runInteractive(): void {
     }
 
     if (key.type === 'ctrl') {
+      if (key.key === 'e') {
+        set({ type: 'expand.tools', expanded: !state.expandTools })
+        return
+      }
       const command = tuiConfig.bindings[`ctrl-${key.key}`]
       if (command !== undefined && !modalClose && approval === null) void submit(command)
       return
@@ -1368,7 +1379,7 @@ async function runPipe(): Promise<void> {
           process.stderr.write(`连接失败：${messageOf(error)}\n`)
           continue
         }
-        await turn(text, null, (chunk) => process.stdout.write(chunk), () => {})
+        await turn(text, null, (chunk) => process.stdout.write(chunk), () => {}, () => {})
         process.stdout.write('\n')
         continue
       }

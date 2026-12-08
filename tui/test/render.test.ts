@@ -442,8 +442,27 @@ test('setup: 凭据页遮住密钥并显示当前输入', () => {
   assert.ok(visible.includes('API 地址'))
 })
 
-test('transcript: 全屏显示历史消息并支持滚动', () => {
-  const terminal = fakeTerminal(50, 10)
+test('tool card: 默认折叠，展开后显示完整输出', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'tool', title: 'read', text: '文件内容\n第二行' })
+  renderer.render(state)
+  let visible = stripControl(terminal.output())
+  assert.ok(visible.includes('read'))
+  assert.ok(visible.includes('Ctrl+E 展开'))
+  assert.ok(!visible.includes('第二行'))
+
+  const before = terminal.output().length
+  state = applyEvent(state, { type: 'expand.tools', expanded: true })
+  renderer.render(state)
+  visible = stripControl(terminal.output().slice(before))
+  assert.ok(visible.includes('第二行'))
+  assert.ok(visible.includes('Ctrl+E 收起'))
+})
+
+test('transcript: 全屏显示历史消息并支持滚动', () => {  const terminal = fakeTerminal(50, 10)
   const renderer = createRenderer(terminal)
 
   let state = initialState('inline')

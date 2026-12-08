@@ -3,6 +3,7 @@ import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
 import { formatDuration, formatTokens } from './format.ts'
+import { renderMarkdown } from './markdown.ts'
 import { textWidth, truncate, wrap } from './wrap.ts'
 
 export interface Terminal {
@@ -432,6 +433,31 @@ export function createRenderer(
       state.messages.forEach((message, index) => {
         if (index > 0 && layout.spacing === 1) body.push('')
         const prefix = rolePrefix(message.role, theme)
+
+        if (message.role === 'assistant') {
+          const rendered = renderMarkdown(message.text, Math.max(4, width - PREFIX_WIDTH), theme)
+          rendered.forEach((line, lineIndex) => {
+            body.push(lineIndex === 0 ? `${prefix}${line}` : `  ${line}`)
+          })
+          return
+        }
+
+        if (message.role === 'tool') {
+          const title = message.title ?? '工具'
+          const detail = message.text
+          if (!state.expandTools) {
+            const lines = detail.split('\n').length
+            body.push(`${prefix}${theme.bold(title)}${theme.dim(` · ${lines} 行 · Ctrl+E 展开`)}`)
+            return
+          }
+
+          body.push(`${prefix}${theme.bold(title)}${theme.dim(' · Ctrl+E 收起')}`)
+          for (const line of detail.split('\n')) {
+            body.push(`  ${theme.dim(truncate(line, Math.max(4, width - 2)))}`)
+          }
+          return
+        }
+
         const paint = message.role === 'system' ? theme.dim : (line: string) => line
         const wrapped = wrap(message.text, Math.max(1, width - PREFIX_WIDTH))
         wrapped.forEach((line, lineIndex) => {

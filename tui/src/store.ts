@@ -5,6 +5,7 @@ export interface ViewMessage {
   readonly id: string
   readonly role: ViewRole
   readonly text: string
+  readonly title?: string
   readonly done: boolean
 }
 
@@ -63,13 +64,14 @@ export interface ViewState {
   readonly setup: ViewSetup | null
   readonly transcript: boolean
   readonly transcriptScroll: number
+  readonly expandTools: boolean
 }
 
 export type ViewEvent =
   | { readonly type: 'user'; readonly text: string }
   | { readonly type: 'assistant.delta'; readonly id: string; readonly text: string }
   | { readonly type: 'assistant.end'; readonly id: string }
-  | { readonly type: 'tool'; readonly text: string }
+  | { readonly type: 'tool'; readonly text: string; readonly title?: string }
   | { readonly type: 'system'; readonly text: string }
   | { readonly type: 'notice'; readonly text: string }
   | { readonly type: 'mode'; readonly mode: ViewMode }
@@ -93,6 +95,7 @@ export type ViewEvent =
   | { readonly type: 'setup'; readonly setup: ViewSetup | null }
   | { readonly type: 'transcript'; readonly open: boolean }
   | { readonly type: 'transcript.scroll'; readonly scroll: number }
+  | { readonly type: 'expand.tools'; readonly expanded: boolean }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -114,6 +117,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     setup: null,
     transcript: false,
     transcriptScroll: 0,
+    expandTools: false,
   }
 }
 
@@ -156,7 +160,13 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
         ...state,
         messages: [
           ...state.messages,
-          { id: `tool-${state.messages.length}`, role: 'tool', text: event.text, done: true },
+          {
+            id: `tool-${state.messages.length}`,
+            role: 'tool',
+            text: event.text,
+            ...(event.title === undefined ? {} : { title: event.title }),
+            done: true,
+          },
         ],
       }
     case 'system':
@@ -207,5 +217,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, transcript: event.open, transcriptScroll: 0 }
     case 'transcript.scroll':
       return { ...state, transcriptScroll: Math.max(0, event.scroll) }
+    case 'expand.tools':
+      return { ...state, expandTools: event.expanded }
   }
 }

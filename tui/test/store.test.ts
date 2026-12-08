@@ -47,3 +47,14 @@ test('transcript 开关会重置滚动位置', () => {
   assert.equal(state.transcript, true)
   assert.equal(state.transcriptScroll, 0)
 })
+
+test('工具消息保留标题，展开状态可切换', () => {
+  let state = applyEvent(initialState('fullscreen'), {
+    type: 'tool',
+    title: 'read',
+    text: '第一行\n第二行',
+  })
+  assert.equal(state.messages[0]?.title, 'read')
+  state = applyEvent(state, { type: 'expand.tools', expanded: true })
+  assert.equal(state.expandTools, true)
+})
