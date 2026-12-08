@@ -3,6 +3,8 @@ set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$ROOT/dist/xation}
+mkdir -p "$(dirname "$OUT")"
+OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;;
@@ -31,7 +33,8 @@ cp "$NODE" "$OUT/data/runtime/$RUNTIME"
 chmod +x "$OUT/data/runtime/$RUNTIME" 2>/dev/null || true
 
 cp -R "$ROOT/plugins/." "$OUT/plugins/"
-cp -R "$ROOT/plugins-official" "$OUT/plugins-official"
+rm -rf "$OUT/plugins/model-echo"
+cp -R "$ROOT/plugins-official/model-openai" "$OUT/plugins/model-openai"
 cp -R "$ROOT/contracts" "$OUT/contracts"
 cp -R "$ROOT/sdk" "$OUT/sdk"
 cp -R "$ROOT/tui" "$OUT/tui"

@@ -24,6 +24,8 @@ prepare() {
   rm -rf "$out"
   mkdir -p "$out/data/runtime" "$out/plugins"
   cp -R "$ROOT/plugins/." "$out/plugins/"
+  rm -rf "$out/plugins/model-echo"
+  cp -R "$ROOT/plugins-official/model-openai" "$out/plugins/model-openai"
   cp -R "$ROOT/contracts" "$out/contracts"
   cp -R "$ROOT/sdk" "$out/sdk"
   cp -R "$ROOT/tui" "$out/tui"
