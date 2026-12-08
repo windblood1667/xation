@@ -30,6 +30,7 @@
 - 成本：累计真实输入/输出 token，按 `XATION_PRICE_INPUT` / `XATION_PRICE_OUTPUT`（或设置文件 `model.priceInput` / `model.priceOutput`）估算，`/cost` 查看
 - 工具契约改为可等待结果；MCP stdio 客户端接上外部服务器，工具以 `mcp__服务器__工具` 暴露
 - LSP：按扩展名接语言服务器，提供诊断、跳转定义、悬停三个工具
+- 插件市场：本地目录与 git 安装、列表、删除，安装必须显式 `--trust`，来源记录到信任文件
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
 - 界面标记统一用 `> - · /` 等通用字符，不再依赖特殊符号字体
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看

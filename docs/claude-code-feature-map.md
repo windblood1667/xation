@@ -46,7 +46,7 @@
 
 | 能力 | 本地证据 | 本项目状态 |
 |---|---|---|
-| 插件市场 | `data/plugins/marketplaces`、`installed_plugins.json`、`known_marketplaces.json` | 未做：目前是目录即安装 |
+| 插件市场 | `data/plugins/marketplaces`、`installed_plugins.json`、`known_marketplaces.json` | 部分：本地目录与 git 安装/删除，显式信任；npm、签名索引、依赖解析未做 |
 | 插件配置 | `pluginConfigs`、`data/plugins/data/*` | 部分：界面插件自带 `tui.json` |
 | 技能 | 插件市场内的 `skills/*/SKILL.md` | 已做：读取 `~/.xation/skills` 与 `./.xation/skills`，模型通过 `skill` 工具加载 |
 | 自定义斜杠命令 | `cli.js` 的 skill / command 展开 | 已做：读取 `commands/*.md`，支持 `$ARGUMENTS` |
@@ -131,13 +131,14 @@
 - 成本统计：真实 token + 可配置单价，`/cost`。
 - 异步工具契约 + MCP stdio 客户端。
 - LSP：诊断、跳转定义、悬停。
+- 插件市场：本地目录 / git 安装，显式信任。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
 
-1. 插件市场与安装/卸载（本地导入 + git/npm 显式信任）
-2. 后台任务独立监督插件
-3. 沙箱（Windows / macOS / Linux）
+1. 后台任务独立监督插件
+2. 沙箱（Windows / macOS / Linux）
+3. 插件市场的 npm 安装与签名索引
 4. MCP 的 HTTP/SSE 与 OAuth
 5. LSP 的重命名 / 引用
 6. 自动压缩改为模型总结

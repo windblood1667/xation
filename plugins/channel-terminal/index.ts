@@ -26,6 +26,7 @@ import { appendHistory, loadHistory, searchHistory } from './history.ts'
 import { isTrusted, trustDirectory, trustPath } from './trust.ts'
 import { deletePlan, listPlans, readPlan, savePlan } from './plans.ts'
 import { costOf, formatUsd, pricesFrom } from './cost.ts'
+import { installGit, installLocal, listInstalled, removePlugin } from './marketplace.ts'
 import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -242,7 +243,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /market [list|install|remove]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -330,6 +331,40 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
           ? `估算成本：${cost}`
           : '还没有配置单价。下一步：设置 XATION_PRICE_INPUT / XATION_PRICE_OUTPUT，或写入 model.priceInput / model.priceOutput',
       ].join('\n')
+    }
+
+    case '/market': {
+      const action = rest.split(/\s+/)[0] ?? 'list'
+      const remainder = rest.slice(action.length).trim()
+
+      if (rest.length === 0 || action === 'list') {
+        const installed = listInstalled()
+        return installed.length === 0
+          ? '没有安装插件'
+          : installed.map((plugin) => `${plugin.name}@${plugin.version}`).join('\n')
+      }
+
+      if (action === 'install') {
+        const trust = /\s--trust$/.test(remainder)
+        const source = remainder.replace(/\s--trust$/, '').trim()
+        if (source.length === 0) return '用法：/market install <目录或 git 地址> --trust'
+        const remote = /^(https?:\/\/|git@|ssh:\/\/)/.test(source)
+        const result = remote
+          ? installGit(source, trust)
+          : installLocal(source, trust)
+        return `已安装 ${result.name}。下一步：重启 xation 让插件生效`
+      }
+
+      if (action === 'remove') {
+        const trust = /\s--trust$/.test(remainder)
+        const name = remainder.replace(/\s--trust$/, '').trim()
+        if (name.length === 0) return '用法：/market remove <名字> --trust'
+        return removePlugin(name, trust)
+          ? `已删除 ${name}。下一步：重启 xation`
+          : `没有安装 ${name}`
+      }
+
+      return `未知市场操作：${action}。下一步：list / install / remove`
     }
 
     case '/trust': {
