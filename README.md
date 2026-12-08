@@ -82,7 +82,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退；`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
-- **沙箱**：命令工具默认 `XATION_SANDBOX=auto`。macOS 用 `sandbox-exec`（只允许写工作目录），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
+- **自动审批器**：Shift+Tab 的 auto 模式不再无条件放行，而是把工具名、参数、工作目录交给审批器。`/approver current|deepseek|local|endpoint|allow-all|ask` 切换：`current` 跟随当前模型，`deepseek` / `local` 用预设端点，`endpoint` 读 `approver.baseUrl` / `approver.model` / `approver.apiKey`。审批器出错或回答不明确时转人工确认。
+- **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
 - **MCP**：`~/.xation/mcp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
 - **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market remove <名字> --trust`；安装后重启生效，信任来源记录到 `~/.xation/plugin-trust.json`。

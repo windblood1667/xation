@@ -27,7 +27,7 @@ case "$(uname -s)" in
   *) EXPECT="$WORKSPACE" ;;
 esac
 
-OUTPUT=$(printf '执行命令\n' | XATION_MODE=auto XATION_WORKSPACE="$WORKSPACE" XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
+OUTPUT=$(printf '执行命令\n' | XATION_MODE=auto XATION_AUTO_PROVIDER=allow-all XATION_WORKSPACE="$WORKSPACE" XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
 printf '%s\n' "$OUTPUT"
 
 if [ "$EXPECT" = "git version" ]; then

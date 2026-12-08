@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 
-export type SandboxMode = 'off' | 'auto' | 'require'
+export type SandboxMode = 'off' | 'preferred' | 'require'
 
 export interface SandboxPlan {
   readonly program: string
@@ -18,7 +18,7 @@ export class SandboxUnavailableError extends Error {
 
 export function sandboxMode(environment: NodeJS.ProcessEnv = process.env): SandboxMode {
   const value = environment['XATION_SANDBOX']
-  return value === 'off' || value === 'require' ? value : 'auto'
+  return value === 'off' || value === 'require' ? value : 'preferred'
 }
 
 function escapeProfile(text: string): string {

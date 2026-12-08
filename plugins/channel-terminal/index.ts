@@ -267,7 +267,20 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /market [list|install|remove]  /job [list|start|logs|stop]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /approver [provider]  /market [list|install|remove]  /job [list|start|logs|stop]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+
+    case '/approver': {
+      const allowed = ['current', 'deepseek', 'local', 'endpoint', 'allow-all', 'ask']
+      if (rest.length === 0) {
+        const current = await settings.call('get', { key: 'approver.provider' })
+        return `自动审批器：${String(current ?? 'current')}。可选 ${allowed.join(' / ')}`
+      }
+      if (!allowed.includes(rest)) {
+        return `未知审批器：${rest}。下一步：${allowed.join(' / ')}`
+      }
+      await settings.call('set', { key: 'approver.provider', value: rest })
+      return `自动审批器已切到 ${rest}`
+    }
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`

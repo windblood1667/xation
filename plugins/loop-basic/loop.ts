@@ -317,6 +317,7 @@ export function createTurn(
         } else {
           const verdict = (await policy.call('decide', {
             tool: { name: call.name, kind: info.kind },
+            args: call.args,
           })) as Verdict
 
           if (verdict.decision === 'deny') {

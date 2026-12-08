@@ -1,5 +1,6 @@
 import type { PermissionRules } from './permissions.ts'
 import { loadRules, ruleDecision } from './permissions.ts'
+import type { Reviewer } from './review.ts'
 
 export type Mode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
 export type ToolKind = 'read' | 'edit' | 'execute' | 'network'
@@ -7,7 +8,7 @@ export type Decision = 'allow' | 'deny' | 'ask'
 
 export interface DecideInput {
   readonly tool: { readonly name: string; readonly kind: ToolKind }
-  readonly args?: Record<string, unknown>
+  readonly args?: unknown
 }
 
 export interface DecideResult {
@@ -18,7 +19,7 @@ export interface DecideResult {
 export const MODES: readonly Mode[] = ['manual', 'acceptEdits', 'plan', 'auto']
 
 export interface Policy {
-  decide(input: DecideInput): DecideResult
+  decide(input: DecideInput): Promise<DecideResult>
   setMode(mode: string): Mode
   getMode(): Mode
   allowForSession(name: string): boolean
@@ -29,12 +30,13 @@ export type RulesProvider = () => PermissionRules
 export function createPolicy(
   initial: Mode = 'manual',
   rules: RulesProvider = () => loadRules().rules,
+  reviewer?: Reviewer,
 ): Policy {
   let mode: Mode = initial
   const allowed = new Set<string>()
 
   return {
-    decide(input) {
+    async decide(input) {
       const { name, kind } = input.tool
 
       const ruled = ruleDecision(rules(), name)
@@ -62,7 +64,9 @@ export function createPolicy(
         case 'plan':
           return { decision: 'deny', reason: 'plan 模式只允许读取' }
         case 'auto':
-          return { decision: 'allow', reason: 'auto 模式放行' }
+          return reviewer === undefined
+            ? { decision: 'allow', reason: 'auto 模式放行' }
+            : reviewer(name, kind, input.args)
         case 'acceptEdits':
           return kind === 'edit'
             ? { decision: 'allow', reason: 'acceptEdits 允许修改' }

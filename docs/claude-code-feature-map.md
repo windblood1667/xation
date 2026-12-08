@@ -63,7 +63,7 @@
 | 默认权限模式 | `permissions.defaultMode` | 已有：四模式 |
 | 工具允许 / 拒绝 | `allowedTools`、`disabledMcpjsonServers` | 已做：`permissions.json` 的 allow/ask/deny，支持通配，`/permissions` 查看 |
 | 目录信任 | `hasTrustDialogAccepted` | 已做：首次进入整屏确认，记住到 `trust.json` |
-| 自动模式 | auto mode 提示与分类器 | 部分：有 auto 模式，没有分类器 |
+| 自动模式 | auto mode 提示与分类器 | 部分：auto 交给可配置审批器（当前模型/DeepSeek/本地/端点），出错转人工 |
 | 沙箱 | `sandbox.*` 设置 | 部分：macOS sandbox-exec、Linux bwrap（有则用）；Windows 无内置沙箱，require 拒绝 |
 | 密钥遮罩 | 首次引导 / 权限提示 | 已有：引导页密钥显示为 `*` |
 
