@@ -1,10 +1,9 @@
-import os from 'node:os'
 import path from 'node:path'
 
-import { serve } from '../../sdk/src/index.ts'
+import { serve, xationHome } from '../../sdk/src/index.ts'
 import { createSettings } from './settings.ts'
 
-const file = process.env['XATION_SETTINGS_FILE'] ?? path.join(os.homedir(), '.xation', 'settings.json')
+const file = process.env['XATION_SETTINGS_FILE'] ?? path.join(xationHome(), 'settings.json')
 const settings = createSettings(file)
 
 await serve({

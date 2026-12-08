@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { xationHome } from '../../sdk/src/index.ts'
 
 export interface PlanInfo {
   readonly name: string
@@ -8,7 +9,7 @@ export interface PlanInfo {
 }
 
 export function planDirectory(): string {
-  return process.env['XATION_PLAN_DIR'] ?? path.join(os.homedir(), '.xation', 'plans')
+  return process.env['XATION_PLAN_DIR'] ?? path.join(xationHome(), 'plans')
 }
 
 function planFile(name: string, directory: string): string {

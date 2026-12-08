@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { xationHome } from '../../sdk/src/index.ts'
 
 const NAME = /^[a-z0-9][a-z0-9._-]*$/
 
@@ -21,7 +22,7 @@ export function pluginsRoot(): string {
 }
 
 export function trustFile(): string {
-  return process.env['XATION_PLUGIN_TRUST_FILE'] ?? path.join(os.homedir(), '.xation', 'plugin-trust.json')
+  return process.env['XATION_PLUGIN_TRUST_FILE'] ?? path.join(xationHome(), 'plugin-trust.json')
 }
 
 interface ManifestShape {

@@ -19,26 +19,21 @@ if [ "$WINDOWS" = 1 ]; then
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/data/runtime" "$OUT/plugins"
+mkdir -p "$OUT/.xation/runtime"
 
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$BINARY" .
 
 NODE=$(command -v node || true)
 if [ -z "$NODE" ]; then
-  echo "找不到 node。下一步：安装 Node 24 以上，或把运行时放到 data/runtime/$RUNTIME" >&2
+  echo "找不到 node。下一步：安装 Node 24 以上" >&2
   exit 1
 fi
 
-cp "$NODE" "$OUT/data/runtime/$RUNTIME"
-chmod +x "$OUT/data/runtime/$RUNTIME" 2>/dev/null || true
+cp "$NODE" "$OUT/.xation/runtime/$RUNTIME"
+chmod +x "$OUT/.xation/runtime/$RUNTIME" 2>/dev/null || true
 
-cp -R "$ROOT/plugins/." "$OUT/plugins/"
-rm -rf "$OUT/plugins/model-echo"
-cp -R "$ROOT/plugins-official/model-openai" "$OUT/plugins/model-openai"
-cp -R "$ROOT/contracts" "$OUT/contracts"
-cp -R "$ROOT/sdk" "$OUT/sdk"
-cp -R "$ROOT/tui" "$OUT/tui"
-printf '0.0.1\n' > "$OUT/data/version"
+node "$ROOT/tools/bundle-dist.mjs" "$OUT/.xation" "$ROOT"
+printf '0.0.1\n' > "$OUT/.xation/version"
 
 if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "$OUT/$BINARY"

@@ -1,8 +1,14 @@
 import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 
 import { createReader, writeFrame } from './frames.ts'
 import type { Message } from './frames.ts'
 import { connectEndpoint, dial, listenOn, localAddress, removeSocket } from './net.ts'
+
+export function xationHome(): string {
+  return process.env['XATION_HOME'] ?? path.join(os.homedir(), '.xation')
+}
 
 export interface Binding {
   readonly address: string

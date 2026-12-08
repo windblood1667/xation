@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { xationHome } from '../../sdk/src/index.ts'
 
 export interface HistoryEntry {
   readonly text: string
@@ -9,7 +10,7 @@ export interface HistoryEntry {
 }
 
 export function historyPath(): string {
-  return process.env['XATION_HISTORY_FILE'] ?? path.join(os.homedir(), '.xation', 'history.jsonl')
+  return process.env['XATION_HISTORY_FILE'] ?? path.join(xationHome(), 'history.jsonl')
 }
 
 function readEntries(file: string): HistoryEntry[] {

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { ToolDescriptor } from '../../contracts/tool/types.ts'
+import { xationHome } from '../../sdk/src/index.ts'
 
 interface ServerConfig {
   readonly command: string
@@ -223,7 +224,7 @@ export interface LspBridge {
 }
 
 function configFile(): string {
-  return process.env['XATION_LSP_FILE'] ?? path.join(os.homedir(), '.xation', 'lsp.json')
+  return process.env['XATION_LSP_FILE'] ?? path.join(xationHome(), 'lsp.json')
 }
 
 function loadServers(): Record<string, ServerConfig> {

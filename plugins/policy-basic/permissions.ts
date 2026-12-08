@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { xationHome } from '../../sdk/src/index.ts'
 
 export interface PermissionRules {
   readonly allow: readonly string[]
@@ -20,7 +21,7 @@ export function defaultRuleFiles(): string[] {
   const override = process.env['XATION_PERMISSIONS_FILE']
   if (override !== undefined && override.length > 0) return [override]
   return [
-    path.join(os.homedir(), '.xation', 'permissions.json'),
+    path.join(xationHome(), 'permissions.json'),
     path.join(process.cwd(), '.xation', 'permissions.json'),
   ]
 }

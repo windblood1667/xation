@@ -3,8 +3,9 @@ import path from 'node:path'
 
 import { serve } from '../../sdk/src/index.ts'
 import { createSessionStore } from './session.ts'
+import { xationHome } from '../../sdk/src/index.ts'
 
-const directory = process.env['XATION_SESSION_DIR'] ?? path.join(os.homedir(), '.xation', 'sessions')
+const directory = process.env['XATION_SESSION_DIR'] ?? path.join(xationHome(), 'sessions')
 const store = createSessionStore(directory)
 
 await serve({

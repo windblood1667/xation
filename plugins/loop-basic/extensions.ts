@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { xationHome } from '../../sdk/src/index.ts'
 
 export interface Skill {
   readonly name: string
@@ -25,7 +26,7 @@ function roots(envName: string, sub: string): string[] {
   if (configured !== undefined && configured.length > 0) {
     return configured.split(path.delimiter).filter((entry) => entry.length > 0)
   }
-  return [path.join(os.homedir(), '.xation', sub), path.join(process.cwd(), '.xation', sub)]
+  return [path.join(xationHome(), sub), path.join(process.cwd(), '.xation', sub)]
 }
 
 function parseFile(text: string): ParsedFile {
@@ -135,7 +136,7 @@ export function loadMemory(
 }
 
 export function autoMemoryPath(): string {
-  return process.env['XATION_AUTO_MEMORY_FILE'] ?? path.join(os.homedir(), '.xation', 'memory.md')
+  return process.env['XATION_AUTO_MEMORY_FILE'] ?? path.join(xationHome(), 'memory.md')
 }
 
 export function loadAutoMemory(file: string = autoMemoryPath()): string {

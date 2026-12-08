@@ -15,14 +15,14 @@ check() {
     return 0
   fi
 
-  for required in "$binary" "data/runtime/$runtime" "data/version" "plugins" "contracts"; do
+  for required in "$binary" ".xation/runtime/$runtime" ".xation/version" ".xation/plugins"; do
     if [ ! -e "$dir/$required" ]; then
       printf '✗ %s 缺少 %s\n' "$name" "$required" >&2
       failures=$((failures + 1))
     fi
   done
 
-  plugins=$(find "$dir/plugins" -maxdepth 1 -mindepth 1 -type d | wc -l | tr -d ' ')
+  plugins=$(find "$dir/.xation/plugins" -maxdepth 1 -mindepth 1 -type d | wc -l | tr -d ' ')
   if [ "$plugins" -lt 5 ]; then
     printf '✗ %s 插件数量只有 %s\n' "$name" "$plugins" >&2
     failures=$((failures + 1))

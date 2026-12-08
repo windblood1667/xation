@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { xationHome } from '../../sdk/src/index.ts'
 
 export type HookEvent = 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop'
 
@@ -49,7 +50,7 @@ function files(): string[] {
   const override = process.env['XATION_HOOKS_FILE']
   if (override !== undefined && override.length > 0) return [override]
   return [
-    path.join(os.homedir(), '.xation', 'hooks.json'),
+    path.join(xationHome(), 'hooks.json'),
     path.join(process.cwd(), '.xation', 'hooks.json'),
   ]
 }

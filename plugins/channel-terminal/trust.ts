@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { xationHome } from '../../sdk/src/index.ts'
 
 interface TrustRecord {
   readonly path: string
@@ -13,7 +14,7 @@ interface TrustFile {
 }
 
 export function trustPath(): string {
-  return process.env['XATION_TRUST_FILE'] ?? path.join(os.homedir(), '.xation', 'trust.json')
+  return process.env['XATION_TRUST_FILE'] ?? path.join(xationHome(), 'trust.json')
 }
 
 function key(directory: string): string {

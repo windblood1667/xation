@@ -157,10 +157,10 @@ XATION_MODEL=your-model \
 ```bash
 sh tools/build-dist.sh        # 只生成当前平台：dist/xation
 sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
-dist/xation/xation            # 直接跑：内核、运行时、插件都在这个目录里
+dist/xation/xation            # 直接跑：内核、运行时、插件、用户数据都在 .xation/
 ```
 
-发行目录里 `xation` 是内核本体，`data/runtime` 是给插件用的运行时，`plugins/` 是全部插件。复制即安装，删除即卸载。
+发行目录只有内核和 `.xation/`：`.xation/runtime` 是运行时，`.xation/plugins` 是全部插件（每个插件是自包含模块），配置、会话与信任文件也在 `.xation/`。复制文件夹即安装，删除即卸载；插件和用户数据一起搬走。没有 `data/`、`sdk/`、`contracts/`、`tui/` 或 `package.json` 散在安装目录里。
 
 `build-dist-all.sh` 会下载对应平台的 Node 运行时，产出 `dist/xation-win`（PE32+ x64）和 `dist/xation-linux`（ELF x64）。这两份只验证了产物格式与目录结构；Windows / Linux 的实机运行需要对应系统。
 
@@ -171,8 +171,8 @@ macOS 构建会自动做 **ad-hoc 签名**（`codesign -s -`），不需要 Appl
 ```
 kernel/             Go 内核：装载、排序、拉起、监督、登记
 sdk/                插件 SDK：握手、分帧、流式、取消、一次性令牌
-plugins/            默认插件（回声模型、循环、终端）
-plugins-official/   官方可选插件（OpenAI 兼容、Anthropic 两个真模型）
+plugins/            默认插件（发布时打包成自包含模块）
+plugins-official/   源码仓库里的可选实现（Anthropic 等），发布时选择需要的打进 .xation/plugins
 contracts/          公共契约：chat-model、session、tool、channel，类型 + 一致性断言
 docs/               设计文档、计划、插件写作指南
 examples/           插件模板

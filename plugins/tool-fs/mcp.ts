@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { ToolDescriptor } from '../../contracts/tool/types.ts'
+import { xationHome } from '../../sdk/src/index.ts'
 
 interface ServerConfig {
   readonly command: string
@@ -165,7 +166,7 @@ export interface McpBridge {
 }
 
 function configFile(): string {
-  return process.env['XATION_MCP_FILE'] ?? path.join(os.homedir(), '.xation', 'mcp.json')
+  return process.env['XATION_MCP_FILE'] ?? path.join(xationHome(), 'mcp.json')
 }
 
 function loadServers(): Record<string, ServerConfig> {

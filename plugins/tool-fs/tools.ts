@@ -11,6 +11,7 @@ const MAX_READ_BYTES = 200_000
 const CHECKPOINT_KEEP = 20
 
 import type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
+import { xationHome } from '../../sdk/src/index.ts'
 
 export type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
 
@@ -80,7 +81,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
   const checkpointDir =
     options.directory ??
     process.env['XATION_CHECKPOINT_DIR'] ??
-    path.join(os.homedir(), '.xation', 'checkpoints')
+    path.join(xationHome(), 'checkpoints')
 
   function checkpointFolder(target: string): string {
     const hash = crypto.createHash('sha256').update(target).digest('hex').slice(0, 16)

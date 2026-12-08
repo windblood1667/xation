@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { xationHome } from '../../sdk/src/index.ts'
 import type { ThemeColors } from '../../tui/src/index.ts'
 
 export type TuiTheme = 'claude' | 'mono'
@@ -43,7 +46,7 @@ const BANNERS: readonly TuiBanner[] = ['on', 'off']
 const NOTIFY: readonly TuiNotify[] = ['on', 'off']
 
 export function tuiConfigPath(): string {
-  return fileURLToPath(new URL('./tui.json', import.meta.url))
+  return path.join(xationHome(), 'tui.json')
 }
 
 function pickEnum<Value extends string>(
@@ -134,14 +137,15 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
   return { config, warning: warnings.length === 0 ? null : warnings.join('；') }
 }
 
-export function loadTuiConfig(source: URL = new URL('./tui.json', import.meta.url)): LoadedTuiConfig {
-  if (!existsSync(source)) {
+export function loadTuiConfig(source: string | URL = tuiConfigPath()): LoadedTuiConfig {
+  const file = typeof source === 'string' ? source : fileURLToPath(source)
+  if (!existsSync(file)) {
     return { config: DEFAULT_TUI_CONFIG, warning: null }
   }
 
   let text: string
   try {
-    text = readFileSync(source, 'utf8')
+    text = readFileSync(file, 'utf8')
   } catch (error) {
     return {
       config: DEFAULT_TUI_CONFIG,
@@ -230,13 +234,14 @@ export function loadThemeFile(file: string): {
 
 export function saveTuiConfig(
   patch: Partial<TuiConfig>,
-  source: URL = new URL('./tui.json', import.meta.url),
+  source: string | URL = tuiConfigPath(),
 ): TuiConfig {
+  const file = typeof source === 'string' ? source : fileURLToPath(source)
   let raw: Record<string, unknown> = {}
 
-  if (existsSync(source)) {
+  if (existsSync(file)) {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(source, 'utf8'))
+      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
       if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
         raw = parsed as Record<string, unknown>
       }
@@ -250,7 +255,7 @@ export function saveTuiConfig(
   if (warning !== null) throw new Error(`${warning}。下一步：改回合法取值，或删掉 tui.json 用默认配置`)
 
   writeFileSync(
-    source,
+    file,
     `${JSON.stringify({ $schema: './tui.schema.json', ...merged }, null, 2)}\n`,
     'utf8',
   )

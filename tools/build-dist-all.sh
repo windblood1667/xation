@@ -13,7 +13,7 @@ if [ ! -f "$CACHE/win/node.exe" ]; then
   curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/win-x64/node.exe" -o "$CACHE/win/node.exe"
 fi
 
-if [ ! -x "$CACHE/linux/bin/node" ]; then
+if [ ! -f "$CACHE/linux/bin/node" ]; then
   mkdir -p "$CACHE/linux"
   curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" -o "$CACHE/linux.tar.gz"
   tar -xzf "$CACHE/linux.tar.gz" -C "$CACHE/linux" --strip-components=1
@@ -22,14 +22,12 @@ fi
 prepare() {
   out=$1
   rm -rf "$out"
-  mkdir -p "$out/data/runtime" "$out/plugins"
-  cp -R "$ROOT/plugins/." "$out/plugins/"
-  rm -rf "$out/plugins/model-echo"
-  cp -R "$ROOT/plugins-official/model-openai" "$out/plugins/model-openai"
-  cp -R "$ROOT/contracts" "$out/contracts"
-  cp -R "$ROOT/sdk" "$out/sdk"
-  cp -R "$ROOT/tui" "$out/tui"
-  printf '0.0.1\n' > "$out/data/version"
+  mkdir -p "$out/.xation/runtime"
+  cp -R "$ROOT/plugins/." "$out/.xation/plugins/"
+  rm -rf "$out/.xation/plugins/model-echo"
+  cp -R "$ROOT/plugins-official/model-openai" "$out/.xation/plugins/model-openai"
+  node "$ROOT/tools/bundle-dist.mjs" "$out/.xation" "$ROOT"
+  printf '0.0.1\n' > "$out/.xation/version"
 }
 
 # 本机发行版
@@ -41,8 +39,8 @@ esac
 OUT="$OUT_ROOT/xation"
 prepare "$OUT"
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$HOST_BINARY" .
-cp "$(command -v node)" "$OUT/data/runtime/$HOST_RUNTIME"
-chmod +x "$OUT/data/runtime/$HOST_RUNTIME" 2>/dev/null || true
+cp "$(command -v node)" "$OUT/.xation/runtime/$HOST_RUNTIME"
+chmod +x "$OUT/.xation/runtime/$HOST_RUNTIME" 2>/dev/null || true
 
 if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "$OUT/$HOST_BINARY"
@@ -54,15 +52,15 @@ printf '已生成 %s\n' "$OUT"
 OUT="$OUT_ROOT/xation-win"
 prepare "$OUT"
 GOOS=windows GOARCH=amd64 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation.exe" .
-cp "$CACHE/win/node.exe" "$OUT/data/runtime/node.exe"
+cp "$CACHE/win/node.exe" "$OUT/.xation/runtime/node.exe"
 printf '已生成 %s\n' "$OUT"
 
 # Linux
 OUT="$OUT_ROOT/xation-linux"
 prepare "$OUT"
 GOOS=linux GOARCH=amd64 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation" .
-cp "$CACHE/linux/bin/node" "$OUT/data/runtime/node"
-chmod +x "$OUT/data/runtime/node"
+cp "$CACHE/linux/bin/node" "$OUT/.xation/runtime/node"
+chmod +x "$OUT/.xation/runtime/node"
 printf '已生成 %s\n' "$OUT"
 
 printf '\n产物：\n'
