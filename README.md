@@ -85,7 +85,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **MCP**：`~/.xation/mcp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；服务器工具会以 `mcp__名字__工具` 出现在工具列表里。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
 - **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market remove <名字> --trust`；安装后重启生效，信任来源记录到 `~/.xation/plugin-trust.json`。
-- **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供 `lsp_diagnostics`、`lsp_definition`、`lsp_hover` 三个工具。
+- **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供诊断、跳转定义、悬停、引用、重命名五个工具；重命名只应用工作目录内的编辑。
 - **自动压缩**：上下文字符数超过 `XATION_COMPACT_CHARS`（默认 120000）时，从消息边界丢弃较早内容，保留最近 `XATION_COMPACT_KEEP` 条（默认 12）。
 - **自动记忆**：`XATION_AUTO_MEMORY=1` 时，每轮把用户请求与回答摘要追加到 `~/.xation/memory.md`，下次作为上下文注入；默认关闭。
 - 完整的 Claude Code 本地能力盘点与差距见 `docs/claude-code-feature-map.md`。

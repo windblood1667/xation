@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -45,6 +45,10 @@ process.stdin.on('data', (chunk) => {
       send({ jsonrpc: '2.0', id: body.id, result: [{ uri: body.params.textDocument.uri, range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } } }] })
     } else if (body.method === 'textDocument/hover') {
       send({ jsonrpc: '2.0', id: body.id, result: { contents: 'HOVER-INFO' } })
+    } else if (body.method === 'textDocument/references') {
+      send({ jsonrpc: '2.0', id: body.id, result: [{ uri: body.params.textDocument.uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } } }] })
+    } else if (body.method === 'textDocument/rename') {
+      send({ jsonrpc: '2.0', id: body.id, result: { changes: { [body.params.textDocument.uri]: [{ range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } }, newText: body.params.newName }] } } })
     }
   }
 })
@@ -63,12 +67,15 @@ process.stdin.on('data', (chunk) => {
   process.env['XATION_LSP_FILE'] = config
 
   try {
-    const bridge = await createLspBridge()
+    const bridge = await createLspBridge(dir)
     try {
       assert.ok(bridge.tools.some((tool) => tool.name === 'lsp_diagnostics'))
       assert.match(await bridge.diagnostics(file), /示例诊断/)
       assert.match(await bridge.definition(file, 0, 8), /demo\.ts|file:/)
       assert.equal(await bridge.hover(file, 0, 8), 'HOVER-INFO')
+      assert.match(await bridge.references(file, 0, 8), /demo\.ts|file:/)
+      assert.match(await bridge.rename(file, 0, 8, 'renamed'), /1 个文件/)
+      assert.equal(readFileSync(file, 'utf8').includes('renamed'), true)
     } finally {
       bridge.close()
     }

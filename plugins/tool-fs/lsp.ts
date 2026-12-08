@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import type { ToolDescriptor } from '../../contracts/tool/types.ts'
 import { xationHome } from '../../sdk/src/index.ts'
@@ -107,6 +107,66 @@ class Server {
     return typeof result.contents === 'string'
       ? result.contents
       : JSON.stringify(result.contents, null, 2)
+  }
+
+  async references(file: string, line: number, character: number): Promise<string> {
+    this.open(file)
+    const result = (await this.request('textDocument/references', {
+      textDocument: { uri: pathToFileURL(path.resolve(file)).href },
+      position: { line, character },
+      context: { includeDeclaration: true },
+    })) as unknown[] | null
+
+    if (result === null || result.length === 0) return '没有找到引用'
+    return result.map((item) => JSON.stringify(item)).join('\n')
+  }
+
+  async rename(
+    file: string,
+    line: number,
+    character: number,
+    newName: string,
+    workspace: string,
+  ): Promise<string> {
+    this.open(file)
+    const result = (await this.request('textDocument/rename', {
+      textDocument: { uri: pathToFileURL(path.resolve(file)).href },
+      position: { line, character },
+      newName,
+    })) as { changes?: Record<string, Array<{ range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>> } | null
+
+    if (result === null || result.changes === undefined) return '没有可应用的改名编辑'
+
+    const root = path.resolve(workspace)
+    let files = 0
+    for (const [uri, edits] of Object.entries(result.changes)) {
+      const target = path.resolve(fileURLToPath(uri))
+      if (target !== root && !target.startsWith(root + path.sep)) {
+        throw new Error(`改名编辑越界：${target}。下一步：只应用工作目录内的编辑`)
+      }
+
+      let text = fs.readFileSync(target, 'utf8')
+      const ordered = [...edits].sort((left, right) => {
+        if (left.range.start.line !== right.range.start.line) {
+          return right.range.start.line - left.range.start.line
+        }
+        return right.range.start.character - left.range.start.character
+      })
+
+      const lines = text.split('\n')
+      for (const edit of ordered) {
+        const lineText = lines[edit.range.start.line] ?? ''
+        lines[edit.range.start.line] =
+          lineText.slice(0, edit.range.start.character) +
+          edit.newText +
+          lineText.slice(edit.range.end.character)
+      }
+      text = lines.join('\n')
+      fs.writeFileSync(target, text, 'utf8')
+      files += 1
+    }
+
+    return `已应用改名，涉及 ${files} 个文件`
   }
 
   close(): void {
@@ -220,6 +280,8 @@ export interface LspBridge {
   diagnostics(file: string): Promise<string>
   definition(file: string, line: number, character: number): Promise<string>
   hover(file: string, line: number, character: number): Promise<string>
+  references(file: string, line: number, character: number): Promise<string>
+  rename(file: string, line: number, character: number, newName: string): Promise<string>
   close(): void
 }
 
@@ -246,7 +308,7 @@ async function anyServer(servers: Server[], file: string): Promise<Server> {
   return server
 }
 
-export async function createLspBridge(): Promise<LspBridge> {
+export async function createLspBridge(workspace = process.cwd()): Promise<LspBridge> {
   const servers: Server[] = []
   for (const [name, config] of Object.entries(loadServers())) {
     if (typeof config.command !== 'string' || config.command.length === 0) continue
@@ -301,6 +363,35 @@ export async function createLspBridge(): Promise<LspBridge> {
               required: ['path', 'line', 'character'],
             },
           },
+          {
+            name: 'lsp_references',
+            kind: 'read',
+            description: '查找符号引用',
+            parameters: {
+              type: 'object',
+              properties: {
+                path: { type: 'string' },
+                line: { type: 'number' },
+                character: { type: 'number' },
+              },
+              required: ['path', 'line', 'character'],
+            },
+          },
+          {
+            name: 'lsp_rename',
+            kind: 'edit',
+            description: '重命名符号并应用工作目录内的编辑',
+            parameters: {
+              type: 'object',
+              properties: {
+                path: { type: 'string' },
+                line: { type: 'number' },
+                character: { type: 'number' },
+                newName: { type: 'string' },
+              },
+              required: ['path', 'line', 'character', 'newName'],
+            },
+          },
         ]
 
   return {
@@ -316,6 +407,14 @@ export async function createLspBridge(): Promise<LspBridge> {
     async hover(file, line, character) {
       const server = await anyServer(servers, file)
       return server.hover(file, line, character)
+    },
+    async references(file, line, character) {
+      const server = await anyServer(servers, file)
+      return server.references(file, line, character)
+    },
+    async rename(file, line, character, newName) {
+      const server = await anyServer(servers, file)
+      return server.rename(file, line, character, newName, workspace)
     },
     close() {
       for (const server of servers) server.close()

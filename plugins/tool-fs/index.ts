@@ -5,7 +5,7 @@ import { createTools } from './tools.ts'
 import type { ToolCall } from './tools.ts'
 
 const mcp = await createMcpBridge()
-const lsp = await createLspBridge()
+const lsp = await createLspBridge(process.env['XATION_WORKSPACE'] ?? process.cwd())
 const tools = createTools(process.env['XATION_WORKSPACE'] ?? process.cwd(), { mcp, lsp })
 process.on('exit', () => {
   mcp.close()

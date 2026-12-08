@@ -308,6 +308,10 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
             if (call.name === 'lsp_diagnostics') return options.lsp.diagnostics(file)
             if (call.name === 'lsp_definition') return options.lsp.definition(file, line, character)
             if (call.name === 'lsp_hover') return options.lsp.hover(file, line, character)
+            if (call.name === 'lsp_references') return options.lsp.references(file, line, character)
+            if (call.name === 'lsp_rename') {
+              return options.lsp.rename(file, line, character, String(call.args['newName'] ?? ''))
+            }
           }
           throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
       }
