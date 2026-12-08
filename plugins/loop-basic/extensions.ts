@@ -134,6 +134,23 @@ export function loadMemory(
   return (readIfExists(file) ?? '').trim()
 }
 
+export function autoMemoryPath(): string {
+  return process.env['XATION_AUTO_MEMORY_FILE'] ?? path.join(os.homedir(), '.xation', 'memory.md')
+}
+
+export function loadAutoMemory(file: string = autoMemoryPath()): string {
+  return (readIfExists(file) ?? '').slice(-4000).trim()
+}
+
+export function appendAutoMemory(note: string, file: string = autoMemoryPath()): boolean {
+  if (process.env['XATION_AUTO_MEMORY'] !== '1') return false
+
+  const line = `${new Date().toISOString()}  ${note.replace(/\s+/g, ' ').slice(0, 240)}\n`
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.appendFileSync(file, line, 'utf8')
+  return true
+}
+
 export function skillToolDescription(skills: readonly Skill[]): string {
   const lines = skills.map((skill) => `- ${skill.name}: ${skill.description}`)
   return `加载一个技能说明。可用技能：\n${lines.join('\n')}`

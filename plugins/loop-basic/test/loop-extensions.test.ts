@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -176,8 +176,7 @@ test('自定义命令在进入模型前展开参数', async () => {
   }
 })
 
-test('项目约定以 system 消息进入模型请求，但不算对话记录', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'xation-memory-'))
+test('项目约定以 system 消息进入模型请求，但不算对话记录', async () => {  const dir = mkdtempSync(join(tmpdir(), 'xation-memory-'))
   const file = join(dir, 'XATION.md')
   writeFileSync(file, '项目约定：先写测试。\n')
   process.env['XATION_MEMORY_FILE'] = file
@@ -193,6 +192,34 @@ test('项目约定以 system 消息进入模型请求，但不算对话记录', 
     assert.equal(seen[0]?.messages.at(-1)?.content, '你好')
   } finally {
     delete process.env['XATION_MEMORY_FILE']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('自动记忆：旧记忆进入上下文，本轮摘要写回文件', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-auto-memory-'))
+  const file = join(dir, 'memory.md')
+  writeFileSync(file, '旧记忆：项目用 TypeScript。\n')
+  process.env['XATION_MEMORY_FILE'] = file
+  process.env['XATION_AUTO_MEMORY'] = '1'
+  process.env['XATION_AUTO_MEMORY_FILE'] = file
+
+  try {
+    const seen: ModelRequest[] = []
+    const model = fakeModel(
+      () => [{ type: 'text', text: '记住了' }, { type: 'done', reason: 'stop' }],
+      seen,
+    )
+
+    await collect(turnWith(model)({ text: '记住这个' }, { signal: new AbortController().signal }))
+
+    assert.match(String(seen[0]?.messages[0]?.content), /旧记忆/)
+    const saved = readFileSync(file, 'utf8')
+    assert.match(saved, /用户：记住这个/)
+  } finally {
+    delete process.env['XATION_MEMORY_FILE']
+    delete process.env['XATION_AUTO_MEMORY']
+    delete process.env['XATION_AUTO_MEMORY_FILE']
     rmSync(dir, { recursive: true, force: true })
   }
 })

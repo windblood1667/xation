@@ -1,10 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expandCommand, loadCommands, loadMemory, loadSkills } from '../extensions.ts'
+import {
+  appendAutoMemory,
+  expandCommand,
+  loadAutoMemory,
+  loadCommands,
+  loadMemory,
+  loadSkills,
+} from '../extensions.ts'
 
 test('skills: 读取 SKILL.md 的名称、描述与正文', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xation-skills-'))
@@ -49,6 +56,32 @@ test('memory: 读取项目约定文件', () => {
 
   try {
     assert.equal(loadMemory(file), '项目约定：先写测试。')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('auto memory: 开启后追加并读回', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-auto-memory-'))
+  const file = join(dir, 'memory.md')
+  process.env['XATION_AUTO_MEMORY'] = '1'
+
+  try {
+    assert.equal(appendAutoMemory('用户：你好', file), true)
+    assert.match(loadAutoMemory(file), /用户：你好/)
+  } finally {
+    delete process.env['XATION_AUTO_MEMORY']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('auto memory: 默认关闭时不写文件', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-auto-memory-'))
+  const file = join(dir, 'memory.md')
+
+  try {
+    assert.equal(appendAutoMemory('用户：你好', file), false)
+    assert.equal(existsSync(file), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

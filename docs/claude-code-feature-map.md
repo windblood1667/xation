@@ -72,8 +72,8 @@
 | 能力 | 本地证据 | 本项目状态 |
 |---|---|---|
 | 项目约定 | `CLAUDE.md` 外部包含 | 已做：`XATION.md` |
-| 自动记忆 | `autoMemoryEnabled` | 未做 |
-| 自动压缩 | `autoCompactEnabled`、`compaction` | 未做 |
+| 自动记忆 | `autoMemoryEnabled` | 部分：可选记录每轮摘要到 `memory.md` 并注入，默认关闭 |
+| 自动压缩 | `autoCompactEnabled`、`compaction` | 部分：按字符阈值丢弃较早消息并保留 user 边界，不调用模型总结 |
 | 上下文百分比 | 状态栏脚本 | 已有：真实值，状态栏优先显示 |
 | 计划续接 | `data/plans` | 未做 |
 
@@ -123,6 +123,8 @@
 - 规则化权限：`permissions.json` 的 allow / ask / deny，规则优先于模式。
 - worktree：文件工具新增 list / create / remove。
 - 通知、主题文件、Ctrl 键位映射。
+- 自动压缩：超长时丢弃较早消息并保留 user 边界。
+- 自动记忆：可选记录每轮摘要并注入。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序
@@ -132,4 +134,4 @@
 3. 后台任务与进程守护
 4. LSP
 5. 成本统计（需要提供商价格数据）
-6. 自动压缩与自动记忆
+6. 历史搜索与计划文件

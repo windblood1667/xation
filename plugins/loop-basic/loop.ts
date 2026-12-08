@@ -6,12 +6,15 @@ import type {
   ToolCall,
 } from '../../contracts/chat-model/types.ts'
 import {
+  appendAutoMemory,
   expandCommand,
+  loadAutoMemory,
   loadCommands,
   loadMemory,
   loadSkills,
   skillToolDescription,
 } from './extensions.ts'
+import { compactMessages, compactionOptions } from './compaction.ts'
 import { loadHooks, runHooks } from './hooks.ts'
 
 export interface TurnPayload {
@@ -139,9 +142,10 @@ export function createTurn(
     context: TurnContext,
   ): AsyncGenerator<unknown> {
     await ensureSession()
-    const memory = loadMemory()
+    const memory = [loadMemory(), loadAutoMemory()].filter((part) => part.length > 0).join('\n\n')
     const skills = loadSkills()
     const hooks = loadHooks()
+    let compactNotified = false
     let userText = expandCommand(payload.text, loadCommands())
     const promptHook = runHooks(hooks, {
       event: 'UserPromptSubmit',
@@ -190,14 +194,25 @@ export function createTurn(
     for (let step = 0; step < MAX_STEPS; step += 1) {
       const calls: ToolCall[] = []
       let answer = ''
+      const compacted = compactMessages(transcript, compactionOptions())
+
+      if (compacted.dropped > 0 && !compactNotified) {
+        compactNotified = true
+        yield {
+          type: 'text',
+          text: `\n[compact] 上下文过长，省略了较早的 ${compacted.dropped} 条消息\n`,
+        }
+      }
+
+      const requestMessages =
+        memory.length === 0
+          ? compacted.messages
+          : [{ role: 'system', content: memory }, ...compacted.messages]
 
       const stream = model.stream(
         'stream',
         {
-          messages:
-            memory.length === 0
-              ? [...transcript]
-              : [{ role: 'system', content: memory }, ...transcript],
+          messages: requestMessages,
           tools: descriptors,
           ...(payload.effort === undefined ? {} : { effort: payload.effort }),
         },
@@ -237,6 +252,7 @@ export function createTurn(
         const message: ChatMessage = { role: 'assistant', content: answer }
         transcript.push(message)
         await record(message)
+        appendAutoMemory(`用户：${userText.slice(0, 120)}；回答：${answer.slice(0, 120)}`)
 
         const stopHook = runHooks(hooks, { event: 'Stop', cwd: process.cwd() })
         if (stopHook.output.length > 0) {
