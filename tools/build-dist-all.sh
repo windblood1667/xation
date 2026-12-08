@@ -22,10 +22,7 @@ fi
 prepare() {
   out=$1
   rm -rf "$out"
-  mkdir -p "$out/.xation/runtime"
-  cp -R "$ROOT/plugins/." "$out/.xation/plugins/"
-  rm -rf "$out/.xation/plugins/model-echo"
-  cp -R "$ROOT/plugins-official/model-openai" "$out/.xation/plugins/model-openai"
+  mkdir -p "$out/.xation/runtime" "$out/.xation/plugins"
   node "$ROOT/tools/bundle-dist.mjs" "$out/.xation" "$ROOT"
   printf '0.0.1\n' > "$out/.xation/version"
 }

@@ -28,6 +28,12 @@ check() {
     failures=$((failures + 1))
   fi
 
+  leaked=$(find "$dir/.xation/plugins" \( -name '*.ts' -o -name '*.map' -o -name 'test' -o -name 'tsconfig*.json' \) -print | head -5)
+  if [ -n "$leaked" ]; then
+    printf '✗ %s 插件目录混入源码或测试：%s\n' "$name" "$(echo "$leaked" | tr '\n' ' ')" >&2
+    failures=$((failures + 1))
+  fi
+
   printf '✓ %s 布局完整（%s 个插件）\n' "$name" "$plugins"
 }
 
