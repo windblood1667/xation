@@ -1,5 +1,5 @@
 import type { Theme } from './theme.ts'
-import { truncate, wrap } from './wrap.ts'
+import { textWidth, truncate, wrap } from './wrap.ts'
 
 function clean(text: string): string {
   return text.replace(/\x1b/g, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
@@ -13,8 +13,69 @@ function inline(text: string, theme: Theme): string {
   })
   output = output.replace(/`([^`]+)`/g, (_all, code: string) => theme.cyan(code))
   output = output.replace(/\*\*([^*]+)\*\*/g, (_all, bold: string) => theme.bold(bold))
-  output = output.replace(/(^|[^*])\*([^*]+)\*/g, (_all, before: string, italic: string) => `${before}${theme.dim(italic)}`)
+  output = output.replace(
+    /(^|[^*])\*([^*]+)\*/g,
+    (_all, before: string, italic: string) => `${before}${theme.dim(italic)}`,
+  )
   return output
+}
+
+function splitRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim())
+}
+
+function isSeparator(line: string): boolean {
+  return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line)
+}
+
+function alignment(separator: string): Array<'left' | 'center' | 'right'> {
+  return splitRow(separator).map((cell) => {
+    const left = cell.startsWith(':')
+    const right = cell.endsWith(':')
+    if (left && right) return 'center'
+    if (right) return 'right'
+    return 'left'
+  })
+}
+
+function padCell(text: string, width: number, align: 'left' | 'center' | 'right'): string {
+  const clipped = truncate(text, width)
+  const gap = Math.max(0, width - textWidth(clipped))
+  if (align === 'right') return ' '.repeat(gap) + clipped
+  if (align === 'center') {
+    const left = Math.floor(gap / 2)
+    return ' '.repeat(left) + clipped + ' '.repeat(gap - left)
+  }
+  return clipped + ' '.repeat(gap)
+}
+
+function renderTable(
+  header: readonly string[],
+  rows: readonly (readonly string[])[],
+  aligns: readonly ('left' | 'center' | 'right')[],
+  room: number,
+  theme: Theme,
+): string[] {
+  const columns = Math.max(1, header.length)
+  const width = Math.max(3, Math.floor((room - (columns - 1) * 3 - 2) / columns))
+  const line = (cells: readonly string[]): string => {
+    const parts: string[] = []
+    for (let index = 0; index < columns; index += 1) {
+      const align = aligns[index] ?? 'left'
+      parts.push(padCell(cells[index] ?? '', width, align))
+    }
+    return truncate(`│ ${parts.join(' │ ')} │`, room)
+  }
+
+  const out = [theme.bold(line(header))]
+  out.push(theme.gray(`├${Array.from({ length: columns }, () => '─'.repeat(width + 2)).join('┼')}┤`))
+  for (const row of rows) out.push(theme.gray(line(row)))
+  return out
 }
 
 export function renderMarkdown(text: string, width: number, theme: Theme): string[] {
@@ -26,12 +87,28 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
 
   const flushCode = (): void => {
     if (code.length === 0) return
-    for (const line of code) out.push(theme.gray(`│ ${truncate(line, room - 2)}`))
+    const diff = fence !== null && /^(diff|patch)$/i.test(fence.trim())
+    for (const line of code) {
+      const body = truncate(line, room - 2)
+      const tone = diff
+        ? line.startsWith('+')
+          ? theme.green
+          : line.startsWith('-')
+            ? theme.red
+            : line.startsWith('@@')
+              ? theme.cyan
+              : theme.gray
+        : theme.gray
+      out.push(tone(`│ ${body}`))
+    }
     code = []
   }
 
-  for (const raw of lines) {
+  let index = 0
+  while (index < lines.length) {
+    const raw = lines[index] ?? ''
     const fenceMatch = /^\s*```(.*)$/.exec(raw)
+
     if (fenceMatch !== null) {
       if (fence === null) {
         fence = fenceMatch[1]?.trim() ?? ''
@@ -40,22 +117,40 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
         flushCode()
         fence = null
       }
+      index += 1
       continue
     }
 
     if (fence !== null) {
       code.push(raw)
+      index += 1
+      continue
+    }
+
+    if (/^\s*\|/.test(raw) && isSeparator(lines[index + 1] ?? '')) {
+      const header = splitRow(raw)
+      const separator = lines[index + 1] ?? ''
+      const aligns = alignment(separator)
+      const rows: string[][] = []
+      index += 2
+      while (index < lines.length && /^\s*\|/.test(lines[index] ?? '')) {
+        rows.push(splitRow(lines[index] ?? ''))
+        index += 1
+      }
+      out.push(...renderTable(header, rows, aligns, room, theme))
       continue
     }
 
     if (raw.trim().length === 0) {
       if (out.at(-1) !== '') out.push('')
+      index += 1
       continue
     }
 
     const heading = /^(#{1,6})\s+(.*)$/.exec(raw)
     if (heading !== null) {
       out.push(theme.accent(theme.bold(truncate(heading[2] ?? '', room))))
+      index += 1
       continue
     }
 
@@ -72,10 +167,12 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
         out.push(`${lead}${inline(part, theme)}`)
         first = false
       }
+      index += 1
       continue
     }
 
     for (const part of wrap(raw, room)) out.push(inline(part, theme))
+    index += 1
   }
 
   flushCode()

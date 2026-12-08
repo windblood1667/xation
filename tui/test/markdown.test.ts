@@ -23,6 +23,26 @@ test('markdown: 链接变成 OSC 8 超链接', () => {
   assert.ok(lines.join('\n').includes('\x1b]8;;https://example.com\x07'))
 })
 
+test('markdown: 表格按列对齐渲染', () => {
+  const lines = renderMarkdown(
+    '| 名称 | 数量 |\n| --- | ---: |\n| 苹果 | 3 |\n| 梨 | 12 |',
+    50,
+    theme,
+  )
+  assert.ok(lines.some((line) => line.includes('名称')))
+  assert.ok(lines.some((line) => line.includes('苹果')))
+  assert.ok(lines.some((line) => line.includes('12')))
+  assert.ok(!lines.join('\n').includes('---'))
+})
+
+test('markdown: diff 代码块按增删着色', () => {
+  const lines = renderMarkdown('```diff\n+新增\n-删除\n@@ 块 @@\n```', 50, theme)
+  const joined = lines.join('\n')
+  assert.ok(joined.includes('\x1b[32m'))
+  assert.ok(joined.includes('\x1b[31m'))
+  assert.ok(joined.includes('新增'))
+})
+
 test('markdown: 控制字符被清理，不能注入终端控制序列', () => {
   const lines = renderMarkdown('正常\x1b[31m红色', 40, theme)
   assert.ok(!lines.join('\n').includes('\x1b[31m'))
