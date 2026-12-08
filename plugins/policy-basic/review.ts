@@ -71,25 +71,13 @@ export function createReviewer(
       }
 
       const endpoint: Endpoint | null =
-        provider === 'deepseek'
+        provider === 'endpoint'
           ? {
-              baseUrl: 'https://api.deepseek.com/v1',
-              apiKey: stored['approver.apiKey'] ?? stored['model.apiKey'] ?? '',
-              model: stored['approver.model'] ?? 'deepseek-chat',
+              baseUrl: stored['approver.baseUrl'] ?? '',
+              apiKey: stored['approver.apiKey'] ?? '',
+              model: stored['approver.model'] ?? '',
             }
-          : provider === 'local'
-            ? {
-                baseUrl: stored['approver.baseUrl'] ?? 'http://127.0.0.1:11434/v1',
-                apiKey: stored['approver.apiKey'] ?? '',
-                model: stored['approver.model'] ?? 'qwen2.5-coder',
-              }
-            : provider === 'endpoint'
-              ? {
-                  baseUrl: stored['approver.baseUrl'] ?? '',
-                  apiKey: stored['approver.apiKey'] ?? '',
-                  model: stored['approver.model'] ?? '',
-                }
-              : null
+          : null
 
       if (endpoint === null || endpoint.baseUrl.length === 0 || endpoint.model.length === 0) {
         return { decision: 'ask', reason: `自动审批器配置不完整（${provider}），转人工确认` }

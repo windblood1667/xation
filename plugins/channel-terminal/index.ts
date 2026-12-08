@@ -270,7 +270,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /approver [provider]  /market [list|install|remove]  /job [list|start|logs|stop]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/approver': {
-      const allowed = ['current', 'deepseek', 'local', 'endpoint', 'allow-all', 'ask']
+      const allowed = ['current', 'endpoint', 'allow-all', 'ask']
       if (rest.length === 0) {
         const current = await settings.call('get', { key: 'approver.provider' })
         return `自动审批器：${String(current ?? 'current')}。可选 ${allowed.join(' / ')}`
