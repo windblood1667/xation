@@ -91,7 +91,17 @@ test('config.notify.off: 默认不响铃', () => {
 test('config.themeFile.custom: 读取十六进制颜色', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xation-theme-'))
   const file = join(dir, 'theme.json')
-  writeFileSync(file, JSON.stringify({ accent: '#112233', dim: '2' }))
+  writeFileSync(
+    file,
+    JSON.stringify({
+      accent: '#112233',
+      dim: '2',
+      orange: '#f76500',
+      greencyan: '#00bd5b',
+      purple: '#a175ff',
+      muted: '#8798a1',
+    }),
+  )
 
   try {
     const { config } = parseTuiConfig({ themeFile: file })
@@ -99,6 +109,10 @@ test('config.themeFile.custom: 读取十六进制颜色', () => {
     const theme = loadThemeFile(config.themeFile)
     assert.equal(theme.colors?.accent, '38;2;17;34;51')
     assert.equal(theme.colors?.dim, '2')
+    assert.equal(theme.colors?.orange, '38;2;247;101;0')
+    assert.equal(theme.colors?.greencyan, '38;2;0;189;91')
+    assert.equal(theme.colors?.purple, '38;2;161;117;255')
+    assert.equal(theme.colors?.muted, '38;2;135;152;161')
     assert.equal(theme.warning, null)
   } finally {
     rmSync(dir, { recursive: true, force: true })

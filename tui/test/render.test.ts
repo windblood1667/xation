@@ -642,10 +642,10 @@ test('input: 有效命令用强调色，并显示补全候选', () => {
 
 test('statusline: 四个模式使用 Pi 调色板', () => {
   const cases: Array<[string, string]> = [
-    ['manual', '35'],
-    ['plan', '34'],
-    ['acceptEdits', '33'],
-    ['auto', '32'],
+    ['manual', '90'],
+    ['plan', '36'],
+    ['acceptEdits', '35'],
+    ['auto', '33'],
   ]
 
   for (const [mode, code] of cases) {
@@ -654,10 +654,10 @@ test('statusline: 四个模式使用 Pi 调色板', () => {
       color: true,
       colors: {
         ...CLAUDE_COLORS,
-        magenta: '35',
-        blue: '34',
-        yellow: '33',
-        green: '32',
+        muted: '90',
+        greencyan: '36',
+        purple: '35',
+        orange: '33',
       },
     })
     let state = initialState('fullscreen')

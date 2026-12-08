@@ -47,15 +47,15 @@ function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
 function modeColor(theme: Theme, mode: string): string {
   switch (mode) {
     case 'plan':
-      return theme.blue(mode)
+      return theme.greencyan(mode)
     case 'acceptEdits':
-      return theme.yellow(mode)
+      return theme.purple(mode)
     case 'auto':
-      return theme.green(mode)
+      return theme.orange(mode)
     case 'yolo':
       return theme.red(mode)
     default:
-      return theme.magenta(mode)
+      return theme.muted(mode)
   }
 }
 

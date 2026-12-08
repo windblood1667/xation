@@ -60,7 +60,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/setup` —— 重新走一遍模型配置引导；连接测试成功直接进入界面，不留常驻提示
 - `/config` —— 打印当前界面配置与 `tui.json` 路径
 - `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮，点击即回到底部；新内容会显示在按钮上。
-- `Shift+Tab` —— 按 `manual → acceptEdits → plan → auto` 循环权限模式；四种模式分别用紫、黄、蓝、绿
+- `Shift+Tab` —— 按 `manual → acceptEdits → plan → auto` 循环权限模式；四种模式按 Pi 配色：manual 灰、plan 青绿、acceptEdits 紫、auto 橙
 - `/help` —— 以系统消息列出全部命令；命令结果也是系统消息，不会显示成工具卡片
 - 输入 `/` 会弹出命令候选，`Tab` 补全；输入框里的有效命令用强调色显示
 
@@ -119,7 +119,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `prompt`：输入行提示符
 - `workingFormat` / `workedFormat`：回答中与一轮结束后的文案模板
 - `notify`：一轮结束是否响铃
-- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色
+- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。模式颜色单独用 `muted`（manual）、`greencyan`（plan）、`purple`（acceptEdits）、`orange`（auto）
 - `bindings`：Ctrl 键到命令的映射，例如 `{ "ctrl-t": "/settings" }`
 
 配置写错不会让界面起不来：对应的键回退默认值，并在界面顶部提示原因。token 数目前按流式文本估算；等模型插件回报真实用量后会替换。

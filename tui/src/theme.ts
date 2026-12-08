@@ -10,6 +10,10 @@ export interface Theme {
   magenta(text: string): string
   red(text: string): string
   gray(text: string): string
+  orange(text: string): string
+  greencyan(text: string): string
+  purple(text: string): string
+  muted(text: string): string
   reversed(text: string): string
 }
 
@@ -24,6 +28,10 @@ export interface ThemeColors {
   readonly magenta: string
   readonly red: string
   readonly gray: string
+  readonly orange: string
+  readonly greencyan: string
+  readonly purple: string
+  readonly muted: string
   readonly reversed: string
 }
 
@@ -38,6 +46,10 @@ export const CLAUDE_COLORS: ThemeColors = {
   magenta: '35',
   red: '31',
   gray: '90',
+  orange: '38;2;247;101;0',
+  greencyan: '38;2;0;189;91',
+  purple: '38;2;161;117;255',
+  muted: '38;2;135;152;161',
   reversed: '7',
 }
 
@@ -52,6 +64,10 @@ export const MONO_COLORS: ThemeColors = {
   magenta: '37',
   red: '37',
   gray: '90',
+  orange: '37',
+  greencyan: '37',
+  purple: '37',
+  muted: '90',
   reversed: '7',
 }
 
@@ -73,6 +89,10 @@ export function createTheme(enabled: boolean, colors: ThemeColors = CLAUDE_COLOR
     magenta: (text) => wrap(enabled, colors.magenta, text),
     red: (text) => wrap(enabled, colors.red, text),
     gray: (text) => wrap(enabled, colors.gray, text),
+    orange: (text) => wrap(enabled, colors.orange, text),
+    greencyan: (text) => wrap(enabled, colors.greencyan, text),
+    purple: (text) => wrap(enabled, colors.purple, text),
+    muted: (text) => wrap(enabled, colors.muted, text),
     reversed: (text) => wrap(enabled, colors.reversed, text),
   }
 }

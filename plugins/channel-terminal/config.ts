@@ -178,6 +178,10 @@ const COLOR_KEYS: readonly (keyof ThemeColors)[] = [
   'magenta',
   'red',
   'gray',
+  'orange',
+  'greencyan',
+  'purple',
+  'muted',
   'reversed',
 ]
 
