@@ -78,6 +78,98 @@ function renderTable(
   return out
 }
 
+const KEYWORDS = new Set([
+  'const',
+  'let',
+  'var',
+  'function',
+  'return',
+  'if',
+  'else',
+  'for',
+  'while',
+  'import',
+  'from',
+  'export',
+  'class',
+  'interface',
+  'type',
+  'async',
+  'await',
+  'try',
+  'catch',
+  'throw',
+  'new',
+  'this',
+  'null',
+  'undefined',
+  'true',
+  'false',
+  'def',
+  'lambda',
+  'pass',
+  'raise',
+  'with',
+  'as',
+  'package',
+  'func',
+  'struct',
+  'range',
+  'select',
+  'case',
+])
+
+function highlightCode(line: string, language: string, theme: Theme): string {
+  const lang = language.toLowerCase()
+  if (!['ts', 'tsx', 'js', 'jsx', 'json', 'go', 'py', 'python', 'sh', 'bash'].includes(lang)) {
+    return theme.gray(line)
+  }
+
+  const comment = lang === 'py' || lang === 'python' || lang === 'sh' || lang === 'bash' ? '#' : '//'
+  let output = ''
+  let index = 0
+
+  while (index < line.length) {
+    const rest = line.slice(index)
+
+    if (rest.startsWith(comment)) {
+      output += theme.gray(rest)
+      break
+    }
+
+    const character = line[index] ?? ''
+    if (character === '"' || character === "'" || character === '`') {
+      let end = index + 1
+      while (end < line.length && line[end] !== character) end += 1
+      const token = line.slice(index, Math.min(line.length, end + 1))
+      output += theme.cyan(token)
+      index = Math.min(line.length, end + 1)
+      continue
+    }
+
+    if (/[0-9]/.test(character)) {
+      const match = /^[0-9][0-9._]*/.exec(rest)
+      const token = match?.[0] ?? character
+      output += theme.yellow(token)
+      index += token.length
+      continue
+    }
+
+    if (/[A-Za-z_$]/.test(character)) {
+      const match = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(rest)
+      const token = match?.[0] ?? character
+      output += KEYWORDS.has(token) ? theme.magenta(token) : token
+      index += token.length
+      continue
+    }
+
+    output += /[^\w\s]/.test(character) ? theme.gray(character) : character
+    index += 1
+  }
+
+  return output
+}
+
 export function renderMarkdown(text: string, width: number, theme: Theme): string[] {
   const lines = clean(text).split('\n')
   const out: string[] = []
@@ -98,8 +190,10 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
             : line.startsWith('@@')
               ? theme.cyan
               : theme.gray
-        : theme.gray
-      out.push(tone(`│ ${body}`))
+        : null
+      out.push(tone === null
+        ? `│ ${highlightCode(body, fence ?? '', theme)}`
+        : tone(`│ ${body}`))
     }
     code = []
   }

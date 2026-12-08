@@ -15,7 +15,8 @@ test('markdown: 标题、列表、粗体与行内代码', () => {
 
 test('markdown: 代码块按原文保留并加边框', () => {
   const lines = renderMarkdown('```ts\nconst a = 1\n```', 40, theme)
-  assert.ok(lines.some((line) => line.includes('const a = 1')))
+  const plain = lines.join('\n').replace(/\x1b\[[0-9;]*m/g, '')
+  assert.ok(plain.includes('const a = 1'))
 })
 
 test('markdown: 链接变成 OSC 8 超链接', () => {
@@ -41,6 +42,14 @@ test('markdown: diff 代码块按增删着色', () => {
   assert.ok(joined.includes('\x1b[32m'))
   assert.ok(joined.includes('\x1b[31m'))
   assert.ok(joined.includes('新增'))
+})
+
+test('markdown: 代码块按语言给关键字、字符串和注释上色', () => {
+  const lines = renderMarkdown('```ts\nconst answer = "42" // 注释\n```', 60, theme)
+  const joined = lines.join('\n')
+  assert.ok(joined.includes('\x1b[35mconst'))
+  assert.ok(joined.includes('\x1b[36m"42"'))
+  assert.ok(joined.includes('注释'))
 })
 
 test('markdown: 控制字符被清理，不能注入终端控制序列', () => {
