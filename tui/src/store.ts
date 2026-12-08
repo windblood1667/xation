@@ -21,7 +21,7 @@ export interface ViewModal {
   readonly selected?: number
 }
 
-export type ViewSetupPhase = 'provider' | 'credentials' | 'testing' | 'failed'
+export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed'
 
 export interface ViewSetupPreset {
   readonly id: string

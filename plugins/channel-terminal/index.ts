@@ -23,6 +23,8 @@ import { fillTemplate, loadThemeFile, loadTuiConfig, saveTuiConfig, tuiConfigPat
 import type { TuiConfig } from './config.ts'
 import { testConnection } from './connectivity.ts'
 import { appendHistory, loadHistory, searchHistory } from './history.ts'
+import { isTrusted, trustDirectory, trustPath } from './trust.ts'
+import { deletePlan, listPlans, readPlan, savePlan } from './plans.ts'
 import { createTurnView } from './view.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -84,6 +86,7 @@ let model: Client
 let mode = 'unknown'
 let modes: string[] = []
 let effort: 'low' | 'medium' | 'high' | null = null
+let lastAnswer = ''
 
 const runtime = await serve({
   name: 'channel-terminal',
@@ -235,7 +238,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /permissions  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /permissions  /trust  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
 
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
@@ -276,6 +279,47 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       const entries = searchHistory(rest, 20)
       if (entries.length === 0) return '没有匹配的历史输入'
       return entries.map((entry) => `${new Date(entry.at).toISOString()}  ${entry.text}`).join('\n')
+    }
+
+    case '/outline': {
+      const action = rest.split(/\s+/)[0] ?? 'list'
+      const remainder = rest.slice(action.length).trim()
+      const plans = listPlans()
+
+      if (rest.length === 0 || action === 'list') {
+        if (plans.length === 0) return '还没有计划文件。下一步：/outline save <名字>'
+        return plans
+          .map((entry) => `${new Date(entry.at).toISOString()}  ${entry.name}`)
+          .join('\n')
+      }
+
+      if (action === 'show') {
+        if (remainder.length === 0) return '用法：/outline show <名字>'
+        return readPlan(remainder) ?? `没有这个计划：${remainder}`
+      }
+
+      if (action === 'save') {
+        const name = remainder.split(/\s+/)[0] ?? ''
+        if (name.length === 0) return '用法：/outline save <名字> [内容]'
+        const inline = remainder.slice(name.length).trim()
+        const content = inline.length > 0 ? inline : lastAnswer
+        if (content.length === 0) return '还没有可保存的回答。下一步：先在正文里写内容'
+        savePlan(name, content)
+        return `计划已保存：${name}`
+      }
+
+      if (action === 'delete') {
+        if (remainder.length === 0) return '用法：/outline delete <名字>'
+        return deletePlan(remainder) ? `已删除计划：${remainder}` : `没有这个计划：${remainder}`
+      }
+
+      return `未知计划操作：${action}。下一步：list / show / save / delete`
+    }
+
+    case '/trust': {
+      return isTrusted(process.cwd())
+        ? `已信任：${process.cwd()}\n${trustPath()}`
+        : `未信任：${process.cwd()}。下一步：重新启动并按确认页选择“信任”`
     }
 
     case '/permissions': {
@@ -383,6 +427,7 @@ function runInteractive(): void {
   let setupFieldIndex = 0
   let setupPhase: 'provider' | 'credentials' | 'testing' | 'failed' = 'provider'
   let setupMessage: string | null = null
+  let trustIndex = 0
 
   const terminal = {
     write: (text: string): void => {
@@ -465,9 +510,11 @@ function runInteractive(): void {
   async function runTurn(text: string): Promise<void> {
     const id = `a-${Date.now()}`
     const started = Date.now()
+    lastAnswer = ''
     let tokens = 0
     let reported = 0
     let failed = false
+    let answerText = ''
 
     set({ type: 'scroll', scroll: 0 })
     set({ type: 'user', text })
@@ -487,6 +534,8 @@ function runInteractive(): void {
         effort,
         (chunk) => {
           tokens += estimateTokens(chunk)
+          answerText += chunk
+          lastAnswer = answerText
           set({ type: 'assistant.delta', id, text: chunk })
         },
         (usage) => {
@@ -935,6 +984,28 @@ function runInteractive(): void {
     }
 
     if (state.setup !== null) {
+      if (state.setup.phase === 'trust') {
+        if (key.type === 'escape') {
+          shutdown()
+          return
+        }
+        if (key.type === 'up' || key.type === 'down') {
+          trustIndex = trustIndex === 0 ? 1 : 0
+          set({ type: 'setup', setup: { ...state.setup, presetIndex: trustIndex } })
+          return
+        }
+        if (key.type === 'enter') {
+          if (trustIndex !== 0) {
+            shutdown()
+            return
+          }
+          trustDirectory(process.cwd())
+          set({ type: 'setup', setup: null })
+          void continueStartup()
+        }
+        return
+      }
+
       if (key.type === 'escape') {
         backSetup()
         return
@@ -1062,15 +1133,35 @@ function runInteractive(): void {
     for (const key of parseKeys(chunk)) handleKey(key)
   })
 
-  renderer.render(state)
+  function showTrust(): void {
+    set({
+      type: 'setup',
+      setup: {
+        phase: 'trust',
+        presets: [],
+        presetIndex: trustIndex,
+        fields: [],
+        fieldIndex: 0,
+        message: process.cwd(),
+      },
+    })
+  }
 
-  void (async () => {
+  async function continueStartup(): Promise<void> {
     try {
       if ((await setup.call('needsSetup', {})) === true) await beginSetup()
     } catch {
       // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
     }
-  })()
+  }
+
+  renderer.render(state)
+
+  if (isTrusted(process.cwd())) {
+    void continueStartup()
+  } else {
+    showTrust()
+  }
 }
 
 async function runPipe(): Promise<void> {

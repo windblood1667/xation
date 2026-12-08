@@ -442,8 +442,32 @@ test('setup: 凭据页遮住密钥并显示当前输入', () => {
   assert.ok(visible.includes('API 地址'))
 })
 
-test('setup: 失败页显示原因和重试提示', () => {
+test('setup: 信任目录页显示路径与两个选项', () => {
   const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal)
+
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'setup',
+    setup: {
+      phase: 'trust',
+      presets: [],
+      presetIndex: 0,
+      fields: [],
+      fieldIndex: 0,
+      message: 'F:/project',
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('是否信任这个目录'))
+  assert.ok(visible.includes('F:/project'))
+  assert.ok(visible.includes('> 是，信任并继续'))
+  assert.ok(visible.includes('否，退出'))
+  assert.ok(visible.includes('Enter 确认'))
+})
+
+test('setup: 失败页显示原因和重试提示', () => {  const terminal = fakeTerminal(60, 18)
   const renderer = createRenderer(terminal)
 
   const state = applyEvent(initialState('fullscreen'), {

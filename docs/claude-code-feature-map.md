@@ -14,7 +14,7 @@
 | 会话记录 | `data/projects/*.jsonl`、`data/sessions` | 已有：磁盘 JSONL / 内存两种会话实现 |
 | 续接会话 | 会话文件、`--resume` | 已有：`XATION_RESUME=latest` |
 | 历史输入 | `data/history.jsonl` | 已做：持久到 `~/.xation/history.jsonl`，`/history` 搜索 |
-| 计划文件 | `data/plans/*.md` | 未做：计划只是对话内容 |
+| 计划文件 | `data/plans/*.md` | 部分：手动 `/outline save/list/show/delete`，还没有 plan 模式自动落盘 |
 | 文件检查点 | `data/file-history`、`fileCheckpointingEnabled` | 已做：写入前存旧内容，`/undo` 回退，每文件保留 20 份 |
 | 后台任务 | `data/jobs/*`、`data/daemon` | 未做 |
 | 会话成本 / 用量 | `.claude.json` 的 `lastCost`、token 字段、`stats-cache.json` | 部分：已有真实 token / 上下文，没有成本与统计缓存 |
@@ -62,7 +62,7 @@
 |---|---|---|
 | 默认权限模式 | `permissions.defaultMode` | 已有：四模式 |
 | 工具允许 / 拒绝 | `allowedTools`、`disabledMcpjsonServers` | 已做：`permissions.json` 的 allow/ask/deny，支持通配，`/permissions` 查看 |
-| 目录信任 | `hasTrustDialogAccepted` | 未做 |
+| 目录信任 | `hasTrustDialogAccepted` | 已做：首次进入整屏确认，记住到 `trust.json` |
 | 自动模式 | auto mode 提示与分类器 | 部分：有 auto 模式，没有分类器 |
 | 沙箱 | `sandbox.*` 设置 | 未做 |
 | 密钥遮罩 | 首次引导 / 权限提示 | 已有：引导页密钥显示为 `*` |
@@ -126,6 +126,7 @@
 - 自动压缩：超长时丢弃较早消息并保留 user 边界。
 - 自动记忆：可选记录每轮摘要并注入。
 - 输入历史：持久文件 + `/history` 关键词搜索。
+- 目录信任与计划文件：整屏确认、`/outline` 管理。
 - 提供商：预设 + 引导内连通性测试（上一轮已完成）。
 
 ## 下一批建议顺序

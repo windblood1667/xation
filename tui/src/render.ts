@@ -306,6 +306,18 @@ export function createRenderer(
     const lines: string[] = ['', `  ${theme.bold('xation')}`, `  ${theme.accent('连接模型')}`, '']
     let hint = ''
 
+    if (setup.phase === 'trust') {
+      lines.push('  是否信任这个目录？', '')
+      lines.push(`  ${theme.accent(setup.message ?? '')}`, '')
+      lines.push(theme.dim('  信任后可以读取和修改这里的文件、执行命令。'), '')
+      const options = ['是，信任并继续', '否，退出']
+      options.forEach((label, index) => {
+        const selected = index === setup.presetIndex
+        lines.push(`  ${selected ? theme.accent('> ') : '  '}${selected ? theme.bold(label) : label}`)
+      })
+      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
+    }
+
     if (setup.phase === 'provider') {
       lines.push('  选择提供商', '')
       setup.presets.forEach((preset, index) => {

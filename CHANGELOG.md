@@ -25,6 +25,7 @@
 - 界面配置：响铃开关、自定义主题文件（十六进制或 ANSI 色）、Ctrl 键位映射
 - 上下文：超长时自动丢弃较早消息（保留 user 边界）；可选自动记忆，把每轮摘要写入 `memory.md` 并在下次注入
 - 输入历史：持久到 `~/.xation/history.jsonl`，启动时载入，`/history [关键词]` 搜索
+- 目录信任：首次在目录启动时整屏确认，记住到 `~/.xation/trust.json`；计划文件支持 `/outline list|show|save|delete`
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
 - 界面标记统一用 `> - · /` 等通用字符，不再依赖特殊符号字体
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看

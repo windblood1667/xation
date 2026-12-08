@@ -43,6 +43,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>`、`/undo [文件]` —— 文件工具；写入前自动留检查点，`/undo` 回退最近一次（或指定文件）的写入
 - `/history [关键词]` —— 最近输入历史；带关键词时做包含匹配
+- `/outline [list|show|save|delete]` —— 计划文件；`save` 不写正文时保存上一轮回答
+- `/trust` —— 当前目录是否已信任
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
@@ -110,8 +112,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 首次运行
 
-第一次启动如果没有可用配置，会进入整屏引导页，而不是在对话里逐条追问：
+首次启动如果没有可用配置，会先确认是否信任当前目录，再进入整屏引导：
 
+0. 目录信任：第一次在某个目录启动会问“是否信任这个目录”，信任后记住；选“否”直接退出。
 1. 选择提供商（OpenAI 兼容 / Anthropic / DeepSeek / 自定义），↑↓ 选择、Enter 确认。
 2. 填 API 地址、密钥、模型名；密钥显示为 `*`。
 3. 自动发一条最小请求测试连接；成功才写入完成标记并进入主界面，失败会显示原因，Enter 重试、Esc 修改。
