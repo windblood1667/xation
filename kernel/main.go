@@ -177,7 +177,8 @@ func stdoutIsTerminal() bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
-func executableDir() string {	executable, err := os.Executable()
+func executableDir() string {
+	executable, err := os.Executable()
 	if err != nil {
 		return "."
 	}
@@ -199,20 +200,44 @@ func seedHome() {
 	if os.Getenv("XATION_HOME") != "" {
 		return
 	}
-	template := filepath.Join(executableDir(), ".xation")
-	home := homeDir()
-	if template == home {
-		return
-	}
-	if _, err := os.Stat(home); err == nil {
-		return
-	}
-	if _, err := os.Stat(template); err != nil {
-		return
-	}
-	if err := os.CopyFS(home, os.DirFS(template)); err == nil {
+	template, home := filepath.Join(executableDir(), ".xation"), homeDir()
+	// Nothing to seed when the template already is the data root.
+	if seedMissing(template, home) {
 		fmt.Fprintf(os.Stderr, "首次运行：已初始化 %s\n", home)
 	}
+}
+
+// seedMissing copies only entries absent from home, so existing user data is
+// never overwritten by an upgrade template.
+func seedMissing(template, home string) bool {
+	entries, err := os.ReadDir(template)
+	if err != nil {
+		return false
+	}
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return false
+	}
+
+	seeded := false
+	for _, entry := range entries {
+		target := filepath.Join(home, entry.Name())
+		if _, err := os.Stat(target); err == nil {
+			continue
+		}
+		source := filepath.Join(template, entry.Name())
+		var copyErr error
+		if entry.IsDir() {
+			copyErr = os.CopyFS(target, os.DirFS(source))
+		} else if data, readErr := os.ReadFile(source); readErr != nil {
+			copyErr = readErr
+		} else {
+			copyErr = os.WriteFile(target, data, 0o644)
+		}
+		if copyErr == nil {
+			seeded = true
+		}
+	}
+	return seeded
 }
 
 func defaultRuntime() string {
