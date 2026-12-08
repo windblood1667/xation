@@ -154,6 +154,17 @@ function upsert(
   return { ...state, messages }
 }
 
+function markDone(state: ViewState, id: string): ViewState {
+  const index = state.messages.findIndex((message) => message.id === id)
+  if (index === -1) return state
+  const existing = state.messages[index]
+  if (existing === undefined || existing.done) return state
+
+  const messages = [...state.messages]
+  messages[index] = { ...existing, done: true }
+  return { ...state, messages }
+}
+
 export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
   switch (event.type) {
     case 'user':
@@ -169,11 +180,11 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
     case 'assistant.delta':
       return upsert(state, event.id, event.text, false)
     case 'assistant.end':
-      return upsert(state, event.id, '', true)
+      return markDone(state, event.id)
     case 'thinking.delta':
       return upsert(state, event.id, event.text, false, 'thinking')
     case 'thinking.end':
-      return upsert(state, event.id, '', true, 'thinking')
+      return markDone(state, event.id)
     case 'tool':
       return {
         ...state,

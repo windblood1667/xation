@@ -533,8 +533,7 @@ export function createRenderer(
     const end = body.length - offset
     const startIndex = Math.max(0, end - bodyHeight)
     const visible = body.slice(startIndex, end)
-    const padding = bodyHeight - visible.length
-    while (visible.length < bodyHeight) visible.unshift('')
+    while (visible.length < bodyHeight) visible.push('')
     lines.push(...visible)
 
     cardHits = spans.flatMap(({ id, start, end: spanEnd }) => {
@@ -544,8 +543,8 @@ export function createRenderer(
       return [
         {
           id,
-          start: 2 + padding + (from - startIndex),
-          end: 2 + padding + (to - startIndex) - 1,
+          start: 2 + (from - startIndex),
+          end: 2 + (to - startIndex) - 1,
         },
       ]
     })

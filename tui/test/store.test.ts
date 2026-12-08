@@ -84,3 +84,25 @@ test('工具消息保留标题，展开状态可切换', () => {  let state = ap
   state = applyEvent(state, { type: 'expand.tools', expanded: true })
   assert.equal(state.expandTools, true)
 })
+
+test('结束不存在的内容不会生成空消息', () => {
+  let state = applyEvent(initialState('fullscreen'), { type: 'assistant.end', id: 'missing' })
+  state = applyEvent(state, { type: 'thinking.end', id: 'missing-thinking' })
+  assert.equal(state.messages.length, 0)
+})
+
+test('工具卡片之后的内容按时间顺序追加', () => {
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'thinking.delta', id: 't1', text: '先想' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '先看看目录' })
+  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
+  state = applyEvent(state, { type: 'thinking.end', id: 't1' })
+  state = applyEvent(state, { type: 'tool', title: 'list', text: 'a.txt' })
+  state = applyEvent(state, { type: 'thinking.delta', id: 't2', text: '再想' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a2', text: '最终回答' })
+
+  assert.deepEqual(
+    state.messages.map((message) => message.role),
+    ['thinking', 'assistant', 'tool', 'thinking', 'assistant'],
+  )
+})

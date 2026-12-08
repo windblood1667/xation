@@ -568,3 +568,17 @@ test('setup: 失败页显示原因和重试提示', () => {  const terminal = fa
   assert.ok(visible.includes('密钥无效'))
   assert.ok(visible.includes('Enter 重试'))
 })
+
+test('fullscreen: 内容从顶部开始向下排列，不贴底', () => {
+  const terminal = fakeTerminal(50, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '你好' })
+  renderer.render(state)
+
+  const rows = terminal.output().split(/\x1b\[\d+;1H/)
+  const row = rows.findIndex((chunk) => stripControl(chunk).includes('你好'))
+  assert.ok(row > 0)
+  assert.ok(row <= 3)
+})

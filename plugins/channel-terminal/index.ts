@@ -637,7 +637,9 @@ function runInteractive(): void {
   }
 
   async function runTurn(text: string): Promise<void> {
-    const id = `a-${Date.now()}`
+    let step = 0
+    let answerId = `a-${Date.now()}`
+    let thinkingId = `t-${answerId}`
     const started = Date.now()
     lastAnswer = ''
     let tokens = 0
@@ -665,9 +667,9 @@ function runInteractive(): void {
           tokens += estimateTokens(chunk)
           answerText += chunk
           lastAnswer = answerText
-          set({ type: 'assistant.delta', id, text: chunk })
+          set({ type: 'assistant.delta', id: answerId, text: chunk })
         },
-        (chunk) => set({ type: 'thinking.delta', id: `t-${id}`, text: chunk }),
+        (chunk) => set({ type: 'thinking.delta', id: thinkingId, text: chunk }),
         (usage) => {
           sessionInput += usage.inputTokens
           sessionOutput += usage.outputTokens
@@ -680,11 +682,18 @@ function runInteractive(): void {
         },
         (name, output) => {
           set({ type: 'tool', title: name, text: output })
+          set({ type: 'assistant.end', id: answerId })
+          set({ type: 'thinking.end', id: thinkingId })
+          step += 1
+          answerId = `a-${Date.now()}-${step}`
+          thinkingId = `t-${answerId}`
+          answerText = ''
+          lastAnswer = ''
         },
         controller.signal,
       )
-      set({ type: 'assistant.end', id })
-      set({ type: 'thinking.end', id: `t-${id}` })
+      set({ type: 'assistant.end', id: answerId })
+      set({ type: 'thinking.end', id: thinkingId })
     } catch (error) {
       failed = true
       const message = messageOf(error)
