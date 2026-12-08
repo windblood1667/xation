@@ -80,6 +80,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
 - **MCP**：`~/.xation/mcp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；服务器工具会以 `mcp__名字__工具` 出现在工具列表里。
+- **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供 `lsp_diagnostics`、`lsp_definition`、`lsp_hover` 三个工具。
 - **自动压缩**：上下文字符数超过 `XATION_COMPACT_CHARS`（默认 120000）时，从消息边界丢弃较早内容，保留最近 `XATION_COMPACT_KEEP` 条（默认 12）。
 - **自动记忆**：`XATION_AUTO_MEMORY=1` 时，每轮把用户请求与回答摘要追加到 `~/.xation/memory.md`，下次作为上下文注入；默认关闭。
 - 完整的 Claude Code 本地能力盘点与差距见 `docs/claude-code-feature-map.md`。

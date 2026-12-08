@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
+import type { LspBridge } from './lsp.ts'
 import type { McpBridge } from './mcp.ts'
 
 const MAX_READ_BYTES = 200_000
@@ -17,6 +18,7 @@ export interface CheckpointOptions {
   readonly enabled?: boolean
   readonly directory?: string
   readonly mcp?: McpBridge
+  readonly lsp?: LspBridge
 }
 
 interface Checkpoint {
@@ -153,6 +155,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
     list() {
       return [
         ...(options.mcp?.tools ?? []),
+        ...(options.lsp?.tools ?? []),
         {
           name: 'read',
           kind: 'read',
@@ -296,6 +299,14 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         default:
           if (call.name.startsWith('mcp__') && options.mcp !== undefined) {
             return options.mcp.call(call.name, call.args)
+          }
+          if (options.lsp !== undefined) {
+            const file = String(call.args['path'] ?? '')
+            const line = Number(call.args['line'] ?? 0)
+            const character = Number(call.args['character'] ?? 0)
+            if (call.name === 'lsp_diagnostics') return options.lsp.diagnostics(file)
+            if (call.name === 'lsp_definition') return options.lsp.definition(file, line, character)
+            if (call.name === 'lsp_hover') return options.lsp.hover(file, line, character)
           }
           throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
       }

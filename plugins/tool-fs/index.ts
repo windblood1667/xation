@@ -1,11 +1,16 @@
 import { serve } from '../../sdk/src/index.ts'
+import { createLspBridge } from './lsp.ts'
 import { createMcpBridge } from './mcp.ts'
 import { createTools } from './tools.ts'
 import type { ToolCall } from './tools.ts'
 
 const mcp = await createMcpBridge()
-const tools = createTools(process.env['XATION_WORKSPACE'] ?? process.cwd(), { mcp })
-process.on('exit', () => mcp.close())
+const lsp = await createLspBridge()
+const tools = createTools(process.env['XATION_WORKSPACE'] ?? process.cwd(), { mcp, lsp })
+process.on('exit', () => {
+  mcp.close()
+  lsp.close()
+})
 
 await serve({
   name: 'tool-fs',
