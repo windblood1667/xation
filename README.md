@@ -47,6 +47,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - 助手消息按 Markdown 渲染：标题、列表、粗体、行内代码、代码块、表格；代码块按常见语言给关键字/字符串/注释/数字上色，diff 代码块按增删着色，链接是 OSC 8 可点击链接，也可以用鼠标点开（只允许 http/https）。
 - 工具调用显示为卡片，默认折叠成一行（工具名 + 行数）；点击卡片或 `Ctrl+E` 展开/收起，`Ctrl+J/K` 可移动焦点后按 `Enter` 切换单张。
 - 思考流单独显示为“思考”卡片，同样支持鼠标点击、`Ctrl+E` 与焦点展开；两个真模型实现分别解析 OpenAI 的 reasoning_content 与 Anthropic 的 thinking_delta。
+- 全屏视图支持鼠标滚轮滚动，也可用 `PgUp` / `PgDn` 翻页、`Ctrl+Home` / `Ctrl+End` 到顶/底；转录视图用 ↑↓ 或滚轮滚动。
 - `/trust` —— 当前目录是否已信任
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本

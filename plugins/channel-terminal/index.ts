@@ -1136,6 +1136,24 @@ function runInteractive(): void {
       return
     }
 
+    if (key.type === 'wheel') {
+      if (state.transcript) {
+        const step = 3
+        const next =
+          key.direction === 'up' ? state.transcriptScroll + step : Math.max(0, state.transcriptScroll - step)
+        set({ type: 'transcript.scroll', scroll: next })
+        return
+      }
+      if (state.mode === 'fullscreen' && state.modal === null && state.setup === null) {
+        const step = 3
+        set({
+          type: 'scroll',
+          scroll: key.direction === 'up' ? state.scroll + step : Math.max(0, state.scroll - step),
+        })
+      }
+      return
+    }
+
     if (state.transcript) {
       if ((key.type === 'ctrl' && key.key === 'o') || key.type === 'escape') {
         set({ type: 'transcript', open: false })

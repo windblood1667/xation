@@ -36,6 +36,7 @@
 - 思考流：chat-model 契约新增 thinking 块；OpenAI 兼容与 Anthropic 都回报，终端显示为可展开卡片
 - 卡片焦点：Ctrl+J/K 在工具/思考卡片间移动，Enter 只展开当前卡片，Ctrl+E 全部展开
 - 卡片鼠标展开：直接点击工具/思考卡片即可展开收起；折叠提示改为“点击或 Ctrl+E 展开”，不再只写 Enter
+- 滚动：全屏对话支持鼠标滚轮；PgUp/PgDn 与 Ctrl+Home/End 保留，底部快捷键提示同步显示
 - Markdown：表格按列对齐，diff 代码块按增删着色
 - 代码块语法高亮：常见语言的类型脚本/JS/JSON/Go/Python/Shell
 - 链接鼠标热区：点击 Markdown 链接用系统浏览器打开，非 http/https 拒绝

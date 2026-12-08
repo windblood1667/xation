@@ -93,6 +93,7 @@ export function applyKey(editor: EditorState, key: Key): KeyResult {
     case 'ctrl':
     case 'shift-tab':
     case 'mouse':
+    case 'wheel':
       return { editor }
   }
 }

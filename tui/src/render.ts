@@ -327,7 +327,7 @@ export function createRenderer(
 
   function shortcutLine(state: ViewState, width: number): string {
     const left = state.busy ? 'Ctrl-C 中断' : 'Enter 发送 · /help 命令'
-    const right = 'Shift+Tab 模式 · Ctrl+E 展开 · /settings 设置'
+    const right = 'Shift+Tab 模式 · Ctrl+E 展开 · PgUp/PgDn 滚动'
     const gap = width - textWidth(left) - textWidth(right) - 1
 
     return ` ${theme.dim(left)}${' '.repeat(Math.max(1, gap))}${theme.dim(right)}`
