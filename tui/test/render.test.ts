@@ -582,3 +582,39 @@ test('fullscreen: 内容从顶部开始向下排列，不贴底', () => {
   assert.ok(row > 0)
   assert.ok(row <= 3)
 })
+
+test('fullscreen: 向上滚动时显示回到底部按钮', () => {
+  const terminal = fakeTerminal(50, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  for (let index = 0; index < 30; index += 1) {
+    state = applyEvent(state, { type: 'user', text: `第 ${index} 条` })
+  }
+  state = applyEvent(state, { type: 'scroll', scroll: 5 })
+  state = applyEvent(state, { type: 'unread', unread: 2 })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('回到底部'))
+  assert.ok(visible.includes('2 条新内容'))
+
+  let row = 0
+  for (let y = 1; y <= 16; y += 1) {
+    if (renderer.hit(5, y) === 'bottom') {
+      row = y
+      break
+    }
+  }
+  assert.ok(row > 0)
+
+  state = applyEvent(state, { type: 'scroll', scroll: 0 })
+  state = applyEvent(state, { type: 'unread', unread: 0 })
+  renderer.render(state)
+
+  let stillThere = false
+  for (let y = 1; y <= 16; y += 1) {
+    if (renderer.hit(5, y) === 'bottom') stillThere = true
+  }
+  assert.equal(stillThere, false)
+})

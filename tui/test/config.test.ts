@@ -21,4 +21,10 @@ test('写入后能读回，且保留其它字段', () => {
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { other?: number; tui?: string }
   assert.equal(parsed.other, 1)
   assert.equal(parsed.tui, 'fullscreen')
+
+  writeMode('inline', file)
+  assert.equal(readMode(file), 'inline')
+  const classic = JSON.parse(fs.readFileSync(file, 'utf8')) as { other?: number; tui?: string }
+  assert.equal(classic.other, 1)
+  assert.equal(classic.tui, 'classic')
 })

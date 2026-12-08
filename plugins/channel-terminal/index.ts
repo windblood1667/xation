@@ -267,7 +267,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
   switch (command) {
     case '/help':
-      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /approver [provider]  /market [list|install|remove]  /job [list|start|logs|stop]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|default]'
+      return '命令：/ls [目录]  /read <文件>  /write <文件> <内容>  /undo [文件]  /history [关键词]  /outline [list|show|save|delete]  /transcript  /cost  /permissions  /trust  /approver [provider]  /market [list|install|remove]  /job [list|start|logs|stop]  /mode <模式>  /effort <级别>  /settings  /config  /plugins  /events  /session  /setup  /tui [fullscreen|classic]'
 
     case '/approver': {
       const allowed = ['current', 'endpoint', 'allow-all', 'ask']
@@ -1032,10 +1032,10 @@ function runInteractive(): void {
 
     if (text === '/tui' || text.startsWith('/tui ')) {
       const arg = text.slice('/tui'.length).trim()
-      const current = state.mode === 'fullscreen' ? 'fullscreen' : 'classic（inline）'
+      const current = state.mode === 'fullscreen' ? 'fullscreen' : 'classic'
 
       if (arg.length === 0) {
-        set({ type: 'notice', text: `当前视图：${current}。用 /tui fullscreen 或 /tui default 切换` })
+        set({ type: 'notice', text: `当前视图：${current}。用 /tui fullscreen 或 /tui classic 切换` })
         return
       }
 
@@ -1055,7 +1055,7 @@ function runInteractive(): void {
         return
       }
 
-      set({ type: 'notice', text: `未知视图：${arg}。下一步：/tui fullscreen 或 /tui default` })
+      set({ type: 'notice', text: `未知视图：${arg}。下一步：/tui fullscreen 或 /tui classic` })
       return
     }
 
@@ -1140,6 +1140,10 @@ function runInteractive(): void {
         return
       }
       const target = renderer.hit(key.x, key.y)
+      if (target === 'bottom') {
+        set({ type: 'scroll', scroll: 0 })
+        return
+      }
       if (target === 'mode') void cycleMode()
       if (target === 'model') settingsModal()
       return

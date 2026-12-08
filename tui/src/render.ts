@@ -16,7 +16,7 @@ export interface Renderer {
   render(state: ViewState): void
   redraw(): void
   update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
-  hit(x: number, y: number): 'mode' | 'model' | null
+  hit(x: number, y: number): 'mode' | 'model' | 'bottom' | null
   hitLink(x: number, y: number): string | null
   hitCard(x: number, y: number): string | null
   close(): void
@@ -118,6 +118,7 @@ export function createRenderer(
   } = { row: 0, mode: { start: 0, end: 0 }, model: null }
   let linkHits: LinkHit[] = []
   let cardHits: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
+  let bottomRow = 0
 
   function clearPrompt(): void {
     if (!promptVisible) return
@@ -441,6 +442,7 @@ export function createRenderer(
     const width = terminal.columns
     const height = terminal.rows
     cardHits = []
+    bottomRow = 0
     if (state.setup !== null) return setupLines(state, width, height)
     if (state.transcript) return transcriptLines(state, width, height)
     const lines: string[] = ['']
@@ -452,7 +454,7 @@ export function createRenderer(
           ? null
           : state.notice
     const hasNoticeLine = state.modal !== null || state.busy || state.notice !== null
-    const bodyHeight = Math.max(1, height - 6 - (hasNoticeLine ? 1 : 0))
+    const baseHeight = Math.max(1, height - 6 - (hasNoticeLine ? 1 : 0))
     let body: string[] = []
     const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
 
@@ -528,6 +530,9 @@ export function createRenderer(
       })
     }
 
+    const previewMax = Math.max(0, body.length - baseHeight)
+    const scrolled = Math.min(state.scroll, previewMax) > 0
+    const bodyHeight = Math.max(1, baseHeight - (scrolled ? 1 : 0))
     const maxScroll = Math.max(0, body.length - bodyHeight)
     const offset = Math.min(state.scroll, maxScroll)
     const end = body.length - offset
@@ -563,6 +568,12 @@ export function createRenderer(
           )}`,
         )
       } else lines.push(theme.dim(`  · ${notice ?? ''}`))
+    }
+
+    if (scrolled) {
+      const label = state.unread > 0 ? ` 回到底部 · ${state.unread} 条新内容 ` : ' 回到底部 '
+      lines.push(`  ${theme.reversed(label)}`)
+      bottomRow = lines.length
     }
 
     const innerWidth = Math.max(0, width - 2)
@@ -680,7 +691,9 @@ export function createRenderer(
     },
 
     hit(x, y) {
-      if (mode !== 'fullscreen' || y !== statusHits.row) return null
+      if (mode !== 'fullscreen') return null
+      if (bottomRow > 0 && y === bottomRow) return 'bottom'
+      if (y !== statusHits.row) return null
 
       const column = x - 1
       if (column >= statusHits.mode.start && column < statusHits.mode.end) return 'mode'

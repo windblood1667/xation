@@ -59,7 +59,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/settings` —— 打开界面内设置页，↑↓ 选择、Enter 修改、Esc 关闭
 - `/setup` —— 重新走一遍模型配置引导
 - `/config` —— 打印当前界面配置与 `tui.json` 路径
-- `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui default` 切换（`classic` 同义）
+- `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮，点击即回到底部；新内容会显示在按钮上。
 - `Shift+Tab` —— 按 `manual → acceptEdits → plan → auto` 循环权限模式
 - `/help`
 

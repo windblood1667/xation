@@ -27,5 +27,6 @@ export function writeMode(mode: ViewMode, file: string = configPath()): void {
   }
 
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `${JSON.stringify({ ...current, tui: mode }, null, 2)}\n`, 'utf8')
+  const stored = mode === 'inline' ? 'classic' : mode
+  fs.writeFileSync(file, `${JSON.stringify({ ...current, tui: stored }, null, 2)}\n`, 'utf8')
 }
