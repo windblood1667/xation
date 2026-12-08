@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -59,6 +60,58 @@ process.stdin.on('data', (chunk) => {
       bridge.close()
     }
   } finally {
+    delete process.env['XATION_MCP_FILE']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('MCP HTTP：JSON 与 SSE 响应都能调用', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-mcp-http-'))
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => (body += String(chunk)))
+    request.on('end', () => {
+      const message = JSON.parse(body) as {
+        id?: number
+        method?: string
+        params?: { name?: string; arguments?: { text?: string } }
+      }
+      if (message.method === 'initialize') {
+        response.setHeader('mcp-session-id', 'session-1')
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'http', version: '1' } } }))
+        return
+      }
+      if (message.method === 'tools/list') {
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'echo', description: '回声' }] } }))
+        return
+      }
+      response.setHeader('content-type', 'text/event-stream')
+      response.end(`data: ${JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'HTTP:' + (message.params?.arguments?.text ?? '') }] } })}\n\n`)
+    })
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address !== null ? address.port : 0
+  const config = join(dir, 'mcp.json')
+  writeFileSync(
+    config,
+    JSON.stringify({ servers: { http: { url: `http://127.0.0.1:${port}/mcp` } } }),
+  )
+  process.env['XATION_MCP_FILE'] = config
+
+  try {
+    const bridge = await createMcpBridge()
+    try {
+      assert.deepEqual(bridge.tools.map((tool) => tool.name), ['mcp__http__echo'])
+      assert.equal(await bridge.call('mcp__http__echo', { text: '你好' }), 'HTTP:你好')
+    } finally {
+      bridge.close()
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
     delete process.env['XATION_MCP_FILE']
     rmSync(dir, { recursive: true, force: true })
   }

@@ -51,7 +51,7 @@
 | 技能 | 插件市场内的 `skills/*/SKILL.md` | 已做：读取 `~/.xation/skills` 与 `./.xation/skills`，模型通过 `skill` 工具加载 |
 | 自定义斜杠命令 | `cli.js` 的 skill / command 展开 | 已做：读取 `commands/*.md`，支持 `$ARGUMENTS` |
 | Hooks | `cli.js` 的 `UserPromptSubmit`、`plugin hooks.json` | 已做：提示提交 / 工具前后 / 结束，退出码 2 阻止 |
-| MCP 服务 | `.claude.json` 的 `mcpServers`、`mcpContextUris` | 已做：stdio 服务器、工具发现与调用；HTTP/SSE 与 OAuth 未做 |
+| MCP 服务 | `.claude.json` 的 `mcpServers`、`mcpContextUris` | 已做：stdio + HTTP JSON/SSE、静态 Bearer；OAuth 授权流程未做 |
 | LSP 集成 | `pluginUsageLspGraceAppliedIds`、`lspRecommendationIgnoredCount` | 已做：诊断 / 定义 / 悬停 / 引用 / 重命名 |
 | 项目约定文件 | `CLAUDE.md`、`hasClaudeMdExternalIncludesApproved` | 已做：读取 `XATION.md`，作为 system 消息进入模型 |
 | 输出风格 | `cli.js` 的 output style | 未做 |

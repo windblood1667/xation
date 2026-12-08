@@ -7,9 +7,11 @@ import type { ToolDescriptor } from '../../contracts/tool/types.ts'
 import { xationHome } from '../../sdk/src/index.ts'
 
 interface ServerConfig {
-  readonly command: string
+  readonly command?: string
   readonly args?: readonly string[]
   readonly env?: Readonly<Record<string, string>>
+  readonly url?: string
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 interface RawTool {
@@ -34,6 +36,7 @@ class Server {
   private nextId = 1
   private readonly pending = new Map<number, Pending>()
   private readonly tools = new Map<string, RawTool>()
+  private sessionId = ''
 
   constructor(name: string, config: ServerConfig) {
     this.name = name
@@ -41,7 +44,26 @@ class Server {
   }
 
   async start(): Promise<void> {
-    this.child = spawn(this.config.command, [...(this.config.args ?? [])], {
+    if (this.config.url !== undefined && this.config.url.length > 0) {
+      await this.request('initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'xation', version: '0.0.1' },
+      })
+      this.notify('notifications/initialized', {})
+      const listed = (await this.request('tools/list', {})) as { tools?: RawTool[] }
+      for (const tool of listed.tools ?? []) {
+        if (typeof tool.name === 'string') this.tools.set(tool.name, tool)
+      }
+      return
+    }
+
+    const command = this.config.command
+    if (command === undefined || command.length === 0) {
+      throw new Error(`MCP 服务器 ${this.name} 缺少 command 或 url。下一步：在 mcp.json 里补上`)
+    }
+
+    this.child = spawn(command, [...(this.config.args ?? [])], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ...(this.config.env ?? {}) },
     })
@@ -101,12 +123,20 @@ class Server {
   }
 
   private notify(method: string, params: unknown): void {
+    if (this.http()) {
+      void this.httpPost({ jsonrpc: '2.0', method, params }).catch(() => undefined)
+      return
+    }
     this.write({ jsonrpc: '2.0', method, params })
   }
 
   private request(method: string, params: unknown): Promise<unknown> {
     const id = this.nextId
     this.nextId += 1
+
+    if (this.http()) {
+      return this.httpPost({ jsonrpc: '2.0', id, method, params }, id)
+    }
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -117,6 +147,70 @@ class Server {
       this.pending.set(id, { resolve, reject, timer })
       this.write({ jsonrpc: '2.0', id, method, params })
     })
+  }
+
+  private http(): boolean {
+    return this.config.url !== undefined && this.config.url.length > 0
+  }
+
+  private async httpPost(payload: unknown, id?: number): Promise<unknown> {
+    const url = this.config.url ?? ''
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(this.sessionId.length > 0 ? { 'mcp-session-id': this.sessionId } : {}),
+          ...(this.config.headers ?? {}),
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+
+      const session = response.headers.get('mcp-session-id')
+      if (session !== null && session.length > 0) this.sessionId = session
+
+      if (!response.ok) {
+        throw new Error(`MCP HTTP ${response.status}：${(await response.text()).slice(0, 200)}。下一步：检查地址、鉴权头与服务器状态`)
+      }
+      if (id === undefined) return null
+
+      const type = response.headers.get('content-type') ?? ''
+      if (type.includes('text/event-stream')) {
+        const text = await response.text()
+        for (const line of text.split('\n')) {
+          if (!line.startsWith('data:')) continue
+          try {
+            const message = JSON.parse(line.slice(5).trim()) as {
+              id?: number
+              result?: unknown
+              error?: { message?: string }
+            }
+            if (message.id !== id) continue
+            if (message.error !== undefined) throw new Error(`${message.error.message ?? 'MCP 调用失败'}。下一步：检查工具参数与服务器日志`)
+            return message.result
+          } catch (error) {
+            if (error instanceof SyntaxError) continue
+            throw error
+          }
+        }
+        throw new Error(`MCP SSE 没有返回请求 ${id} 的结果。下一步：检查服务器是否按 JSON-RPC 返回`)
+      }
+
+      const message = (await response.json()) as {
+        id?: number
+        result?: unknown
+        error?: { message?: string }
+      }
+      if (message.error !== undefined) throw new Error(`${message.error.message ?? 'MCP 调用失败'}。下一步：检查工具参数与服务器日志`)
+      return message.result
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   private write(payload: unknown): void {
@@ -186,7 +280,11 @@ export async function createMcpBridge(): Promise<McpBridge> {
 
   await Promise.all(
     Object.entries(loadServers()).map(async ([name, config]) => {
-      if (typeof config.command !== 'string' || config.command.length === 0) return
+      const command = config.command
+      const url = config.url
+      const hasCommand = typeof command === 'string' && command.length > 0
+      const hasUrl = typeof url === 'string' && url.length > 0
+      if (!hasCommand && !hasUrl) return
       const server = new Server(name, config)
       try {
         await server.start()
