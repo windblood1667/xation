@@ -1,0 +1,111 @@
+# Claude Code 斜杠命令对照（2.1.332）
+
+来源：本机 `F:\!Softwares\Basic\Claude Code\bin\x86_64\windows\claude.exe`（`claude --version` = 2.1.332）。
+下表从二进制的命令注册表提取，不是照文档抄的；`/help` 实际显示会再按账号、平台、插件和 feature flag 过滤。
+
+对照对象：本仓库当前的 26 个内置斜杠命令，以及内置 `ask` / `agent` / `skill` 工具。
+
+状态说明：
+
+- **已有**：xation 有同名或行为等价的命令。
+- **部分**：机制存在，但入口、范围或交互不同。
+- **可补**：符合当前架构，用户价值明确，建议排期。
+- **不做**：厂商账号、云服务、内部调试或只适合插件承担。
+
+## 1. 已有或部分等价
+
+| Claude Code | xation 对应 | 状态 |
+|---|---|---|
+| `/help` | `/help` | 已有 |
+| `/config`、`/settings` | `/config`、`/settings` | 部分：xation 打开设置页；Claude 是 `key=value` 写配置 |
+| `/model`、`/provider`、`/connect`、`/setup` | `/provider`、`/connect`、`/setup` | 部分：xation 用提供商列表 + 内联连接表单，没有单独 `/model` |
+| `/effort` | `/effort` | 已有 |
+| `/permissions` | `/permissions` | 部分：xation 只读规则；Claude 可交互增删 |
+| `/resume` | `/resume` | 已有 |
+| `/clear` | `/sessions`、`/resume` | 部分：能恢复旧会话，没有“开新会话”命令 |
+| `/compact` | 自动压缩 | 部分：超长自动丢消息，没有手动 `/compact` |
+| `/usage`（`cost`/`stats`） | `/cost` | 部分：token 和成本有，套餐限额没有 |
+| `/context` | 状态栏 `ctx` | 部分：只有百分比，没有明细 |
+| `/status` | `/plugins`、`/session`、`/config` | 部分：信息分散，没有统一入口 |
+| `/tui` | `/tui` | 已有 |
+| `/plan` | `Shift+Tab` 的 plan 模式 | 部分：没有 `/plan` 命令 |
+| `/background`、`/tasks`、`/stop` | `/job start/list/logs/stop` | 部分：后台任务有，命名和会话绑定不同 |
+| `/plugin`、`/marketplace` | `/market` | 部分：安装/删除有，启停与热重载没有 |
+| `/mcp` | `mcp.json` | 部分：配置有，没有 `/mcp` 管理命令 |
+| `/hooks` | `hooks.json` | 部分：配置有，没有 `/hooks` 查看命令 |
+| `/memory` | `XATION.md`、`system.md` | 部分：机制有，没有 `/memory` 编辑命令 |
+| `/rewind`（`checkpoint`/`undo`） | `/undo` | 部分：只回退文件写入，不回退对话 |
+| `/skills` | 技能工具 | 部分：模型可按需加载，没有列表命令 |
+| `/init` | 无 | 可补 |
+| `/doctor` | 无 | 可补 |
+
+## 2. 建议补的命令
+
+优先级按“用户每天会用到”和“架构上能直接落”排序。
+
+### P0
+
+| 命令 | 行为 | 为什么值得补 |
+|---|---|---|
+| `/init` | 扫描项目，生成或更新 `XATION.md` | 项目约定已经会被读取，缺的只是生成入口 |
+| `/clear` | 开新会话，旧会话保留在 `/sessions` | 现在只能重启进程或恢复旧会话，缺少“干净的下一轮” |
+| `/compact` | 手动总结当前上下文 | 自动压缩已经存在，缺手动触发和自定义总结指令 |
+| `/doctor` | 用户侧体检：插件、运行时、配置、路径、密钥、hooks | 诊断插件和 `selftest` 已有原料，缺用户可运行的入口 |
+
+### P1
+
+| 命令 | 行为 | 说明 |
+|---|---|---|
+| `/status` | 版本、模型、会话、插件、MCP、配置告警一屏 | 把 `/plugins`、`/session`、`/config` 合成一个入口 |
+| `/context` | 上下文明细：系统提示、记忆、工具、消息各占多少 | 状态栏只有百分比，排查长上下文时不够 |
+| `/version` | 打印内核、契约、插件版本 | 发行和排障都需要 |
+| `/diff` | 未提交变更和每轮 diff | 现在只能让模型跑 git；有只读命令工具可复用 |
+| `/export` | 导出当前会话为文件 | 会话 JSONL 已存在，缺用户可用的导出 |
+| `/rewind` | 回退对话和文件到某个检查点 | `/undo` 只回退文件；需要会话检查点 |
+| `/skills` | 列出已加载技能、来源和是否被使用 | 技能是文件 + 工具，缺可发现性 |
+| `/permissions` 交互编辑 | 增删 allow/ask/deny 规则 | 现在只能看和改 JSON |
+
+### P2
+
+| 命令 | 行为 | 说明 |
+|---|---|---|
+| `/rename` | 给当前会话起名 | 会话列表可读性 |
+| `/copy` | 复制上一条回答 | 终端已有选择复制，命令更直接 |
+| `/recap` | 一句话回顾当前会话 | 长会话回到现场 |
+| `/model` | 快速切模型，不打开 `/provider` | `/provider` + `/connect` 已覆盖，命令是快捷方式 |
+| `/plan` | 显式进入 plan 模式 | 已有 `Shift+Tab`，命令是补全 |
+| `/exit` | 正常退出 | `Ctrl+C`/`Ctrl+D` 已可用，命令是习惯对齐 |
+
+## 3. 外观、行为与终端命令
+
+这些不建议做成斜杠命令。按本项目的方向，外观和自定义文案直接改 `~/.xation/tui.json`，行为类走设置页或环境变量。
+
+| Claude Code | 处理 |
+|---|---|
+| `/theme`、`/color`、`/statusline`、`/scroll-speed` | 不做命令；主题文件与 `tui.json` 已有 |
+| `/vim`、`/voice`、`/focus`、`/brief`、`/wellbeing`、`/fast` | 暂不做；需要时做成配置或插件 |
+| `/terminal-setup` | 不做；不同终端各自设置 |
+| `/autocompact` | 暂不做命令；已有 `XATION_COMPACT_CHARS` |
+| `/advisor`、`/auto-mode-setup` | 审批器已在 `/settings`，分类器配置不单独开命令 |
+| `/keybindings`、`/keybindings-help` | 键位映射已有 `tui.json` 的 `bindings` |
+| `/output-style` | 暂不做；和系统提示模板重叠 |
+
+## 4. 不做：厂商、账号、云和内部调试
+
+这些要么绑定 Anthropic 账号/云服务，要么是 Claude Code 内部排障入口，放进 xation 会破坏“通用运行时”的边界。
+
+| 类别 | 命令 |
+|---|---|
+| 账号与套餐 | `/login`、`/logout`、`/usage-credits`、`/upgrade`、`/rate-limit-options`、`/extra-usage`、`/privacy-settings`、`/access`、`/pro-trial-expired`、`/use-case`、`/project` |
+| Claude 云与远程 | `/desktop`、`/mobile`、`/remote-control`、`/remote-env`、`/teleport`、`/session` 的云端部分、`/web-setup`、`/cloud-plugins`、`/artifacts` |
+| 厂商集成 | `/chrome`、`/claude-api`、`/claude-in-chrome`、`/install-github-app`、`/install-slack-app`、`/import`、`/install`、`/update`、`/restart` |
+| 云端代理与工作流 | `/ultraplan`、`/ultrareview`、`/autofix-pr`、`/autopilot`、`/bugfix`、`/dashboard`、`/docs`、`/investigate`、`/send-to-project`、`/schedule`、`/workflows`、`/workflow-launch-exec`、`/fork`、`/batch` |
+| 内部与调试 | `/heapdump`、`/ant-trace`、`/debug-tool-call`、`/simulate-usage`、`/mock-limits`、`/oauth-refresh`、`/perf-issue`、`/render-debug`、`/input-debug`、`/thrash`、`/design-consent`、`/design-login`、`/design-revoke`、`/radio`、`/stickers`、`/powerup`、`/insights`、`/team-onboarding` |
+| 已移除/改名 | `/agents`（已移除）、`/extra-usage`（改名到 `/usage-credits`） |
+
+## 5. 结论
+
+- 日常“能干活”的主干，xation 已经有一半：帮助、会话、恢复、模型、终端、权限、技能、后台任务。
+- 真正值得补的是 **`/init`、`/clear`、`/compact`、`/doctor`**，其次是 `/status`、`/context`、`/version`、`/diff`、`/export`、`/rewind`、`/skills`。
+- Claude Code 的大量命令是账号、云、厂商集成和内部调试，不适合进入 xation 内核或基础插件；要么不做，要么由市场里的独立插件承担。
+- 插件和 skills 会动态增加斜杠命令；上面的清单只覆盖内置命令。

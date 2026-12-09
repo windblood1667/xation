@@ -64,6 +64,7 @@
 - 引导页：删除内置厂商/地址/模型预设，改读用户自己的 `providers.json`，默认只有自定义
 - 系统提示：默认以 Xation 为身份，自动带上工作目录、模型名与可用工具；支持 `system.md` 或 JSON 的 `prompt` 字段覆盖，保留 `{{cwd}}` / `{{model}}` / `{{tools}}` 占位符
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
+- Claude Code 2.1.332 内置斜杠命令对照与取舍：`docs/claude-code-command-map.md`
 - 界面标记统一用 `> - · /` 等通用字符，不再依赖特殊符号字体
 - 终端插件配置：自带的 `tui.json` + `tui.schema.json`，可改主题、间距、横幅、提示符与状态文案；坏配置回退默认值并在界面说明；`/config` 查看
 - 修复：内核启动摘要不再写入已被界面插件接管的终端，避免覆盖界面

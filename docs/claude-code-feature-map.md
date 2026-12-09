@@ -2,7 +2,7 @@
 
 来源：
 - 本机安装目录 `F:\!Softwares\Basic\Claude Code\data` 的配置、插件、键位、状态栏、项目记录。
-- npm 包 `@anthropic-ai/claude-code@2.1.50` 内的 `cli.js`（可读的打包实现），用于确认欢迎页、状态栏、快捷键与提示文案。
+- 本机二进制 `bin\x86_64\windows\claude.exe`（`claude --version` = 2.1.332）的命令注册表；斜杠命令逐条对照见 `docs/claude-code-command-map.md`。
 - 官方文档 `code.claude.com/docs`。
 
 下面按能力分组。状态是相对于本项目当前实现而言。
