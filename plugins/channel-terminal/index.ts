@@ -630,6 +630,7 @@ function runInteractive(): void {
   } | null = null
   let askEditor = createEditor()
   let askIndex = 0
+  let askPreviousMode: 'inline' | 'fullscreen' = 'fullscreen'
 
   let retryText: string | null = null
   let setupPresets: Preset[] = []
@@ -1387,6 +1388,10 @@ function runInteractive(): void {
     askEditor = createEditor()
     askIndex = 0
     set({ type: 'ask', ask: null })
+    if (askPreviousMode === 'inline' && state.mode === 'fullscreen') {
+      set({ type: 'mode', mode: 'inline' })
+    }
+    askPreviousMode = 'fullscreen'
   }
 
   function submitAsk(value: string): void {
@@ -1401,6 +1406,8 @@ function runInteractive(): void {
     readonly options: readonly string[]
     readonly allowInput: boolean
   }): void {
+    askPreviousMode = state.mode === 'inline' ? 'inline' : 'fullscreen'
+    if (askPreviousMode === 'inline') set({ type: 'mode', mode: 'fullscreen' })
     askData = ask
     askEditor = createEditor()
     askIndex = 0
