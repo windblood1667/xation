@@ -36,9 +36,12 @@ const runtime = await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       return loop.answer(payload as { id: string; value: string })
     },
-    clear: () => {
+    clear: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
-      return loop.clear()
+      const input = (payload ?? {}) as { storage?: unknown }
+      return loop.clear(
+        typeof input.storage === 'string' ? { storage: input.storage } : {},
+      )
     },
     compact: () => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
@@ -56,6 +59,22 @@ const runtime = await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       const input = payload as { index?: unknown; summarize?: unknown }
       return loop.rewind(Number(input.index ?? -1), input.summarize === true)
+    },
+    sessionBackends: () => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      return loop.sessionBackends()
+    },
+    convertSession: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      const input = payload as { sessionId?: unknown; storage?: unknown }
+      return loop.convertSession({
+        sessionId: String(input.sessionId ?? ''),
+        storage: String(input.storage ?? ''),
+      })
+    },
+    sessionStorage: () => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      return loop.sessionStorage()
     },
   },
 })

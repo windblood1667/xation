@@ -89,7 +89,7 @@ test('clear: 清空当前对话并换一个新会话 id', async () => {
   const before = await loop.info()
   assert.ok(before.messages > 0)
 
-  const cleared = loop.clear()
+  const cleared = await loop.clear()
   assert.notEqual(cleared.id, before.id)
   assert.equal(loop.history().length, 0)
   assert.equal((await loop.info()).messages, 0)

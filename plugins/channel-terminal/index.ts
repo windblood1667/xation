@@ -76,6 +76,7 @@ interface SessionSummary {
   readonly messages: number
   readonly at: number
   readonly preview: string
+  readonly storage?: string
 }
 
 interface SessionRecord {
@@ -91,6 +92,10 @@ interface SessionRecords {
 }
 
 type RewindMode = 'both' | 'conversation' | 'files' | 'summary'
+
+type StorageAction =
+  | { readonly type: 'clear' }
+  | { readonly type: 'convert'; readonly sessionId: string }
 
 const REWIND_ACTIONS: ReadonlyArray<{ readonly label: string; readonly mode: RewindMode }> = [
   { label: '对话 + 文件', mode: 'both' },
@@ -128,6 +133,13 @@ interface PluginStatus {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function storageLabel(storage: string): string {
+  if (storage === 'jsonl') return '线性'
+  if (storage === 'tree') return '树形'
+  if (storage === 'memory') return '内存'
+  return storage.length > 0 ? storage : '未知'
 }
 
 function openExternal(url: string): void {
@@ -410,7 +422,14 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
         resumed: boolean
         messages: number
       }
-      return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
+      const current = (await loop.call('sessionStorage', {})) as {
+        storage?: string | null
+      }
+      const storage =
+        current.storage === null || current.storage === undefined
+          ? '未知'
+          : storageLabel(current.storage)
+      return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录，${storage}）`
     }
 
     case '/rewind':
@@ -426,8 +445,12 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       return '交互模式用 /autocompact off | 80% | 120000'
 
     case '/clear': {
-      const result = (await loop.call('clear', {})) as { id: string }
-      return `已开始新会话 ${result.id}`
+      const storage = rest.trim()
+      const result = (await loop.call(
+        'clear',
+        storage.length > 0 ? { storage } : {},
+      )) as { id: string }
+      return `已开始新会话 ${result.id}${storage.length > 0 ? `（${storageLabel(storage)}）` : ''}`
     }
 
     case '/compact': {
@@ -465,8 +488,64 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       const list = (await loop.call('sessions', {})) as SessionSummary[]
       if (!Array.isArray(list) || list.length === 0) return '还没有保存的会话'
       return list
-        .map((entry, index) => `${index + 1}. ${entry.id}  ${entry.messages} 条  ${entry.preview}`)
+        .map(
+          (entry, index) =>
+            `${index + 1}. ${entry.storage === undefined ? '' : `[${storageLabel(entry.storage)}] `}${entry.id}  ${entry.messages} 条  ${entry.preview}`,
+        )
         .join('\n')
+    }
+
+    case '/storage': {
+      try {
+        const info = (await loop.call('sessionBackends', {})) as {
+          available?: string[]
+          default?: string
+        }
+        const current = (await loop.call('sessionStorage', {})) as {
+          storage?: string | null
+        }
+        const available = Array.isArray(info.available) ? info.available : []
+        if (available.length === 0) {
+          return '没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree'
+        }
+        return [
+          `可用：${available.map(storageLabel).join('、')}`,
+          `默认：${storageLabel(info.default ?? '')}`,
+          `当前会话：${current.storage === null || current.storage === undefined ? '未知' : storageLabel(current.storage)}`,
+        ].join('\n')
+      } catch (error) {
+        return messageOf(error)
+      }
+    }
+
+    case '/convert': {
+      const parts = rest.split(/\s+/).filter((part) => part.length > 0)
+      const target = parts[0] ?? 'current'
+      const storage = parts[1] ?? ''
+      if (storage.length === 0) {
+        return '用法：/convert [会话 id|current] <jsonl|tree|memory>'
+      }
+      let sessionId = target
+      if (sessionId === 'current') {
+        const info = (await loop.call('sessionInfo', {})) as { id?: string }
+        sessionId = info.id ?? ''
+      }
+      if (sessionId.length === 0) return '没有可转换的会话'
+      try {
+        const result = (await loop.call('convertSession', {
+          sessionId,
+          storage,
+        })) as {
+          readonly from: string
+          readonly to: string
+          readonly records: number
+          readonly converted: boolean
+        }
+        if (!result.converted) return `会话 ${sessionId} 已经使用 ${storageLabel(result.to)}`
+        return `已把会话 ${sessionId} 从 ${storageLabel(result.from)} 转到 ${storageLabel(result.to)}（${result.records} 条；树转线性只保留当前分支）`
+      } catch (error) {
+        return messageOf(error)
+      }
     }
 
     case '/resume': {
@@ -728,6 +807,10 @@ function runInteractive(): void {
   let rewindTarget: { readonly index: number; readonly record: SessionRecord } | null = null
   let rewindActionOpen = false
   let rewindActionIndex = 0
+  let storageOpen = false
+  let storageIndex = 0
+  let storageChoices: string[] = []
+  let storageAction: StorageAction | null = null
   let askData: {
     readonly id: string
     readonly question: string
@@ -1211,7 +1294,8 @@ function runInteractive(): void {
 
   function sessionLabel(summary: SessionSummary): string {
     const preview = summary.preview.length > 0 ? `  ${summary.preview}` : ''
-    return `${summary.id}  ${summary.messages} 条${preview}`
+    const storage = summary.storage === undefined ? '' : `[${storageLabel(summary.storage)}] `
+    return `${storage}${summary.id}  ${summary.messages} 条${preview}`
   }
 
   function sessionsModal(): void {
@@ -1556,6 +1640,198 @@ function runInteractive(): void {
     } catch (error) {
       set({ type: 'system', text: `回退失败：${messageOf(error)}` })
     }
+  }
+
+  async function doClear(storage?: string): Promise<void> {
+    try {
+      const result = (await loop.call(
+        'clear',
+        storage === undefined ? {} : { storage },
+      )) as { id: string }
+
+      lastAnswer = ''
+      sessionInput = 0
+      sessionOutput = 0
+      set({ type: 'history', messages: [] })
+      set({
+        type: 'usage',
+        inputTokens: 0,
+        outputTokens: 0,
+        contextWindow: 0,
+        sessionTokens: 0,
+      })
+      set({ type: 'status', status: { tokens: 0 } })
+      set({
+        type: 'system',
+        text: `已开始新会话 ${result.id}${storage === undefined ? '' : `（${storageLabel(storage)}）`}`,
+      })
+    } catch (error) {
+      set({ type: 'system', text: `新建会话失败：${messageOf(error)}` })
+    }
+  }
+
+  async function doConvert(sessionId: string, storage: string): Promise<void> {
+    try {
+      const result = (await loop.call('convertSession', {
+        sessionId,
+        storage,
+      })) as {
+        readonly from: string
+        readonly to: string
+        readonly records: number
+        readonly converted: boolean
+      }
+      set({
+        type: 'system',
+        text: result.converted
+          ? `已把会话 ${sessionId} 从 ${storageLabel(result.from)} 转到 ${storageLabel(result.to)}（${result.records} 条；树转线性只保留当前分支）`
+          : `会话 ${sessionId} 已经使用 ${storageLabel(result.to)}`,
+      })
+    } catch (error) {
+      set({ type: 'system', text: `转换失败：${messageOf(error)}` })
+    }
+  }
+
+  async function runStorageAction(action: StorageAction, storage: string): Promise<void> {
+    if (action.type === 'clear') {
+      await doClear(storage)
+      return
+    }
+    await doConvert(action.sessionId, storage)
+  }
+
+  function storageModal(): void {
+    const theme = createTheme(colorEnabled(), colors())
+    const rows = selectRows(
+      {
+        options: storageChoices.map((name) => ({ label: storageLabel(name) })),
+        index: storageIndex,
+      },
+      theme,
+    )
+    const lines = [
+      ...rows.map((row) => row.text),
+      '',
+      '↑↓ 选择 · Enter 确认 · Esc 取消 · 可用鼠标',
+    ]
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: {
+        title: storageAction?.type === 'convert' ? '转换到' : '新会话存储',
+        lines,
+        selectCount: storageChoices.length,
+      },
+    })
+    storageOpen = true
+  }
+
+  async function openStorageChoice(action: StorageAction): Promise<void> {
+    try {
+      const info = (await loop.call('sessionBackends', {})) as {
+        available?: string[]
+        default?: string
+      }
+      const available = Array.isArray(info.available) ? info.available : []
+      if (available.length === 0) {
+        set({
+          type: 'system',
+          text: '没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree',
+        })
+        return
+      }
+      if (available.length === 1) {
+        const only = available[0]
+        if (only !== undefined) await runStorageAction(action, only)
+        return
+      }
+
+      storageChoices = available
+      storageIndex = Math.max(0, available.indexOf(info.default ?? ''))
+      storageAction = action
+      settingsOpen = false
+      sessionsOpen = false
+      providerOpen = false
+      storageModal()
+    } catch (error) {
+      set({ type: 'system', text: `读取存储列表失败：${messageOf(error)}` })
+    }
+  }
+
+  function chooseStorage(index: number): void {
+    const name = storageChoices[clampSelect(index, storageChoices.length)]
+    const action = storageAction
+    storageOpen = false
+    storageAction = null
+    set({ type: 'modal', modal: null })
+    if (name === undefined || action === null) return
+    void runStorageAction(action, name)
+  }
+
+  function handleStorageKey(key: Key): void {
+    if (key.type === 'escape') {
+      storageOpen = false
+      storageAction = null
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'down') {
+      storageIndex = moveSelect(storageIndex, key.type === 'up' ? -1 : 1, storageChoices.length)
+      storageModal()
+      return
+    }
+    if (key.type === 'enter') chooseStorage(storageIndex)
+  }
+
+  async function showStorage(): Promise<void> {
+    try {
+      const info = (await loop.call('sessionBackends', {})) as {
+        available?: string[]
+        default?: string
+      }
+      const current = (await loop.call('sessionStorage', {})) as {
+        storage?: string | null
+      }
+      const available = Array.isArray(info.available) ? info.available : []
+      if (available.length === 0) {
+        set({
+          type: 'system',
+          text: '没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree',
+        })
+        return
+      }
+      set({
+        type: 'system',
+        text: [
+          `可用：${available.map(storageLabel).join('、')}`,
+          `默认：${storageLabel(info.default ?? '')}`,
+          `当前会话：${current.storage === null || current.storage === undefined ? '未知' : storageLabel(current.storage)}`,
+        ].join('\n'),
+      })
+    } catch (error) {
+      set({ type: 'system', text: `读取存储列表失败：${messageOf(error)}` })
+    }
+  }
+
+  async function handleConvertCommand(rest: string): Promise<void> {
+    const parts = rest.split(/\s+/).filter((part) => part.length > 0)
+    const target = parts[0] ?? 'current'
+    const storage = parts[1] ?? ''
+
+    let sessionId = target
+    if (sessionId === 'current' || sessionId.length === 0) {
+      const info = (await loop.call('sessionInfo', {})) as { id?: string }
+      sessionId = info.id ?? ''
+    }
+    if (sessionId.length === 0) {
+      set({ type: 'system', text: '没有可转换的会话' })
+      return
+    }
+    if (storage.length === 0) {
+      await openStorageChoice({ type: 'convert', sessionId })
+      return
+    }
+    await doConvert(sessionId, storage)
   }
 
   function providerModal(): void {
@@ -2022,25 +2298,24 @@ function runInteractive(): void {
       return
     }
 
-    if (text === '/clear') {
+    if (text === '/storage') {
+      await showStorage()
+      return
+    }
+
+    if (text === '/convert' || text.startsWith('/convert ')) {
+      await handleConvertCommand(text.slice('/convert'.length).trim())
+      return
+    }
+
+    if (text === '/clear' || text.startsWith('/clear ')) {
       if (active !== null) {
         set({ type: 'system', text: '正在回答，等这一轮结束再开新会话' })
         return
       }
-      const result = (await loop.call('clear', {})) as { id: string }
-      lastAnswer = ''
-      sessionInput = 0
-      sessionOutput = 0
-      set({ type: 'history', messages: [] })
-      set({
-        type: 'usage',
-        inputTokens: 0,
-        outputTokens: 0,
-        contextWindow: 0,
-        sessionTokens: 0,
-      })
-      set({ type: 'status', status: { tokens: 0 } })
-      set({ type: 'system', text: `已开始新会话 ${result.id}` })
+      const explicit = text.slice('/clear'.length).trim()
+      if (explicit.length > 0) await doClear(explicit)
+      else await openStorageChoice({ type: 'clear' })
       return
     }
 
@@ -2225,6 +2500,11 @@ function runInteractive(): void {
   function handleListClick(hit: ListHit): void {
     if (hit.area === 'suggestion') {
       chooseSuggestion(hit.index)
+      return
+    }
+
+    if (hit.area === 'modal' && storageOpen) {
+      chooseStorage(hit.index)
       return
     }
 
@@ -2455,6 +2735,11 @@ function runInteractive(): void {
       }
       if (target === 'mode') void cycleMode()
       if (target === 'model') void openSettings()
+      return
+    }
+
+    if (storageOpen) {
+      handleStorageKey(key)
       return
     }
 

@@ -1,0 +1,163 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { Client } from '../../../sdk/src/index.ts'
+import { createTurn } from '../loop.ts'
+
+type Call = { readonly method: string; readonly payload: unknown }
+
+function model(): Client {
+  return {
+    async call() {
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function tools(): Client {
+  return {
+    async call(method) {
+      return method === 'list' ? [] : null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function policy(): Client {
+  return {
+    async call() {
+      return { decision: 'allow', reason: 'ok' }
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function events(): Client {
+  return {
+    async call() {
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function session(): Client & { readonly calls: Call[] } {
+  const calls: Call[] = []
+  return {
+    calls,
+    async call(method, payload) {
+      calls.push({ method, payload })
+      if (method === 'describe') {
+        return {
+          methods: [
+            'append',
+            'load',
+            'latest',
+            'list',
+            'create',
+            'backends',
+            'storageOf',
+            'convert',
+          ],
+        }
+      }
+      if (method === 'create') return { id: 's-tree-1', storage: 'tree' }
+      if (method === 'backends') return { available: ['jsonl', 'tree'], default: 'jsonl' }
+      if (method === 'storageOf') return { storage: 'tree' }
+      if (method === 'convert') {
+        return {
+          sessionId: 's-tree-1',
+          from: 'jsonl',
+          to: 'tree',
+          records: 2,
+          converted: true,
+        }
+      }
+      if (method === 'list') return [{ id: 'a', storage: 'tree' }]
+      if (method === 'load') {
+        return { id: 'a', records: [{ role: 'user', content: '一', at: 1 }] }
+      }
+      if (method === 'append') return { seq: 0 }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function loopOf(sessionClient: Client) {
+  return createTurn(model(), tools(), policy(), sessionClient, events())
+}
+
+test('clear：传入存储时转给会话路由', async () => {
+  const client = session()
+  const loop = loopOf(client)
+
+  const result = await loop.clear({ storage: 'tree' })
+  assert.equal(result.id, 's-tree-1')
+  assert.deepEqual(
+    client.calls.find((call) => call.method === 'create')?.payload,
+    { storage: 'tree' },
+  )
+})
+
+test('clear：路由不支持 create 时回退本地生成 id', async () => {
+  const client: Client = {
+    async call(method) {
+      if (method === 'describe') return null
+      if (method === 'append') return { seq: 0 }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const loop = loopOf(client)
+
+  const result = await loop.clear()
+  assert.match(result.id, /^s-/)
+  await assert.rejects(() => loop.clear({ storage: 'tree' }), /不支持指定格式/)
+})
+
+test('sessionBackends 与 convertSession 转发给路由', async () => {
+  const client = session()
+  const loop = loopOf(client)
+
+  assert.deepEqual(await loop.sessionBackends(), {
+    available: ['jsonl', 'tree'],
+    default: 'jsonl',
+  })
+  assert.deepEqual(await loop.convertSession({ sessionId: 's-tree-1', storage: 'tree' }), {
+    sessionId: 's-tree-1',
+    from: 'jsonl',
+    to: 'tree',
+    records: 2,
+    converted: true,
+  })
+})
+
+test('sessions 带存储类型，sessionStorage 返回当前会话存储', async () => {
+  const client = session()
+  const loop = loopOf(client)
+
+  assert.deepEqual(await loop.sessions(), [
+    { id: 'a', messages: 1, at: 1, preview: '一', storage: 'tree' },
+  ])
+  assert.deepEqual(await loop.sessionStorage(), { storage: 'tree' })
+})

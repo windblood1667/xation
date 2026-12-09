@@ -10,7 +10,7 @@ test('命令补全：唯一匹配直接补全', () => {
 })
 
 test('命令补全：多个匹配先补到公共前缀', () => {
-  assert.equal(completeCommand('/s'), '/se')
+  assert.equal(completeCommand('/ses'), '/session')
   assert.equal(completeCommand('/h'), '/help')
 })
 

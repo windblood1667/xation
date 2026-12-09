@@ -48,6 +48,7 @@ export interface SessionSummary {
   readonly messages: number
   readonly at: number
   readonly preview: string
+  readonly storage?: string
 }
 
 interface SessionRecords {
@@ -110,6 +111,45 @@ export function createTurn(
   let lastContextWindow = 0
   let describedContextWindow = 0
   let warnedNoContextWindow = false
+  let sessionMethods: readonly string[] | null = null
+
+  async function supports(method: string): Promise<boolean> {
+    if (sessionMethods === null) {
+      try {
+        const info = (await session.call('describe', {})) as { methods?: unknown } | null
+        sessionMethods = Array.isArray(info?.methods)
+          ? info.methods.filter((value): value is string => typeof value === 'string')
+          : []
+      } catch {
+        // 旧会话实现没有 describe；按“不支持扩展方法”处理
+        sessionMethods = []
+      }
+    }
+    return sessionMethods.includes(method)
+  }
+
+  function preferredStorage(): string | undefined {
+    const configured = process.env['XATION_SESSION_STORAGE'] ?? ''
+    return configured.length > 0 ? configured : undefined
+  }
+
+  async function newSession(storage?: string): Promise<string> {
+    if (await supports('create')) {
+      const created = (await session.call(
+        'create',
+        storage === undefined ? {} : { storage },
+      )) as { id?: unknown } | null
+      if (created !== null && typeof created.id === 'string' && created.id.length > 0) {
+        return created.id
+      }
+    }
+    if (storage !== undefined) {
+      throw new Error(
+        '当前会话存储不支持指定格式。下一步：安装 session-router 和对应存储插件',
+      )
+    }
+    return `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+  }
 
   async function ensureSession(): Promise<string> {
     if (sessionId !== null) return sessionId
@@ -142,7 +182,7 @@ export function createTurn(
     }
 
     if (sessionId === null) {
-      sessionId = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+      sessionId = await newSession(preferredStorage())
     }
 
     return sessionId
@@ -310,9 +350,9 @@ export function createTurn(
     }
   }
 
-  function clear(): { readonly id: string } {
+  async function clear(input: { readonly storage?: string } = {}): Promise<{ readonly id: string }> {
     transcript.length = 0
-    sessionId = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+    sessionId = await newSession(input.storage ?? preferredStorage())
     resumed = false
     sessionTokens = 0
     lastInputTokens = 0
@@ -370,7 +410,7 @@ export function createTurn(
   }
 
   async function sessions(): Promise<SessionSummary[]> {
-    const refs = (await session.call('list', {})) as Array<{ id: string }>
+    const refs = (await session.call('list', {})) as Array<{ id: string; storage?: unknown }>
     const summaries: SessionSummary[] = []
 
     for (const ref of refs) {
@@ -378,11 +418,13 @@ export function createTurn(
       if (data === null) continue
       const last = data.records.at(-1)
       const firstUser = data.records.find((record) => record.role === 'user')
+      const storage = typeof ref.storage === 'string' ? ref.storage : undefined
       summaries.push({
         id: ref.id,
         messages: data.records.length,
         at: last?.at ?? 0,
         preview: (firstUser?.content ?? '').replace(/\s+/g, ' ').slice(0, 60),
+        ...(storage === undefined ? {} : { storage }),
       })
     }
 
@@ -778,6 +820,51 @@ export function createTurn(
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
   }
 
+  async function sessionBackends(): Promise<{ available: string[]; default: string }> {
+    if (!(await supports('backends'))) return { available: [], default: '' }
+
+    const info = (await session.call('backends', {})) as {
+      available?: unknown
+      default?: unknown
+    } | null
+    const available = Array.isArray(info?.available)
+      ? info.available.filter((value): value is string => typeof value === 'string')
+      : []
+
+    return { available, default: typeof info?.default === 'string' ? info.default : '' }
+  }
+
+  async function convertSession(input: {
+    readonly sessionId: string
+    readonly storage: string
+  }): Promise<{
+    readonly sessionId: string
+    readonly from: string
+    readonly to: string
+    readonly records: number
+    readonly converted: boolean
+  }> {
+    if (!(await supports('convert'))) {
+      throw new Error('当前会话存储不支持格式转换。下一步：安装 session-router 和两种存储插件')
+    }
+    return (await session.call('convert', input)) as {
+      sessionId: string
+      from: string
+      to: string
+      records: number
+      converted: boolean
+    }
+  }
+
+  async function sessionStorage(): Promise<{ readonly storage: string | null }> {
+    if (!(await supports('storageOf'))) return { storage: null }
+    const id = await ensureSession()
+    const info = (await session.call('storageOf', { sessionId: id })) as {
+      storage?: unknown
+    } | null
+    return { storage: typeof info?.storage === 'string' ? info.storage : null }
+  }
+
   return {
     turn,
     info,
@@ -789,5 +876,8 @@ export function createTurn(
     history,
     recap,
     rewind,
+    sessionBackends,
+    convertSession,
+    sessionStorage,
   }
 }

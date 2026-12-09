@@ -6,7 +6,7 @@ export interface CommandInfo {
 export const COMMANDS: readonly CommandInfo[] = [
   { name: '/help', description: '显示命令' },
   { name: '/init', description: '生成 XATION.md' },
-  { name: '/clear', description: '开始新会话' },
+  { name: '/clear', description: '开始新会话，可选存储格式' },
   { name: '/compact', description: '手动压缩上下文' },
   { name: '/rewind', description: '回退对话、文件或两者' },
   { name: '/doctor', description: '体检并给出下一步' },
@@ -34,6 +34,8 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: '/plugins', description: '插件状态' },
   { name: '/events', description: '最近事件' },
   { name: '/session', description: '当前会话信息' },
+  { name: '/storage', description: '查看会话存储后端' },
+  { name: '/convert', description: '转换会话存储格式' },
   { name: '/sessions', description: '列出并恢复会话' },
   { name: '/resume', description: '恢复会话（latest 或 id）' },
   { name: '/config', description: '打开设置（同 /settings）' },
