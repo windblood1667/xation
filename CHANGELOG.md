@@ -14,7 +14,7 @@
 - 第四个公共契约 `channel`：终端管道模式与 JSON-lines 无界面通道两种实现
 - 会话存储多后端：`session-router` 提供稳定的 `session` 能力，按会话路由到 `session-jsonl`、`session-tree` 或 `session-memory`；两个存储插件可单独装或一起装
 - 内核新增通用 `optionalRequires`：有提供者就绑定并排序，没有就跳过；不含业务词，仍是纯机制
-- 会话命令：`/clear` 在多个后端时询问存储，`/storage` 查看可用后端和当前存储，`/convert` 在线性/树形/内存之间转换；`/sessions` 显示存储类型
+- 会话命令：首次启动和 `/clear` 在多个后端时询问存储，`/storage` 查看可用后端和当前存储，`/convert` 在线性/树形/内存之间转换；`/sessions` 显示存储类型
 - 可选树形会话存储：`plugins-official/session-tree` 用父子节点保存会话，当前叶子决定读回路径；附分支、切叶子、损坏恢复与一致性测试
 - `tools/build-plugin.mjs`：把任意源码插件单独打包到数据根，用于安装 `session-tree` 这类可选实现
 - 首次运行引导：`intro` 插件通过 `settings` 保存 API 地址与密钥，真模型插件按需读取，无需环境变量

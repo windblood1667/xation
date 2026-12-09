@@ -72,6 +72,7 @@ session-memory      提供 session-memory（开发/测试用内存存储）
 ## 新建会话与选择
 
 - 终端在 `/clear` 时询问：只有一个后端就直接用；两个都有就弹出“线性 / 树形”选择。
+- 首次启动、还没有会话时也询问；设了 `XATION_RESUME` 或 `XATION_SESSION_STORAGE` 就跳过。
 - 管道模式用 `XATION_SESSION_STORAGE` 或默认后端，不弹交互。
 - 默认策略：两个都装时默认线性；用户明确选择后按会话保存。
 - 选择结果只影响新会话，不改变已有会话。

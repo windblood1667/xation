@@ -190,7 +190,7 @@ XATION_RESUME=latest /tmp/xation-kernel boot --runtime node --console channel-te
 node tools/build-plugin.mjs session-tree
 ```
 
-两个都装时，`/clear` 会先问新会话用哪种存储；`/storage` 查看可用后端和当前会话用的后端；`/convert [id|current] <jsonl|tree>` 在两种格式之间转换。树转线性只保留当前分支；转换成功后原树文件会删除，其他分支不会再保留。
+两个都装时，首次启动和 `/clear` 都会先问新会话用哪种存储（设了 `XATION_RESUME` 或 `XATION_SESSION_STORAGE` 时跳过）；`/storage` 查看可用后端和当前会话用的后端；`/convert [id|current] <jsonl|tree>` 在两种格式之间转换。树转线性只保留当前分支；转换成功后原树文件会删除，其他分支不会再保留。
 
 树形数据在 `~/.xation/sessions-tree/`，`XATION_SESSION_TREE_DIR` 可改。项目还没发布，不做旧数据迁移；索引缺失时会从后端列表自动补全。`/tree` 分支导航界面和分支摘要还没做，见 `docs/design-session-tree.md`。
 
