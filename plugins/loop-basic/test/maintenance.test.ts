@@ -144,3 +144,25 @@ test('compact: 摘要失败时降级为丢弃并标记失败', async () => {
   assert.equal(result.summarized, false)
   assert.match(loop.history()[0]?.content ?? '', /已压缩/)
 })
+
+test('rewind: 回到用户消息，创建新会话并保留摘要', async () => {
+  const loop = createTurn(model(), tools(), policy(), session(), events())
+  await runTurn(loop, '第一件事')
+  await runTurn(loop, '第二件事')
+
+  const history = loop.history()
+  const second = history.findIndex(
+    (message) => message.role === 'user' && message.content === '第二件事',
+  )
+  assert.ok(second > 0)
+  const before = (await loop.info()).id
+
+  const result = await loop.rewind(second, true)
+  assert.equal(result.editorText, '第二件事')
+  assert.ok(result.dropped > 0)
+  assert.equal(result.summarized, true)
+  assert.equal(result.records[0]?.role, 'user')
+  assert.equal(result.records[0]?.content, '第一件事')
+  assert.equal(result.records.at(-1)?.role, 'system')
+  assert.notEqual((await loop.info()).id, before)
+})

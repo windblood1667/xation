@@ -34,7 +34,7 @@
 | `/mcp` | `mcp.json` | 部分：配置有，没有 `/mcp` 管理命令 |
 | `/hooks` | `hooks.json` | 部分：配置有，没有 `/hooks` 查看命令 |
 | `/memory` | `XATION.md`、`system.md` | 部分：机制有，没有 `/memory` 编辑命令 |
-| `/rewind`（`checkpoint`/`undo`） | `/undo` | 部分：只回退文件写入，不回退对话 |
+| `/rewind`（`checkpoint`/`undo`） | `/rewind`、`/undo` | 部分：对话/文件/两者和分支摘要已有；没有会话内树导航 |
 | `/skills` | 技能工具 | 部分：模型可按需加载，没有列表命令 |
 | `/init` | `/init` | 已有：生成 `XATION.md` |
 | `/doctor` | `/doctor` | 已有：体检并给出下一步 |
@@ -62,7 +62,7 @@
 | `/version` | 打印内核、契约、插件版本 | 发行和排障都需要 |
 | `/diff` | 未提交变更和每轮 diff | 现在只能让模型跑 git；有只读命令工具可复用 |
 | `/export` | 导出当前会话为文件 | 会话 JSONL 已存在，缺用户可用的导出 |
-| `/rewind` | 回退对话和文件到某个检查点 | `/undo` 只回退文件；需要会话检查点 |
+| `/rewind` | 回退对话和文件到某个检查点 | 已做：对话/文件/两者 + 分支摘要；对话回退创建新会话 |
 | `/skills` | 列出已加载技能、来源和是否被使用 | 技能是文件 + 工具，缺可发现性 |
 | `/permissions` 交互编辑 | 增删 allow/ask/deny 规则 | 现在只能看和改 JSON |
 
@@ -108,6 +108,6 @@
 
 - 日常“能干活”的主干，xation 已经有一半：帮助、会话、恢复、模型、终端、权限、技能、后台任务。
 - 本轮已补 **`/init`、`/clear`、`/compact`、`/doctor`**，并新增 `/autocompact`（off / 上下文百分比 / 绝对 token）和 `/recap`（5 分钟空闲自动生成并持久化，恢复时显示已存回顾）。压缩已从“只丢弃”升级为“模型摘要，失败才降级”。
-- 下一步值得补的是 `/status`、`/context`、`/version`、`/diff`、`/export`、`/rewind`、`/skills`。
+- 下一步值得补的是 `/status`、`/context`、`/version`、`/diff`、`/export`、`/skills`。
 - Claude Code 的大量命令是账号、云、厂商集成和内部调试，不适合进入 xation 内核或基础插件；要么不做，要么由市场里的独立插件承担。
 - 插件和 skills 会动态增加斜杠命令；上面的清单只覆盖内置命令。

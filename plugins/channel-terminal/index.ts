@@ -82,12 +82,22 @@ interface SessionRecord {
   readonly role: 'system' | 'user' | 'assistant' | 'tool'
   readonly content: string
   readonly toolName?: string
+  readonly at?: number
 }
 
 interface SessionRecords {
   readonly id: string
   readonly records: readonly SessionRecord[]
 }
+
+type RewindMode = 'both' | 'conversation' | 'files' | 'summary'
+
+const REWIND_ACTIONS: ReadonlyArray<{ readonly label: string; readonly mode: RewindMode }> = [
+  { label: '对话 + 文件', mode: 'both' },
+  { label: '只回退对话', mode: 'conversation' },
+  { label: '只回退文件', mode: 'files' },
+  { label: '对话 + 文件，并总结被放弃部分', mode: 'summary' },
+]
 
 type SettingKey =
   | 'notify'
@@ -403,6 +413,9 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
     }
 
+    case '/rewind':
+      return '交互模式用 /rewind 选择会话回退点；管道模式请用 /undo 回退文件'
+
     case '/init':
       return '交互模式用 /init 生成 XATION.md'
 
@@ -709,6 +722,12 @@ function runInteractive(): void {
   let providerOpen = false
   let providerIndex = 0
   let providerPresets: Preset[] = []
+  let rewindOpen = false
+  let rewindIndex = 0
+  let rewindChoices: Array<{ readonly index: number; readonly record: SessionRecord }> = []
+  let rewindTarget: { readonly index: number; readonly record: SessionRecord } | null = null
+  let rewindActionOpen = false
+  let rewindActionIndex = 0
   let askData: {
     readonly id: string
     readonly question: string
@@ -1353,6 +1372,192 @@ function runInteractive(): void {
     if (key.type === 'enter') chooseSession(sessionIndex)
   }
 
+  function rewindLabel(record: SessionRecord): string {
+    const when = record.at === undefined ? '' : `${new Date(record.at).toLocaleTimeString()}  `
+    const preview = record.content.replace(/\s+/g, ' ').trim().slice(0, 80)
+    return `${when}${preview.length > 0 ? preview : '（空消息）'}`
+  }
+
+  function rewindModal(): void {
+    const theme = createTheme(colorEnabled(), colors())
+    const rows = selectRows(
+      {
+        options: rewindChoices.map((choice) => ({ label: rewindLabel(choice.record) })),
+        index: rewindIndex,
+      },
+      theme,
+    )
+    const lines = [
+      ...rows.map((row) => row.text),
+      '',
+      '↑↓ 选择 · Enter 继续 · Esc 关闭 · 可用鼠标',
+    ]
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: { title: '回退到', lines, selectCount: rewindChoices.length },
+    })
+    rewindOpen = true
+  }
+
+  async function openRewind(): Promise<void> {
+    if (active !== null) {
+      set({ type: 'system', text: '正在回答，等这一轮结束再回退' })
+      return
+    }
+
+    try {
+      const records = (await loop.call('history', {})) as SessionRecord[]
+      rewindChoices = records
+        .map((record, index) => ({ index, record }))
+        .filter((entry) => entry.record.role === 'user')
+      if (rewindChoices.length === 0) {
+        set({ type: 'system', text: '还没有可回退的用户消息' })
+        return
+      }
+      rewindIndex = rewindChoices.length - 1
+      rewindActionOpen = false
+      rewindTarget = null
+      settingsOpen = false
+      sessionsOpen = false
+      providerOpen = false
+      rewindModal()
+    } catch (error) {
+      set({ type: 'system', text: `读取会话失败：${messageOf(error)}` })
+    }
+  }
+
+  function chooseRewindTarget(index: number): void {
+    const choice = rewindChoices[clampSelect(index, rewindChoices.length)]
+    if (choice === undefined) return
+    rewindTarget = choice
+    rewindOpen = false
+    rewindActionOpen = true
+    rewindActionIndex = 0
+    rewindActionModal()
+  }
+
+  function rewindActionModal(): void {
+    const theme = createTheme(colorEnabled(), colors())
+    const rows = selectRows(
+      {
+        options: REWIND_ACTIONS.map((action) => ({ label: action.label })),
+        index: rewindActionIndex,
+      },
+      theme,
+    )
+    const lines = [
+      ...rows.map((row) => row.text),
+      '',
+      '↑↓ 选择 · Enter 执行 · Esc 返回 · 可用鼠标',
+    ]
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: { title: '回退方式', lines, selectCount: REWIND_ACTIONS.length },
+    })
+  }
+
+  function handleRewindKey(key: Key): void {
+    if (key.type === 'escape') {
+      rewindOpen = false
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'down') {
+      rewindIndex = moveSelect(rewindIndex, key.type === 'up' ? -1 : 1, rewindChoices.length)
+      rewindModal()
+      return
+    }
+    if (key.type === 'enter') chooseRewindTarget(rewindIndex)
+  }
+
+  function handleRewindActionKey(key: Key): void {
+    if (key.type === 'escape') {
+      rewindActionOpen = false
+      rewindOpen = true
+      rewindModal()
+      return
+    }
+    if (key.type === 'up' || key.type === 'down') {
+      rewindActionIndex = moveSelect(
+        rewindActionIndex,
+        key.type === 'up' ? -1 : 1,
+        REWIND_ACTIONS.length,
+      )
+      rewindActionModal()
+      return
+    }
+    if (key.type === 'enter') {
+      const action = REWIND_ACTIONS[rewindActionIndex]
+      if (action !== undefined) void executeRewind(action.mode)
+    }
+  }
+
+  async function executeRewind(mode: RewindMode): Promise<void> {
+    const target = rewindTarget
+    rewindOpen = false
+    rewindActionOpen = false
+    rewindTarget = null
+    set({ type: 'modal', modal: null })
+    if (target === null) return
+
+    const withFiles = mode !== 'conversation'
+    const withConversation = mode !== 'files'
+    const summarize = mode === 'summary'
+    const messages: string[] = []
+
+    try {
+      if (withFiles) {
+        if (target.record.at === undefined) {
+          messages.push('文件未回退：这条消息没有时间戳')
+        } else {
+          messages.push(await runTool('rewind', { at: target.record.at }))
+        }
+      }
+
+      if (withConversation) {
+        const result = (await loop.call('rewind', {
+          index: target.index,
+          summarize,
+        })) as {
+          records: SessionRecord[]
+          editorText: string
+          dropped: number
+          summarized: boolean
+          id: string
+        }
+        lastAnswer = ''
+        set({ type: 'history', messages: historyMessages(result.records) })
+        set({
+          type: 'usage',
+          inputTokens: 0,
+          outputTokens: 0,
+          contextWindow: 0,
+          sessionTokens: 0,
+        })
+        if (result.editorText.length > 0) {
+          editor = {
+            ...createEditor(editor.history),
+            text: result.editorText,
+            cursor: result.editorText.length,
+          }
+          set({ type: 'input', text: result.editorText })
+          set({ type: 'cursor', cursor: result.editorText.length })
+        }
+        messages.push(
+          result.summarized
+            ? `已回退 ${result.dropped} 条并生成分支摘要（新会话 ${result.id}）`
+            : `已回退 ${result.dropped} 条${summarize ? '，摘要失败' : ''}（新会话 ${result.id}）`,
+        )
+      }
+
+      set({ type: 'system', text: messages.join('\n') })
+    } catch (error) {
+      set({ type: 'system', text: `回退失败：${messageOf(error)}` })
+    }
+  }
+
   function providerModal(): void {
     const theme = createTheme(colorEnabled(), colors())
     const rows = selectRows(
@@ -1791,6 +1996,11 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/rewind') {
+      await openRewind()
+      return
+    }
+
     if (text === '/sessions' || text === '/resume') {
       await openSessions()
       return
@@ -2018,6 +2228,17 @@ function runInteractive(): void {
       return
     }
 
+    if (hit.area === 'modal' && rewindOpen) {
+      chooseRewindTarget(hit.index)
+      return
+    }
+
+    if (hit.area === 'modal' && rewindActionOpen) {
+      const action = REWIND_ACTIONS[hit.index]
+      if (action !== undefined) void executeRewind(action.mode)
+      return
+    }
+
     if (hit.area === 'modal' && providerOpen) {
       chooseProvider(hit.index)
       return
@@ -2234,6 +2455,16 @@ function runInteractive(): void {
       }
       if (target === 'mode') void cycleMode()
       if (target === 'model') void openSettings()
+      return
+    }
+
+    if (rewindOpen) {
+      handleRewindKey(key)
+      return
+    }
+
+    if (rewindActionOpen) {
+      handleRewindActionKey(key)
       return
     }
 

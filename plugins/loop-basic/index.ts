@@ -52,6 +52,11 @@ const runtime = await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       return loop.recap()
     },
+    rewind: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      const input = payload as { index?: unknown; summarize?: unknown }
+      return loop.rewind(Number(input.index ?? -1), input.summarize === true)
+    },
   },
 })
 

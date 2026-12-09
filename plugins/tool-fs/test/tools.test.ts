@@ -164,3 +164,22 @@ test('worktree: 分支名与路径受限制', { skip: !gitAvailable() }, () => {
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('按时间点回退文件到之后第一次写入前的状态', () => {
+  const root = workspace()
+  const checkpoints = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-cp-time-'))
+  let now = 1000
+  const tools = createTools(root, { directory: checkpoints, now: () => now })
+
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: 'v1' } })
+  now = 2000
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: 'v2' } })
+  now = 3000
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: 'v3' } })
+
+  const result = call(tools, { name: 'rewind', args: { at: 1500 } })
+  assert.match(result, /1 个文件/)
+  assert.equal(fs.readFileSync(path.join(root, 'hello.txt'), 'utf8'), 'v1')
+
+  fs.rmSync(checkpoints, { recursive: true, force: true })
+})

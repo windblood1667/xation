@@ -42,6 +42,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 ## 交互命令
 
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>`、`/undo [文件]` —— 文件工具；写入前自动留检查点，`/undo` 回退最近一次（或指定文件）的写入
+- `/rewind` —— 选一条用户消息作为回退点；可选“对话 + 文件 / 只回退对话 / 只回退文件 / 对话 + 文件并总结被放弃部分”。总结走压缩摘要，不是 `/recap`
 - `/history [关键词]` —— 最近输入历史；带关键词时做包含匹配
 - `/outline [list|show|save|delete]` —— 计划文件；`save` 不写正文时保存上一轮回答
 - 助手消息按 Markdown 渲染：标题、列表、粗体、行内代码、代码块、表格；代码块按常见语言给关键字/字符串/注释/数字上色，diff 代码块按增删着色，链接是 OSC 8 可点击链接，也可以用鼠标点开（只允许 http/https）。
@@ -97,7 +98,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **自定义命令**：在 `~/.xation/commands/*.md` 或项目内 `.xation/commands/*.md` 放 markdown；`$ARGUMENTS` 会被替换，未知斜杠命令会当作普通输入交给模型。
 - **系统提示**：默认告诉模型它是 Xation 的终端助手，并带上当前工作目录、调用模型名和可用工具。可在 `~/.xation/system.md` 或项目内 `.xation/system.md` 改写，项目优先；支持 `{{cwd}}`、`{{model}}`、`{{tools}}` 占位符。`XATION_SYSTEM_FILE` 可指向别的文件，`.json` 文件读取 `prompt` 字段。删掉占位符就能让提示保持固定。
 - **项目约定**：项目根目录的 `XATION.md` 会作为 system 消息进入模型，不写进会话记录；也可用 `XATION_MEMORY_FILE` 指定别的文件。
-- **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退；`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。
+- **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退最近一次写入；`/rewind` 按消息时间点回退。`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。回退点之后新建且没有旧内容的文件没有检查点，不会被删除。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
 - **自动审批器**：Shift+Tab 的 auto 模式不再无条件放行，而是把工具名、参数、工作目录交给审批器。在 `/settings` 里切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。审批器出错或回答不明确时转人工确认。

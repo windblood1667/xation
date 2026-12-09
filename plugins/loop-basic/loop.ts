@@ -26,6 +26,8 @@ import type { AutocompactInput } from './compaction.ts'
 import { loadHooks, runHooks } from './hooks.ts'
 import { buildSystemPrompt, workspaceDir } from './system.ts'
 
+type TimedMessage = ChatMessage & { readonly at?: number }
+
 export interface TurnPayload {
   readonly text: string
   readonly effort?: EffortLevel
@@ -99,7 +101,7 @@ export function createTurn(
   session: Client,
   events: Client,
 ) {
-  const transcript: ChatMessage[] = []
+  const transcript: TimedMessage[] = []
   const pendingAsks = new Map<string, (value: string) => void>()
   let sessionId: string | null = null
   let resumed = false
@@ -146,9 +148,12 @@ export function createTurn(
     return sessionId
   }
 
-  async function record(message: ChatMessage): Promise<void> {
+  async function record(message: TimedMessage): Promise<void> {
     const id = await ensureSession()
-    await session.call('append', { sessionId: id, record: { ...message, at: Date.now() } })
+    await session.call('append', {
+      sessionId: id,
+      record: { ...message, at: message.at ?? Date.now() },
+    })
   }
 
   async function runSubagent(task: string, signal: AbortSignal): Promise<string> {
@@ -249,6 +254,62 @@ export function createTurn(
     )
   }
 
+  async function rewind(
+    index: number,
+    summarizeBranch: boolean,
+  ): Promise<{
+    readonly records: TimedMessage[]
+    readonly editorText: string
+    readonly dropped: number
+    readonly summarized: boolean
+    readonly id: string
+  }> {
+    const selected = transcript[index]
+    if (selected === undefined || selected.role !== 'user') {
+      throw new Error('只能回退到用户消息。下一步：在列表里选一条用户消息')
+    }
+
+    const removed = transcript.slice(index)
+    const kept: TimedMessage[] = transcript.slice(0, index)
+    let summarized = false
+
+    if (summarizeBranch && removed.length > 0) {
+      const summary = await summarize(removed)
+      if (summary !== null) {
+        kept.push({
+          role: 'system',
+          content: `[分支摘要]\n${summary}`,
+          at: Date.now(),
+        })
+        summarized = true
+      }
+    }
+
+    const newId = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+    for (const message of kept) {
+      await session.call('append', {
+        sessionId: newId,
+        record: { ...message, at: message.at ?? Date.now() },
+      })
+    }
+
+    transcript.length = 0
+    transcript.push(...kept)
+    sessionId = newId
+    resumed = false
+    sessionTokens = 0
+    lastInputTokens = 0
+    lastContextWindow = 0
+
+    return {
+      records: [...transcript],
+      editorText: selected.content,
+      dropped: removed.length,
+      summarized,
+      id: newId,
+    }
+  }
+
   function clear(): { readonly id: string } {
     transcript.length = 0
     sessionId = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
@@ -274,7 +335,11 @@ export function createTurn(
       summary === null
         ? compactToKeep(transcript, compactionOptions().keepMessages).messages
         : [
-            { role: 'system' as const, content: `[会话摘要]\n${summary}` },
+            {
+              role: 'system' as const,
+              content: `[会话摘要]\n${summary}`,
+              at: Date.now(),
+            },
             ...plan.kept,
           ]
 
@@ -377,7 +442,7 @@ export function createTurn(
       userText = `${userText}\n\n[hook]\n${promptHook.output}`
     }
 
-    const userMessage: ChatMessage = { role: 'user', content: userText }
+    const userMessage: TimedMessage = { role: 'user', content: userText, at: Date.now() }
     transcript.push(userMessage)
     await record(userMessage)
 
@@ -474,7 +539,7 @@ export function createTurn(
           if (summary !== null) {
             compacted = {
               messages: [
-                { role: 'system', content: `[会话摘要]\n${summary}` },
+                { role: 'system', content: `[会话摘要]\n${summary}`, at: Date.now() },
                 ...plan.kept,
               ],
               dropped: plan.dropped.length,
@@ -552,7 +617,7 @@ export function createTurn(
       }
 
       if (calls.length === 0) {
-        const message: ChatMessage = { role: 'assistant', content: answer }
+        const message: TimedMessage = { role: 'assistant', content: answer, at: Date.now() }
         transcript.push(message)
         await record(message)
         appendAutoMemory(`用户：${userText.slice(0, 120)}；回答：${answer.slice(0, 120)}`)
@@ -564,7 +629,12 @@ export function createTurn(
         return
       }
 
-      const assistantMessage: ChatMessage = { role: 'assistant', content: answer, toolCalls: calls }
+      const assistantMessage: TimedMessage = {
+        role: 'assistant',
+        content: answer,
+        toolCalls: calls,
+        at: Date.now(),
+      }
       transcript.push(assistantMessage)
       await record(assistantMessage)
 
@@ -688,11 +758,12 @@ export function createTurn(
         }
 
         yield { type: 'tool', name: call.name, output }
-        const toolMessage: ChatMessage = {
+        const toolMessage: TimedMessage = {
           role: 'tool',
           content: output,
           toolCallId: call.id,
           toolName: call.name,
+          at: Date.now(),
         }
         transcript.push(toolMessage)
         await record(toolMessage)
@@ -707,5 +778,16 @@ export function createTurn(
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
   }
 
-  return { turn, info, sessions, resume, answer, clear, compact, history, recap }
+  return {
+    turn,
+    info,
+    sessions,
+    resume,
+    answer,
+    clear,
+    compact,
+    history,
+    recap,
+    rewind,
+  }
 }

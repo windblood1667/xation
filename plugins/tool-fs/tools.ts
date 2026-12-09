@@ -20,6 +20,7 @@ export interface CheckpointOptions {
   readonly directory?: string
   readonly mcp?: McpBridge
   readonly lsp?: LspBridge
+  readonly now?: () => number
 }
 
 interface Checkpoint {
@@ -102,7 +103,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
       path: path.relative(workspace, target),
       absolute: target,
       content,
-      at: Date.now(),
+      at: options.now?.() ?? Date.now(),
     }
     fs.writeFileSync(
       path.join(folder, `${record.at}-${Math.random().toString(16).slice(2, 8)}.json`),
@@ -117,6 +118,47 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
     for (const name of files.slice(0, Math.max(0, files.length - CHECKPOINT_KEEP))) {
       fs.rmSync(path.join(folder, name), { force: true })
     }
+  }
+
+  function allCheckpoints(): Checkpoint[] {
+    if (!fs.existsSync(checkpointDir)) return []
+    const records: Checkpoint[] = []
+    for (const entry of fs.readdirSync(checkpointDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const directory = path.join(checkpointDir, entry.name)
+      for (const name of fs.readdirSync(directory)) {
+        if (!name.endsWith('.json')) continue
+        try {
+          const record = JSON.parse(
+            fs.readFileSync(path.join(directory, name), 'utf8'),
+          ) as Checkpoint
+          if (!record.absolute.startsWith(workspace + path.sep)) continue
+          records.push(record)
+        } catch {
+          // 坏掉的检查点跳过，不影响其余记录
+        }
+      }
+    }
+    return records
+  }
+
+  function rewindBefore(at: number): { readonly files: number } {
+    const firstAfter = new Map<string, Checkpoint>()
+    for (const record of allCheckpoints()) {
+      if (record.at <= at) continue
+      const current = firstAfter.get(record.absolute)
+      if (current === undefined || record.at < current.at) {
+        firstAfter.set(record.absolute, record)
+      }
+    }
+
+    let files = 0
+    for (const [absolute, checkpoint] of firstAfter) {
+      snapshot(absolute)
+      fs.writeFileSync(absolute, checkpoint.content, 'utf8')
+      files += 1
+    }
+    return { files }
   }
 
   function latestCheckpoint(target?: string): Checkpoint | null {
@@ -183,11 +225,12 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         {
           name: 'rewind',
           kind: 'edit',
-          description: '把最近一次写入前的文件内容恢复；不传路径时回退最近一次写入',
+          description: '把最近一次写入前的文件内容恢复；不传路径时回退最近一次写入；给 at 时回退到该时间点',
           parameters: {
             type: 'object',
             properties: {
               path: { type: 'string', description: '相对工作目录的文件路径，可省略' },
+              at: { type: 'number', description: '回退到该时间点（毫秒）之后第一次写入前的状态' },
             },
           },
         },
@@ -244,6 +287,14 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         }
 
         case 'rewind': {
+          const at = Number(call.args['at'] ?? '')
+          if (Number.isFinite(at) && at > 0) {
+            const result = rewindBefore(at)
+            return result.files === 0
+              ? `没有找到 ${new Date(at).toISOString()} 之后的文件检查点，文件未改变`
+              : `已回退 ${result.files} 个文件到 ${new Date(at).toISOString()}`
+          }
+
           const wanted = String(call.args['path'] ?? '').trim()
           const target = wanted.length === 0 ? undefined : inside(workspace, wanted)
           const checkpoint = latestCheckpoint(target)
