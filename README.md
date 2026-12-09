@@ -58,7 +58,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/sessions` —— 列出保存的会话，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
-- `/settings` —— 打开界面内设置页，↑↓ 选择、Enter 修改、Esc 关闭
+- `/settings` —— 打开行为设置（目前是响铃开关），←→ 或 Enter 切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
 - `/config` —— 打开设置页，和 `/settings` 相同
 - `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮，点击即回到底部；新内容会显示在按钮上。
@@ -82,6 +82,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 ## 扩展
 
 - **子代理**：模型可以调用内置 `agent` 工具，把独立任务交给隔离子对话；子对话不带工具，不写主会话记录。
+- **模型提问**：模型可以调用内置 `ask` 工具提供选项并等待用户回答；界面显示 `> 选项` 列表和 `_Write your answer here...` 输入行，↑↓ 选择、←→ 移动光标、Enter 提交、鼠标可点。配置和回答不再在主聊天输入框里输入。
 - **技能**：在 `~/.xation/skills/<名字>/SKILL.md` 或项目内 `.xation/skills/<名字>/SKILL.md` 放说明，模型按需通过 `skill` 工具加载正文。
 - **自定义命令**：在 `~/.xation/commands/*.md` 或项目内 `.xation/commands/*.md` 放 markdown；`$ARGUMENTS` 会被替换，未知斜杠命令会当作普通输入交给模型。
 - **系统提示**：默认告诉模型它是 Xation 的终端助手，并带上当前工作目录、调用模型名和可用工具。可在 `~/.xation/system.md` 或项目内 `.xation/system.md` 改写，项目优先；支持 `{{cwd}}`、`{{model}}`、`{{tools}}` 占位符。`XATION_SYSTEM_FILE` 可指向别的文件，`.json` 文件读取 `prompt` 字段。删掉占位符就能让提示保持固定。

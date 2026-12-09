@@ -36,3 +36,18 @@ test('select: 描述以暗色附加在标签后', () => {
   const rows = selectRows({ options: [{ label: 'A', description: '说明' }], index: 0 }, theme)
   assert.equal(rows[0]?.text, '> A  说明')
 })
+
+test('select: 输入行排在选项之后，聚焦时显示光标', () => {
+  const rows = selectRows(
+    {
+      options: [{ label: 'A' }, { label: 'B' }],
+      index: 2,
+      input: { value: '', cursor: 0, placeholder: '_Write your answer here...' },
+    },
+    theme,
+  )
+
+  assert.equal(rows.length, 3)
+  assert.equal(rows[2]?.index, 2)
+  assert.match(rows[2]?.text ?? '', /^> _/)
+})

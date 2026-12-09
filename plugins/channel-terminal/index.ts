@@ -261,6 +261,12 @@ async function turn(
   onThinking: (chunk: string) => void,
   onUsage: (usage: UsageEvent) => void,
   onTool: (name: string, output: string) => void,
+  onAsk: (ask: {
+    readonly id: string
+    readonly question: string
+    readonly options: readonly string[]
+    readonly allowInput: boolean
+  }) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
@@ -276,11 +282,23 @@ async function turn(
       readonly outputTokens?: number
       readonly contextWindow?: number
       readonly sessionTokens?: number
+      readonly id?: string
+      readonly question?: string
+      readonly options?: readonly string[]
+      readonly allowInput?: boolean
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
     if (chunk.type === 'thinking') onThinking(chunk.text ?? '')
     if (chunk.type === 'tool') onTool(chunk.name ?? '工具', chunk.output ?? '')
+    if (chunk.type === 'ask') {
+      onAsk({
+        id: chunk.id ?? '',
+        question: chunk.question ?? '',
+        options: Array.isArray(chunk.options) ? chunk.options : [],
+        allowInput: chunk.allowInput !== false,
+      })
+    }
     if (chunk.type === 'usage') {
       onUsage({
         type: 'usage',
@@ -604,7 +622,14 @@ function runInteractive(): void {
   let sessionsOpen = false
   let sessionIndex = 0
   let sessionChoices: SessionSummary[] = []
-  let editing: { readonly key: keyof TuiConfig; readonly label: string } | null = null
+  let askData: {
+    readonly id: string
+    readonly question: string
+    readonly options: readonly string[]
+    readonly allowInput: boolean
+  } | null = null
+  let askEditor = createEditor()
+  let askIndex = 0
 
   let retryText: string | null = null
   let setupPresets: Preset[] = []
@@ -754,6 +779,7 @@ function runInteractive(): void {
           answerText = ''
           lastAnswer = ''
         },
+        (ask) => openAsk(ask),
         controller.signal,
       )
       set({ type: 'assistant.end', id: answerId })
@@ -770,6 +796,7 @@ function runInteractive(): void {
       set({ type: 'system', text: `出错了：${message}` })
     } finally {
       clearInterval(ticker)
+      if (askData !== null) closeAsk()
       active = null
       set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
       set({ type: 'busy', busy: false })
@@ -943,14 +970,7 @@ function runInteractive(): void {
   }
 
   const SETTINGS_ITEMS: ReadonlyArray<{ readonly key: keyof TuiConfig; readonly label: string }> = [
-    { key: 'theme', label: '主题' },
-    { key: 'spacing', label: '间距' },
-    { key: 'banner', label: '横幅' },
-    { key: 'prompt', label: '提示符' },
-    { key: 'workingFormat', label: 'Working 文案' },
-    { key: 'workedFormat', label: 'Worked 文案' },
     { key: 'notify', label: '响铃' },
-    { key: 'themeFile', label: '主题文件' },
   ]
 
   function settingsModal(): void {
@@ -964,7 +984,12 @@ function runInteractive(): void {
       },
       theme,
     )
-    const lines = [...rows.map((row) => row.text), '', '↑↓ 选择 · Enter 修改 · Esc 关闭 · 可用鼠标']
+    const lines = [
+      ...rows.map((row) => row.text),
+      '',
+      '外观、主题与自定义文案请编辑 ~/.xation/tui.json',
+      '←→ 切换开关 · ↑↓ 选择 · Enter 切换 · Esc 关闭 · 可用鼠标',
+    ]
     set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
@@ -1106,45 +1131,14 @@ function runInteractive(): void {
     }
   }
 
-  function startEditing(item: { readonly key: keyof TuiConfig; readonly label: string }): void {
-    settingsOpen = false
-    editing = item
-    editor = createEditor()
-    set({ type: 'modal', modal: null })
-    set({ type: 'input', text: '' })
-    set({ type: 'cursor', cursor: 0 })
-    set({ type: 'system', text: `输入 ${item.label}，Enter 保存，Esc 取消` })
-  }
-
   function activateSetting(): void {
     const item = SETTINGS_ITEMS[settingsIndex]
     if (item === undefined) return
 
-    if (item.key === 'theme') {
-      saveSetting({ theme: tuiConfig.theme === 'claude' ? 'mono' : 'claude' })
-      settingsModal()
-      return
-    }
-
-    if (item.key === 'spacing') {
-      saveSetting({ spacing: tuiConfig.spacing === 'comfortable' ? 'compact' : 'comfortable' })
-      settingsModal()
-      return
-    }
-
-    if (item.key === 'banner') {
-      saveSetting({ banner: tuiConfig.banner === 'on' ? 'off' : 'on' })
-      settingsModal()
-      return
-    }
-
     if (item.key === 'notify') {
       saveSetting({ notify: tuiConfig.notify === 'on' ? 'off' : 'on' })
       settingsModal()
-      return
     }
-
-    startEditing(item)
   }
 
   function handleSettingsKey(key: Key): void {
@@ -1165,7 +1159,9 @@ function runInteractive(): void {
       return
     }
 
-    if (key.type === 'enter') activateSetting()
+    if (key.type === 'left' || key.type === 'right' || key.type === 'enter') {
+      activateSetting()
+    }
   }
 
   async function cycleMode(): Promise<void> {
@@ -1194,21 +1190,6 @@ function runInteractive(): void {
   async function submit(text: string): Promise<void> {
     if (state.setup !== null && state.setup.phase === 'credentials') {
       advanceSetupField(text)
-      return
-    }
-
-    if (editing !== null) {
-      const item = editing
-      const value = text.trim()
-
-      if (value.length === 0) {
-        set({ type: 'system', text: '不能为空，重新输入或按 Esc 取消' })
-        return
-      }
-
-      editing = null
-      saveSetting({ [item.key]: value } as Partial<TuiConfig>)
-      settingsModal()
       return
     }
 
@@ -1386,8 +1367,112 @@ function runInteractive(): void {
     }
   }
 
+  function syncAsk(): void {
+    if (askData === null) return
+    set({
+      type: 'ask',
+      ask: {
+        question: askData.question,
+        options: askData.options,
+        allowInput: askData.allowInput,
+        value: askEditor.text,
+        cursor: askEditor.cursor,
+        index: askIndex,
+      },
+    })
+  }
+
+  function closeAsk(): void {
+    askData = null
+    askEditor = createEditor()
+    askIndex = 0
+    set({ type: 'ask', ask: null })
+  }
+
+  function submitAsk(value: string): void {
+    const data = askData
+    closeAsk()
+    if (data !== null) void loop.call('answer', { id: data.id, value })
+  }
+
+  function openAsk(ask: {
+    readonly id: string
+    readonly question: string
+    readonly options: readonly string[]
+    readonly allowInput: boolean
+  }): void {
+    askData = ask
+    askEditor = createEditor()
+    askIndex = 0
+    syncAsk()
+  }
+
+  function handleAskHit(index: number): void {
+    if (askData === null) return
+    if (index < askData.options.length) {
+      submitAsk(askData.options[index] ?? '')
+      return
+    }
+    askIndex = askData.options.length
+    syncAsk()
+  }
+
+  function handleAskKey(key: Key): void {
+    if (askData === null) return
+
+    if (key.type === 'ctrl-c') {
+      closeAsk()
+      active?.abort()
+      return
+    }
+
+    const total = askData.options.length + (askData.allowInput ? 1 : 0)
+    if (key.type === 'up' || key.type === 'down') {
+      askIndex = moveSelect(askIndex, key.type === 'up' ? -1 : 1, total)
+      syncAsk()
+      return
+    }
+
+    if (key.type === 'escape') {
+      submitAsk('（已取消）')
+      return
+    }
+
+    if (key.type === 'enter') {
+      if (askData.allowInput && askIndex === askData.options.length) {
+        const value = askEditor.text.trim()
+        if (value.length > 0) submitAsk(value)
+        return
+      }
+      const option = askData.options[askIndex]
+      if (option !== undefined) submitAsk(option)
+      return
+    }
+
+    const inputFocused = askData.allowInput && askIndex === askData.options.length
+    if (!inputFocused && key.type === 'text' && askData.allowInput) {
+      askIndex = askData.options.length
+    }
+
+    if (askData.allowInput && askIndex === askData.options.length) {
+      const result = applyKey(askEditor, key)
+      askEditor = result.editor
+      syncAsk()
+    }
+  }
+
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
+
+    if (askData !== null) {
+      if (key.type === 'mouse') {
+        const hit = renderer.hitList(key.x, key.y)
+        if (hit !== null && hit.area === 'ask') handleAskHit(hit.index)
+        return
+      }
+      handleAskKey(key)
+      return
+    }
 
     if (key.type === 'mouse') {
       const listHit = renderer.hitList(key.x, key.y)
@@ -1586,14 +1671,6 @@ function runInteractive(): void {
         publishSetup()
         return
       }
-    }
-
-    if (editing !== null && key.type === 'escape') {
-      editing = null
-      editor = createEditor()
-      set({ type: 'input', text: '' })
-      settingsModal()
-      return
     }
 
     if (sessionsOpen) {
@@ -1801,7 +1878,17 @@ async function runPipe(): Promise<void> {
           process.stderr.write(`连接失败：${messageOf(error)}\n`)
           continue
         }
-        await turn(text, null, (chunk) => process.stdout.write(chunk), () => {}, () => {}, () => {})
+        await turn(
+          text,
+          null,
+          (chunk) => process.stdout.write(chunk),
+          () => {},
+          () => {},
+          () => {},
+          (ask) => {
+            void loop.call('answer', { id: ask.id, value: '（管道模式无法交互提问）' })
+          },
+        )
         process.stdout.write('\n')
         continue
       }

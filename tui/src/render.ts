@@ -15,7 +15,7 @@ export interface Terminal {
 }
 
 export interface ListHit {
-  readonly area: 'modal' | 'setup' | 'suggestion'
+  readonly area: 'modal' | 'setup' | 'suggestion' | 'ask'
   readonly index: number
 }
 
@@ -352,6 +352,13 @@ export function createRenderer(
   }
 
   function shortcutLine(state: ViewState, width: number): string {
+    if (state.ask !== null) {
+      const askLeft = '↑↓ 选择 · ←→ 光标 · Enter 提交 · Esc 取消'
+      const askRight = '可用鼠标'
+      const askGap = width - textWidth(askLeft) - textWidth(askRight) - 1
+      return ` ${theme.dim(askLeft)}${' '.repeat(Math.max(1, askGap))}${theme.dim(askRight)}`
+    }
+
     const commandList = state.input.startsWith('/') ? commandSuggestions(state.input) : []
     const position =
       commandList.length > 0
@@ -512,11 +519,35 @@ export function createRenderer(
     const hasBusyLine = state.busy
     const suggestionLimit = Math.max(0, height - 9)
     const suggestions =
-      state.modal === null && suggestionLimit > 0 ? commandSuggestions(state.input) : []
+      state.modal === null && state.ask === null && suggestionLimit > 0
+        ? commandSuggestions(state.input)
+        : []
     const visibleSuggestions = Math.min(suggestions.length, suggestionLimit)
+    const ask = state.ask
+    const askRows =
+      ask === null
+        ? []
+        : selectRows(
+            {
+              options: ask.options.map((label) => ({ label })),
+              index: ask.index,
+              ...(ask.allowInput
+                ? {
+                    input: {
+                      value: ask.value,
+                      cursor: ask.cursor,
+                      placeholder: '_Write your answer here...',
+                    },
+                  }
+                : {}),
+              height: Math.max(1, height - 8),
+            },
+            theme,
+          )
+    const bottomHeight = ask === null ? 3 : 1 + askRows.length
     const baseHeight = Math.max(
       1,
-      height - 6 - (hasBusyLine ? 1 : 0) - visibleSuggestions,
+      height - 3 - bottomHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions,
     )
     let body: string[] = []
     const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
@@ -668,10 +699,18 @@ export function createRenderer(
       listHits.push({ area: 'suggestion', index: row.index, row: lines.length })
     }
 
-    const innerWidth = Math.max(0, width - 2)
-    lines.push(theme.accent(`╭${'─'.repeat(innerWidth)}╮`))
-    lines.push(`${theme.accent('│')}${inputLine(state, innerWidth)}${theme.accent('│')}`)
-    lines.push(theme.accent(`╰${'─'.repeat(innerWidth)}╯`))
+    if (ask !== null) {
+      lines.push(`  ${theme.bold(ask.question)}`)
+      for (const row of askRows) {
+        lines.push(`  ${row.text}`)
+        listHits.push({ area: 'ask', index: row.index, row: lines.length })
+      }
+    } else {
+      const innerWidth = Math.max(0, width - 2)
+      lines.push(theme.accent(`╭${'─'.repeat(innerWidth)}╮`))
+      lines.push(`${theme.accent('│')}${inputLine(state, innerWidth)}${theme.accent('│')}`)
+      lines.push(theme.accent(`╰${'─'.repeat(innerWidth)}╯`))
+    }
 
     const status = buildStatus(state, width)
     lines.push(status.line)

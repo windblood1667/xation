@@ -65,6 +65,24 @@ const AGENT_TOOL = {
   },
 } as const
 
+const ASK_TOOL = {
+  name: 'ask',
+  description: '向用户提问，可以给选项，也可以让用户自由输入',
+  parameters: {
+    type: 'object',
+    properties: {
+      question: { type: 'string', description: '要问用户的问题' },
+      options: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '可选项；用户也可以自由输入',
+      },
+      allowInput: { type: 'boolean', description: '是否允许自由输入，默认 true' },
+    },
+    required: ['question'],
+  },
+} as const
+
 export function createTurn(
   model: Client,
   tools: Client,
@@ -73,6 +91,7 @@ export function createTurn(
   events: Client,
 ) {
   const transcript: ChatMessage[] = []
+  const pendingAsks = new Map<string, (value: string) => void>()
   let sessionId: string | null = null
   let resumed = false
   let sessionTokens = 0
@@ -148,6 +167,14 @@ export function createTurn(
 
   async function info(): Promise<{ id: string; resumed: boolean; messages: number; tokens: number }> {
     return { id: await ensureSession(), resumed, messages: transcript.length, tokens: sessionTokens }
+  }
+
+  function answer(input: { readonly id: string; readonly value: string }): { readonly ok: boolean } {
+    const resolve = pendingAsks.get(input.id)
+    if (resolve === undefined) return { ok: false }
+    pendingAsks.delete(input.id)
+    resolve(input.value)
+    return { ok: true }
   }
 
   async function loadSession(sessionId: string): Promise<SessionRecords | null> {
@@ -238,6 +265,7 @@ export function createTurn(
         parameters,
       })),
       AGENT_TOOL,
+      ASK_TOOL,
       ...(skills.length === 0
         ? []
         : [
@@ -277,6 +305,7 @@ export function createTurn(
       .join('\n\n')
 
     for (let step = 0; step < MAX_STEPS; step += 1) {
+      if (context.signal.aborted) return
       const calls: ToolCall[] = []
       let answer = ''
       const compacted = compactMessages(transcript, compactionOptions())
@@ -359,6 +388,7 @@ export function createTurn(
         const info = list.find((tool) => tool.name === call.name)
         const isAgent = call.name === 'agent'
         const isSkill = call.name === 'skill'
+        const isAsk = call.name === 'ask'
         const startedAt = Date.now()
         const preHook = runHooks(hooks, {
           event: 'PreToolUse',
@@ -372,7 +402,7 @@ export function createTurn(
             topic: 'tool.before',
             payload: {
               name: call.name,
-              kind: info?.kind ?? (isAgent ? 'network' : isSkill ? 'read' : 'unknown'),
+              kind: info?.kind ?? (isAgent ? 'network' : isSkill || isAsk ? 'read' : 'unknown'),
             },
           })
         } catch {
@@ -397,6 +427,38 @@ export function createTurn(
             skill === undefined
               ? `没有这个技能：${name}。下一步：可用技能是 ${skills.map((entry) => entry.name).join('、')}`
               : skill.body
+        } else if (isAsk) {
+          const args = call.args as {
+            question?: unknown
+            options?: unknown
+            allowInput?: unknown
+          }
+          const question = typeof args.question === 'string' ? args.question : ''
+          const options = Array.isArray(args.options)
+            ? args.options.filter((item): item is string => typeof item === 'string')
+            : []
+          const allowInput = args.allowInput !== false
+
+          if (question.trim().length === 0) {
+            output = 'ask 需要 question 参数。下一步：把问题写进 question'
+          } else {
+            const id = `ask-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+            const valuePromise = new Promise<string>((resolve) => {
+              const onAbort = (): void => {
+                pendingAsks.delete(id)
+                resolve('（已取消）')
+              }
+              context.signal.addEventListener('abort', onAbort, { once: true })
+              pendingAsks.set(id, (value) => {
+                context.signal.removeEventListener('abort', onAbort)
+                resolve(value)
+              })
+            })
+
+            yield { type: 'ask', id, question, options, allowInput }
+            const value = await valuePromise
+            output = value.trim().length > 0 ? value : '（用户没有回答）'
+          }
         } else if (info === undefined) {
           output = `没有这个工具：${call.name}。下一步：只调用列表里的工具`
         } else {
@@ -461,5 +523,5 @@ export function createTurn(
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
   }
 
-  return { turn, info, sessions, resume }
+  return { turn, info, sessions, resume, answer }
 }

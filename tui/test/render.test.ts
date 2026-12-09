@@ -762,3 +762,32 @@ test('suggestions: 候选超过窗口时随选中项滚动', () => {
   assert.equal(hits.at(-1), 14)
   assert.ok(!hits.includes(0))
 })
+
+test('ask: 选项后带可输入行，并返回点击热区', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '选哪个？',
+      options: ['A', 'B'],
+      allowInput: true,
+      value: '',
+      cursor: 0,
+      index: 2,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('选哪个？'))
+  assert.ok(visible.includes('_Write your answer here...'))
+
+  const hits = []
+  for (let y = 1; y <= 18; y += 1) {
+    const hit = renderer.hitList(5, y)
+    if (hit !== null && hit.area === 'ask') hits.push(hit.index)
+  }
+  assert.deepEqual(hits, [0, 1, 2])
+})

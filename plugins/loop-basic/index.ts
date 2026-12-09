@@ -32,6 +32,10 @@ const runtime = await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       return loop.resume(payload as { sessionId?: string; latest?: boolean })
     },
+    answer: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      return loop.answer(payload as { id: string; value: string })
+    },
   },
 })
 

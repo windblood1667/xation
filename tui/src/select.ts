@@ -5,10 +5,17 @@ export interface SelectOption {
   readonly description?: string
 }
 
+export interface SelectInput {
+  readonly value: string
+  readonly cursor: number
+  readonly placeholder: string
+}
+
 export interface SelectView {
   readonly options: readonly SelectOption[]
   readonly index: number
   readonly height?: number
+  readonly input?: SelectInput
 }
 
 export interface SelectRow {
@@ -37,7 +44,8 @@ export function selectWindow(
 }
 
 export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
-  const count = view.options.length
+  const inputIndex = view.options.length
+  const count = view.options.length + (view.input === undefined ? 0 : 1)
   if (count === 0) return []
 
   const index = clampSelect(view.index, count)
@@ -45,9 +53,34 @@ export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
   const rows: SelectRow[] = []
 
   for (let cursor = start; cursor < end; cursor += 1) {
+    const selected = cursor === index
+
+    if (cursor === inputIndex && view.input !== undefined) {
+      const input = view.input
+      const text = input.value.length > 0 ? input.value : input.placeholder
+      const prefix = selected ? theme.accent('> ') : '  '
+      if (!selected) {
+        rows.push({
+          index: cursor,
+          option: { label: text },
+          text: `${prefix}${theme.dim(text)}`,
+        })
+        continue
+      }
+      const clamped = Math.max(0, Math.min(input.cursor, text.length))
+      const before = text.slice(0, clamped)
+      const at = text.slice(clamped, clamped + 1) || ' '
+      const after = text.slice(clamped + 1)
+      rows.push({
+        index: cursor,
+        option: { label: text },
+        text: `${prefix}${before}${theme.reversed(at)}${after}`,
+      })
+      continue
+    }
+
     const option = view.options[cursor]
     if (option === undefined) continue
-    const selected = cursor === index
     const prefix = selected ? theme.accent('> ') : '  '
     const label = selected ? theme.bold(option.label) : option.label
     const description =

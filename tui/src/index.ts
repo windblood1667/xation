@@ -1,4 +1,5 @@
 export type {
+  ViewAsk,
   ViewEvent,
   ViewMessage,
   ViewMode,
@@ -25,7 +26,7 @@ export { parseKeys } from './keys.ts'
 export type { EditorState, KeyResult } from './editor.ts'
 export { applyKey, createEditor } from './editor.ts'
 export { configPath, readMode, writeMode } from './config.ts'
-export type { SelectOption, SelectRow, SelectView } from './select.ts'
+export type { SelectInput, SelectOption, SelectRow, SelectView } from './select.ts'
 export { clampSelect, moveSelect, selectRows, selectWindow } from './select.ts'
 export type { CommandInfo } from './commands.ts'
 export {
