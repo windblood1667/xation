@@ -1,7 +1,12 @@
 import { assertValidId } from '../../contracts/session/ids.ts'
 import type { SessionData, SessionRef, SessionRecord, SessionStore } from '../../contracts/session/types.ts'
 
-export function createSessionStore(): SessionStore {
+export interface SessionMemoryStore extends SessionStore {
+  remove(input: { sessionId: string }): { removed: boolean }
+  describe(): { capability: string; version: string; methods: readonly string[] }
+}
+
+export function createSessionStore(): SessionMemoryStore {
   const sessions = new Map<string, SessionRecord[]>()
 
   return {
@@ -31,6 +36,19 @@ export function createSessionStore(): SessionStore {
 
     list(): readonly SessionRef[] {
       return [...sessions.keys()].map((id) => ({ id }))
+    },
+
+    remove({ sessionId }) {
+      assertValidId(sessionId)
+      return { removed: sessions.delete(sessionId) }
+    },
+
+    describe() {
+      return {
+        capability: 'session-memory',
+        version: '1.0.0',
+        methods: ['append', 'load', 'latest', 'list', 'remove', 'describe'],
+      }
     },
   }
 }

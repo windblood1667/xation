@@ -11,7 +11,8 @@
     "test": "node --test tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts",
     "test:kernel": "node tools/run-shell.mjs tools/go.sh -C kernel test ./...",
     "selftest": "node tools/selftest.ts",
-    "demo": "node tools/run-shell.mjs tools/smoke-plugins.sh"
+    "demo": "node tools/run-shell.mjs tools/smoke-plugins.sh",
+    "build:plugin": "node tools/build-plugin.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

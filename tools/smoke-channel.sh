@@ -21,7 +21,7 @@ cp -R "$ROOT/contracts" "$WORK/contracts"
 
 ASSEMBLY="$WORK/assembly"
 mkdir -p "$ASSEMBLY"
-for plugin in model-echo policy-basic session-jsonl settings-file intro events diagnostics tool-fs loop-basic; do
+for plugin in model-echo policy-basic session-jsonl session-router settings-file intro events diagnostics tool-fs loop-basic; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 ln -s "$ROOT/plugins-official/channel-headless" "$ASSEMBLY/channel-headless"

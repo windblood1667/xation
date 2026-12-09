@@ -1,0 +1,348 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+import type { SessionRecord } from '../../contracts/session/types.ts'
+import type {
+  Backend,
+  BackendInfo,
+  BackendSession,
+  ConversionResult,
+  Router,
+} from './types.ts'
+
+interface IndexEntry {
+  readonly storage: string
+  readonly updatedAt: number
+}
+
+interface IndexData {
+  readonly version: 1
+  readonly sessions: Record<string, IndexEntry>
+}
+
+export interface RouterOptions {
+  readonly indexFile: string
+  readonly backends: readonly Backend[]
+  readonly defaultStorage?: string
+  readonly now?: () => number
+  readonly random?: () => string
+}
+
+export function createRouter(options: RouterOptions): Router {
+  const indexFile = path.resolve(options.indexFile)
+  const byName = new Map(options.backends.map((backend) => [backend.name, backend] as const))
+  const now = (): number => options.now?.() ?? Date.now()
+  const random = (): string => options.random?.() ?? Math.random().toString(16).slice(2, 8)
+
+  function available(): string[] {
+    return [...byName.keys()]
+  }
+
+  function defaultName(): string {
+    if (options.defaultStorage !== undefined && byName.has(options.defaultStorage)) {
+      return options.defaultStorage
+    }
+    if (byName.has('jsonl')) return 'jsonl'
+    return available()[0] ?? ''
+  }
+
+  function defaultStorage(): string {
+    const name = defaultName()
+    if (name.length === 0) {
+      throw new Error('没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree')
+    }
+    return name
+  }
+
+  function backendOf(name: string): Backend {
+    const found = byName.get(name)
+    if (found === undefined) {
+      throw new Error(
+        `没有安装存储后端 ${name}。下一步：安装 session-${name}，或换一个已安装的后端`,
+      )
+    }
+    return found
+  }
+
+  function lastAt(records: readonly SessionRecord[]): number {
+    let latest = 0
+    for (const record of records) {
+      if (record.at > latest) latest = record.at
+    }
+    return latest
+  }
+
+  function parseIndex(text: string): IndexData | null {
+    let raw: unknown
+    try {
+      raw = JSON.parse(text)
+    } catch {
+      // 解析失败按损坏处理，交给上层决定回退备份还是拒绝写入
+      return null
+    }
+    if (raw === null || typeof raw !== 'object') return null
+    const data = raw as Record<string, unknown>
+    if (data['version'] !== 1) return null
+    const rawSessions = data['sessions']
+    if (rawSessions === null || typeof rawSessions !== 'object') return null
+
+    const sessions: Record<string, IndexEntry> = {}
+    for (const [id, value] of Object.entries(rawSessions as Record<string, unknown>)) {
+      if (value === null || typeof value !== 'object') return null
+      const entry = value as Record<string, unknown>
+      if (typeof entry['storage'] !== 'string') return null
+      if (typeof entry['updatedAt'] !== 'number' || !Number.isFinite(entry['updatedAt'])) return null
+      sessions[id] = { storage: entry['storage'], updatedAt: entry['updatedAt'] }
+    }
+    return { version: 1, sessions }
+  }
+
+  function readIndex(): IndexData {
+    if (!fs.existsSync(indexFile)) return { version: 1, sessions: {} }
+
+    const main = parseIndex(fs.readFileSync(indexFile, 'utf8'))
+    if (main !== null) return main
+
+    const backup = `${indexFile}.bak`
+    if (fs.existsSync(backup)) {
+      const restored = parseIndex(fs.readFileSync(backup, 'utf8'))
+      if (restored !== null) return restored
+    }
+
+    throw new Error(`会话索引损坏：${indexFile}。下一步：备份后删除该文件，或从同目录的 .bak 恢复`)
+  }
+
+  function writeIndex(data: IndexData): void {
+    fs.mkdirSync(path.dirname(indexFile), { recursive: true })
+    const temporary = `${indexFile}.tmp-${process.pid}-${now()}`
+    fs.writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+    if (fs.existsSync(indexFile)) {
+      const existing = parseIndex(fs.readFileSync(indexFile, 'utf8'))
+      if (existing !== null) fs.copyFileSync(indexFile, `${indexFile}.bak`)
+    }
+    fs.renameSync(temporary, indexFile)
+  }
+
+  function setEntry(index: IndexData, sessionId: string, storage: string, updatedAt: number): void {
+    index.sessions[sessionId] = { storage, updatedAt }
+  }
+
+  async function findStorage(sessionId: string): Promise<string | null> {
+    const index = readIndex()
+    const entry = index.sessions[sessionId]
+    if (entry !== undefined) {
+      if (!byName.has(entry.storage)) {
+        throw new Error(
+          `会话 ${sessionId} 使用的存储 ${entry.storage} 未安装。下一步：安装对应插件，或把它转换到已安装的存储`,
+        )
+      }
+      return entry.storage
+    }
+
+    for (const name of available()) {
+      const data = await backendOf(name).load({ sessionId })
+      if (data === null) continue
+      setEntry(index, sessionId, name, lastAt(data.records))
+      writeIndex(index)
+      return name
+    }
+
+    return null
+  }
+
+  async function refresh(): Promise<{ index: IndexData; changed: boolean }> {
+    const index = readIndex()
+    let changed = false
+    const present = new Map<string, Set<string>>()
+
+    for (const name of available()) {
+      const refs = await backendOf(name).list()
+      const ids = new Set(refs.map((ref) => ref.id))
+      present.set(name, ids)
+
+      for (const ref of refs) {
+        if (index.sessions[ref.id] !== undefined) continue
+        const data = await backendOf(name).load({ sessionId: ref.id })
+        if (data === null) continue
+        setEntry(index, ref.id, name, lastAt(data.records))
+        changed = true
+      }
+    }
+
+    for (const [id, entry] of Object.entries(index.sessions)) {
+      const ids = present.get(entry.storage)
+      if (ids !== undefined && !ids.has(id)) {
+        delete index.sessions[id]
+        changed = true
+      }
+    }
+
+    return { index, changed }
+  }
+
+  function sameRecords(left: readonly SessionRecord[], right: readonly SessionRecord[]): boolean {
+    if (left.length !== right.length) return false
+    return left.every((record, index) => {
+      const other = right[index]
+      return (
+        other !== undefined &&
+        record.role === other.role &&
+        record.content === other.content &&
+        record.at === other.at &&
+        record.toolName === other.toolName &&
+        record.toolCallId === other.toolCallId
+      )
+    })
+  }
+
+  async function convert(input: { sessionId: string; storage: string }): Promise<ConversionResult> {
+    const from = await findStorage(input.sessionId)
+    if (from === null) {
+      throw new Error(`会话不存在：${input.sessionId}。下一步：先用 /sessions 查看`)
+    }
+
+    const target = backendOf(input.storage)
+    const source = await backendOf(from).load({ sessionId: input.sessionId })
+    if (source === null) {
+      throw new Error(`会话读取失败：${input.sessionId}。下一步：检查源存储文件是否完好`)
+    }
+
+    if (from === input.storage) {
+      return {
+        sessionId: input.sessionId,
+        from,
+        to: input.storage,
+        records: source.records.length,
+        converted: false,
+      }
+    }
+
+    await target.remove({ sessionId: input.sessionId })
+    try {
+      for (const record of source.records) {
+        await target.append({ sessionId: input.sessionId, record })
+      }
+      const written = await target.load({ sessionId: input.sessionId })
+      if (!sameRecords(source.records, written?.records ?? [])) {
+        throw new Error(
+          `转换校验失败：${input.sessionId}。下一步：源会话未删除，可以重试`,
+        )
+      }
+    } catch (error) {
+      try {
+        await target.remove({ sessionId: input.sessionId })
+      } catch {
+        // 清理失败不覆盖原始错误；源会话仍在，可以重试
+      }
+      throw error
+    }
+
+    await backendOf(from).remove({ sessionId: input.sessionId })
+
+    const index = readIndex()
+    setEntry(index, input.sessionId, input.storage, now())
+    writeIndex(index)
+
+    return {
+      sessionId: input.sessionId,
+      from,
+      to: input.storage,
+      records: source.records.length,
+      converted: true,
+    }
+  }
+
+  return {
+    async append({ sessionId, record }) {
+      const storage = (await findStorage(sessionId)) ?? defaultStorage()
+      const result = await backendOf(storage).append({ sessionId, record })
+
+      const index = readIndex()
+      setEntry(index, sessionId, storage, now())
+      writeIndex(index)
+
+      return { seq: result.seq, storage }
+    },
+
+    async load({ sessionId }) {
+      const storage = await findStorage(sessionId)
+      if (storage === null) return null
+      return backendOf(storage).load({ sessionId }) as Promise<BackendSession | null>
+    },
+
+    async latest() {
+      const { index, changed } = await refresh()
+      if (changed) writeIndex(index)
+
+      let best: { id: string; updatedAt: number } | null = null
+      for (const [id, entry] of Object.entries(index.sessions)) {
+        if (best === null || entry.updatedAt > best.updatedAt) {
+          best = { id, updatedAt: entry.updatedAt }
+        }
+      }
+      return best === null ? null : { id: best.id }
+    },
+
+    async list() {
+      const { index, changed } = await refresh()
+      if (changed) writeIndex(index)
+      return Object.entries(index.sessions)
+        .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
+        .map(([id, entry]) => ({ id, storage: entry.storage }))
+    },
+
+    async create(input) {
+      const storage = input.storage ?? defaultStorage()
+      backendOf(storage)
+
+      const id = `s-${now()}-${random()}`
+      const index = readIndex()
+      setEntry(index, id, storage, now())
+      writeIndex(index)
+
+      return { id, storage }
+    },
+
+    backends(): BackendInfo {
+      return { available: available(), default: defaultName() }
+    },
+
+    async storageOf({ sessionId }) {
+      return { storage: await findStorage(sessionId) }
+    },
+
+    convert,
+
+    async remove({ sessionId }) {
+      const storage = await findStorage(sessionId)
+      if (storage === null) return { removed: false }
+
+      const result = await backendOf(storage).remove({ sessionId })
+      const index = readIndex()
+      delete index.sessions[sessionId]
+      writeIndex(index)
+      return result
+    },
+
+    describe() {
+      return {
+        capability: 'session',
+        version: '1.0.0',
+        methods: [
+          'append',
+          'load',
+          'latest',
+          'list',
+          'create',
+          'backends',
+          'storageOf',
+          'convert',
+          'remove',
+          'describe',
+        ],
+        backends: available(),
+        default: defaultName(),
+      }
+    },
+  }
+}

@@ -17,6 +17,7 @@ const sources = [
   ['job-runner', path.join(root, 'plugins', 'job-runner')],
   ['tool-fs', path.join(root, 'plugins', 'tool-fs')],
   ['session-jsonl', path.join(root, 'plugins', 'session-jsonl')],
+  ['session-router', path.join(root, 'plugins', 'session-router')],
   ['channel-terminal', path.join(root, 'plugins', 'channel-terminal')],
   ['loop-basic', path.join(root, 'plugins', 'loop-basic')],
   ['policy-basic', path.join(root, 'plugins', 'policy-basic')],

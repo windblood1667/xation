@@ -1,0 +1,8 @@
+{
+  "name": "session-tree",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "provides": {
+    "session-tree": "1.0.0"
+  }
+}

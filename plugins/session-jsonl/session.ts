@@ -4,7 +4,12 @@ import path from 'node:path'
 import { assertValidId } from '../../contracts/session/ids.ts'
 import type { SessionData, SessionRef, SessionRecord, SessionStore } from '../../contracts/session/types.ts'
 
-export function createSessionStore(directory: string): SessionStore {
+export interface SessionJsonlStore extends SessionStore {
+  remove(input: { sessionId: string }): { removed: boolean }
+  describe(): { capability: string; version: string; methods: readonly string[] }
+}
+
+export function createSessionStore(directory: string): SessionJsonlStore {
   const dir = path.resolve(directory)
 
   function fileOf(sessionId: string): string {
@@ -63,6 +68,21 @@ export function createSessionStore(directory: string): SessionStore {
         .readdirSync(dir)
         .filter((name) => name.endsWith('.jsonl'))
         .map((name) => ({ id: name.slice(0, -'.jsonl'.length) }))
+    },
+
+    remove({ sessionId }) {
+      const target = fileOf(sessionId)
+      if (!fs.existsSync(target)) return { removed: false }
+      fs.rmSync(target)
+      return { removed: true }
+    },
+
+    describe() {
+      return {
+        capability: 'session-jsonl',
+        version: '1.0.0',
+        methods: ['append', 'load', 'latest', 'list', 'remove', 'describe'],
+      }
     },
   }
 }

@@ -2,5 +2,5 @@
   "name": "session-memory",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "session": "1.0.0" }
+  "provides": { "session-memory": "1.0.0" }
 }
