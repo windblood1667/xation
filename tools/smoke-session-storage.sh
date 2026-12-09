@@ -9,6 +9,11 @@ ASSEMBLY="$TMP/plugins"
 trap 'rm -f "$BIN"; rm -rf "$TMP"' EXIT
 mkdir -p "$ASSEMBLY" "$TMP/home" "$TMP/sessions" "$TMP/tree"
 
+# Git Bash 在 Windows 上会把 ln -s 变成复制，插件里的相对导入需要这些目录在上一级。
+cp -R "$ROOT/sdk" "$TMP/sdk"
+cp -R "$ROOT/tui" "$TMP/tui"
+cp -R "$ROOT/contracts" "$TMP/contracts"
+
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
 for d in "$ROOT"/plugins/*; do
   ln -s "$d" "$ASSEMBLY/$(basename "$d")"
