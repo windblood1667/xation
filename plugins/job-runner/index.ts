@@ -12,5 +12,8 @@ await serve({
     list: () => jobs.list(),
     logs: (payload) => jobs.logs(String((payload as { id?: unknown }).id ?? '')),
     stop: (payload) => jobs.stop(String((payload as { id?: unknown }).id ?? '')),
+    setWorkspace: (payload) =>
+      jobs.setWorkspace(String((payload as { path?: unknown }).path ?? '')),
+    currentWorkspace: () => ({ workspace: jobs.currentWorkspace() }),
   },
 })

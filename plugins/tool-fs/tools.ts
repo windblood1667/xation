@@ -75,8 +75,13 @@ function branchName(value: string): string {
   return value
 }
 
-export function createTools(workspaceInput: string, options: CheckpointOptions = {}): Tools {
-  const workspace = fs.realpathSync(workspaceInput)
+export interface ToolsWithWorkspace extends Tools {
+  setWorkspace(input: string): { readonly workspace: string }
+  currentWorkspace(): string
+}
+
+export function createTools(workspaceInput: string, options: CheckpointOptions = {}): ToolsWithWorkspace {
+  let workspace = fs.realpathSync(workspaceInput)
   const checkpointEnabled =
     options.enabled ?? process.env['XATION_CHECKPOINTING'] !== '0'
   const checkpointDir =
@@ -366,6 +371,16 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           }
           throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
       }
+    },
+
+    setWorkspace(input) {
+      const next = fs.realpathSync(input)
+      workspace = next
+      return { workspace: next }
+    },
+
+    currentWorkspace() {
+      return workspace
     },
   }
 }

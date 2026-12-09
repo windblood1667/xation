@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
 import { serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import { createPolicy } from './policy.ts'
@@ -31,6 +34,16 @@ const runtime = await serve({
     permissions: () => loadRules(),
     allowForSession: (payload) =>
       current().allowForSession(String((payload as { name?: unknown }).name ?? '')),
+    setWorkspace: (payload) => {
+      const target = path.resolve(String((payload as { path?: unknown }).path ?? ''))
+      if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+        throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
+      }
+      process.chdir(target)
+      process.env['XATION_WORKSPACE'] = target
+      return { workspace: target }
+    },
+    currentWorkspace: () => ({ workspace: process.cwd() }),
   },
 })
 

@@ -6,6 +6,7 @@ export interface CommandInfo {
 export const COMMANDS: readonly CommandInfo[] = [
   { name: '/help', description: '显示命令' },
   { name: '/init', description: '生成 XATION.md' },
+  { name: '/cd', description: '切换工作区，会话不变' },
   { name: '/clear', description: '开始新会话，可选存储格式' },
   { name: '/compact', description: '手动压缩上下文' },
   { name: '/rewind', description: '回退对话、文件或两者' },

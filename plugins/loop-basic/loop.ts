@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
 import type { Client } from '../../sdk/src/index.ts'
 import type {
   ChatMessage,
@@ -352,6 +355,16 @@ export function createTurn(
 
   function sessionExists(): { readonly exists: boolean } {
     return { exists: sessionId !== null }
+  }
+
+  function setWorkspace(input: { readonly path: string }): { readonly workspace: string } {
+    const target = path.resolve(input.path)
+    if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+      throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
+    }
+    process.chdir(target)
+    process.env['XATION_WORKSPACE'] = target
+    return { workspace: target }
   }
 
   async function clear(input: { readonly storage?: string } = {}): Promise<{ readonly id: string }> {
@@ -884,5 +897,6 @@ export function createTurn(
     convertSession,
     sessionStorage,
     sessionExists,
+    setWorkspace,
   }
 }

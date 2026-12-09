@@ -183,3 +183,19 @@ test('按时间点回退文件到之后第一次写入前的状态', () => {
 
   fs.rmSync(checkpoints, { recursive: true, force: true })
 })
+
+test('切换工作区后读写落到新目录', () => {
+  const root = workspace()
+  const next = workspace()
+  const tools = createTools(root)
+
+  const result = tools.setWorkspace(next)
+  assert.equal(result.workspace, fs.realpathSync(next))
+
+  call(tools, { name: 'write', args: { path: 'hello.txt', content: '新目录' } })
+  assert.equal(fs.readFileSync(path.join(next, 'hello.txt'), 'utf8'), '新目录')
+  assert.equal(fs.readFileSync(path.join(root, 'hello.txt'), 'utf8'), '你好')
+
+  fs.rmSync(root, { recursive: true, force: true })
+  fs.rmSync(next, { recursive: true, force: true })
+})

@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 import { createJobs } from '../jobs.ts'
 
@@ -19,4 +22,22 @@ test('jobs: 可以停止运行中的任务', async () => {
   assert.equal(jobs.list()[0]?.status, 'stopped')
   const finished = await jobs.wait(started.id)
   assert.equal(finished.status, 'stopped')
+})
+
+test('jobs: 切换工作区后新任务在新目录运行', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-jobs-'))
+  const jobs = createJobs(process.cwd())
+
+  try {
+    assert.equal(jobs.currentWorkspace(), path.resolve(process.cwd()))
+    assert.deepEqual(jobs.setWorkspace(dir), { workspace: path.resolve(dir) })
+    assert.equal(jobs.currentWorkspace(), path.resolve(dir))
+
+    const started = jobs.start(`"${process.execPath}" -e "console.log(process.cwd())"`)
+    const finished = await jobs.wait(started.id)
+    assert.equal(finished.status, 'done')
+    assert.ok(jobs.logs(started.id).stdout.includes(path.basename(dir)))
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

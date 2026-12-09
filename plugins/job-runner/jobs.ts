@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 
 export interface JobSummary {
   readonly id: string
@@ -32,6 +33,7 @@ export function createJobs(workspace: string) {
   const jobs = new Map<string, Job>()
   const completions = new Map<string, Promise<JobSummary>>()
   let next = 1
+  let root = path.resolve(workspace)
 
   function summary(job: Job): JobSummary {
     return {
@@ -51,7 +53,7 @@ export function createJobs(workspace: string) {
 
       const id = `j-${next}`
       next += 1
-      const child = spawn(command, { shell: true, cwd: workspace })
+      const child = spawn(command, { shell: true, cwd: root })
       const job: Job = {
         id,
         command,
@@ -112,5 +114,13 @@ export function createJobs(workspace: string) {
       return true
     },
 
+    setWorkspace(next: string) {
+      root = path.resolve(next)
+      return { workspace: root }
+    },
+
+    currentWorkspace() {
+      return root
+    },
   }
 }

@@ -53,6 +53,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本
 - `/init` —— 扫描项目并生成 `XATION.md`；已存在时不覆盖
+- `/cd [目录]` —— 切换工作区，会话不变；工具、策略、后台任务、循环和终端一起切换；不带参数显示当前工作区。重启后回到启动目录
 - `/clear` —— 开始新会话；装了多个存储后端时先问用哪种，旧会话保留在 `/sessions`
 - `/compact` —— 手动压缩当前上下文：让模型把较早对话总结成摘要，替换当前视图；摘要失败时降级为丢弃并说明
 - `/recap` —— 让模型生成一段当前会话回顾，并持久化到 `~/.xation/recaps/`；恢复会话时显示已保存的回顾，不重复生成

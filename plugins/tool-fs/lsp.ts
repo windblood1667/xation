@@ -58,7 +58,7 @@ class Server {
     return this.config.extensions.includes(path.extname(file))
   }
 
-  async start(): Promise<void> {
+  async start(workspace: string): Promise<void> {
     this.child = spawn(this.config.command, [...(this.config.args ?? [])], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ...(this.config.env ?? {}) },
@@ -69,9 +69,9 @@ class Server {
 
     await this.request('initialize', {
       processId: process.pid,
-      rootUri: pathToFileURL(process.cwd()).href,
+      rootUri: pathToFileURL(workspace).href,
       capabilities: {},
-      workspaceFolders: [{ uri: pathToFileURL(process.cwd()).href, name: 'workspace' }],
+      workspaceFolders: [{ uri: pathToFileURL(workspace).href, name: 'workspace' }],
     })
     this.notify('initialized', {})
   }
@@ -282,6 +282,7 @@ export interface LspBridge {
   hover(file: string, line: number, character: number): Promise<string>
   references(file: string, line: number, character: number): Promise<string>
   rename(file: string, line: number, character: number, newName: string): Promise<string>
+  restart(workspace: string): Promise<void>
   close(): void
 }
 
@@ -309,17 +310,23 @@ async function anyServer(servers: Server[], file: string): Promise<Server> {
 }
 
 export async function createLspBridge(workspace = process.cwd()): Promise<LspBridge> {
+  let root = path.resolve(workspace)
   const servers: Server[] = []
-  for (const [name, config] of Object.entries(loadServers())) {
-    if (typeof config.command !== 'string' || config.command.length === 0) continue
-    const server = new Server(name, config)
-    try {
-      await server.start()
-      servers.push(server)
-    } catch {
-      server.close()
+
+  async function startAll(): Promise<void> {
+    for (const [name, config] of Object.entries(loadServers())) {
+      if (typeof config.command !== 'string' || config.command.length === 0) continue
+      const server = new Server(name, config)
+      try {
+        await server.start(root)
+        servers.push(server)
+      } catch {
+        server.close()
+      }
     }
   }
+
+  await startAll()
 
   const tools: ToolDescriptor[] =
     servers.length === 0
@@ -414,7 +421,13 @@ export async function createLspBridge(workspace = process.cwd()): Promise<LspBri
     },
     async rename(file, line, character, newName) {
       const server = await anyServer(servers, file)
-      return server.rename(file, line, character, newName, workspace)
+      return server.rename(file, line, character, newName, root)
+    },
+    async restart(next) {
+      root = path.resolve(next)
+      for (const server of servers) server.close()
+      servers.length = 0
+      await startAll()
     },
     close() {
       for (const server of servers) server.close()

@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 import type { Client } from '../../../sdk/src/index.ts'
 import { createTurn } from '../loop.ts'
@@ -162,4 +165,28 @@ test('sessions 带存储类型，sessionStorage 返回当前会话存储', async
     { id: 'a', messages: 1, at: 1, preview: '一', storage: 'tree' },
   ])
   assert.deepEqual(await loop.sessionStorage(), { storage: 'tree' })
+})
+
+test('setWorkspace：切换进程目录和环境变量', () => {
+  const loop = loopOf(session())
+  const previous = process.cwd()
+  const previousEnv = process.env['XATION_WORKSPACE']
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-workspace-'))
+
+  try {
+    const result = loop.setWorkspace({ path: dir })
+    assert.equal(result.workspace, path.resolve(dir))
+    assert.equal(process.cwd(), path.resolve(dir))
+    assert.equal(process.env['XATION_WORKSPACE'], path.resolve(dir))
+
+    assert.throws(
+      () => loop.setWorkspace({ path: path.join(dir, 'missing') }),
+      /工作目录不存在/,
+    )
+  } finally {
+    process.chdir(previous)
+    if (previousEnv === undefined) delete process.env['XATION_WORKSPACE']
+    else process.env['XATION_WORKSPACE'] = previousEnv
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
