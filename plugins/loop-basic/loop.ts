@@ -32,6 +32,18 @@ export interface TurnContext {
   readonly signal: AbortSignal
 }
 
+export interface SessionSummary {
+  readonly id: string
+  readonly messages: number
+  readonly at: number
+  readonly preview: string
+}
+
+interface SessionRecords {
+  readonly id: string
+  readonly records: Array<ChatMessage & { readonly at?: number }>
+}
+
 interface ToolInfo {
   readonly name: string
   readonly kind: 'read' | 'edit' | 'execute' | 'network'
@@ -136,6 +148,57 @@ export function createTurn(
 
   async function info(): Promise<{ id: string; resumed: boolean; messages: number; tokens: number }> {
     return { id: await ensureSession(), resumed, messages: transcript.length, tokens: sessionTokens }
+  }
+
+  async function loadSession(sessionId: string): Promise<SessionRecords | null> {
+    const data = (await session.call('load', { sessionId })) as SessionRecords | null
+    return data
+  }
+
+  async function sessions(): Promise<SessionSummary[]> {
+    const refs = (await session.call('list', {})) as Array<{ id: string }>
+    const summaries: SessionSummary[] = []
+
+    for (const ref of refs) {
+      const data = await loadSession(ref.id)
+      if (data === null) continue
+      const last = data.records.at(-1)
+      const firstUser = data.records.find((record) => record.role === 'user')
+      summaries.push({
+        id: ref.id,
+        messages: data.records.length,
+        at: last?.at ?? 0,
+        preview: (firstUser?.content ?? '').replace(/\s+/g, ' ').slice(0, 60),
+      })
+    }
+
+    return summaries.sort((left, right) => right.at - left.at)
+  }
+
+  async function resume(input: {
+    readonly sessionId?: string
+    readonly latest?: boolean
+  }): Promise<SessionRecords> {
+    let wanted = input.sessionId ?? ''
+    if (input.latest === true) {
+      const ref = (await session.call('latest', {})) as { id: string } | null
+      wanted = ref?.id ?? ''
+    }
+    if (wanted.length === 0) {
+      throw new Error('没有可恢复的会话。下一步：先用 /sessions 查看')
+    }
+
+    const data = await loadSession(wanted)
+    if (data === null) {
+      throw new Error(`没有这个会话：${wanted}。下一步：用 /sessions 查看列表`)
+    }
+
+    transcript.length = 0
+    transcript.push(...data.records)
+    sessionId = data.id
+    resumed = data.records.length > 0
+    sessionTokens = 0
+    return data
   }
 
   const turn = async function* turnInternal(
@@ -398,5 +461,5 @@ export function createTurn(
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
   }
 
-  return { turn, info }
+  return { turn, info, sessions, resume }
 }

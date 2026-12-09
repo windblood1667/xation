@@ -21,6 +21,7 @@ export interface ViewModal {
   readonly lines: readonly string[]
   readonly selected?: number
   readonly selectCount?: number
+  readonly selectIndices?: readonly number[]
 }
 
 export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed'
@@ -103,6 +104,7 @@ export type ViewEvent =
   | { readonly type: 'focus.card'; readonly index: number }
   | { readonly type: 'card.toggle'; readonly id: string }
   | { readonly type: 'completion.index'; readonly index: number }
+  | { readonly type: 'history'; readonly messages: readonly ViewMessage[] }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -258,5 +260,17 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       }
     case 'completion.index':
       return { ...state, completionIndex: Math.max(0, event.index) }
+    case 'history':
+      return {
+        ...state,
+        messages: [...event.messages],
+        scroll: 0,
+        unread: 0,
+        focusCard: -1,
+        expandedCards: [],
+        completionIndex: 0,
+        transcript: false,
+        transcriptScroll: 0,
+      }
   }
 }

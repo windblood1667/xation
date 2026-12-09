@@ -5,7 +5,7 @@ import type { LayoutOptions } from './theme.ts'
 import { formatDuration, formatTokens } from './format.ts'
 import { renderMarkdown } from './markdown.ts'
 import { commandSuggestions, isKnownCommand } from './commands.ts'
-import { selectRows } from './select.ts'
+import { clampSelect, selectRows } from './select.ts'
 import { textWidth, truncate, wrap } from './wrap.ts'
 
 export interface Terminal {
@@ -352,10 +352,15 @@ export function createRenderer(
   }
 
   function shortcutLine(state: ViewState, width: number): string {
+    const commandList = state.input.startsWith('/') ? commandSuggestions(state.input) : []
+    const position =
+      commandList.length > 0
+        ? `${clampSelect(state.completionIndex, commandList.length) + 1}/${commandList.length} · `
+        : ''
     const left = state.busy
       ? 'Ctrl-C 中断'
       : state.input.startsWith('/')
-        ? 'Tab 补全 · Enter 执行'
+        ? `${position}↑↓ 选择 · Tab/Enter 补全`
         : 'Enter 发送 · /help 命令'
     const right = 'Shift+Tab 模式 · Ctrl+E 展开 · PgUp/PgDn 滚动'
     const gap = width - textWidth(left) - textWidth(right) - 1
@@ -505,14 +510,13 @@ export function createRenderer(
     const lines: string[] = ['']
 
     const hasBusyLine = state.busy
-    const suggestionLimit = Math.max(0, Math.min(6, height - 9))
+    const suggestionLimit = Math.max(0, height - 9)
     const suggestions =
-      state.modal === null && suggestionLimit > 0
-        ? commandSuggestions(state.input, suggestionLimit)
-        : []
+      state.modal === null && suggestionLimit > 0 ? commandSuggestions(state.input) : []
+    const visibleSuggestions = Math.min(suggestions.length, suggestionLimit)
     const baseHeight = Math.max(
       1,
-      height - 6 - (hasBusyLine ? 1 : 0) - suggestions.length,
+      height - 6 - (hasBusyLine ? 1 : 0) - visibleSuggestions,
     )
     let body: string[] = []
     const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
@@ -525,7 +529,11 @@ export function createRenderer(
         const start = body.length
         body.push(selected ? theme.reversed(`> ${line}`) : `  ${line}`)
         if (index < selectCount) {
-          modalSelectSpans.push({ index, start, end: body.length })
+          modalSelectSpans.push({
+            index: state.modal?.selectIndices?.[index] ?? index,
+            start,
+            end: body.length,
+          })
         }
       })
     } else if (state.messages.length === 0 && layout.banner) {
@@ -651,7 +659,7 @@ export function createRenderer(
           description: command.description,
         })),
         index: state.completionIndex,
-        height: suggestions.length,
+        height: suggestionLimit,
       },
       theme,
     )

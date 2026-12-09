@@ -32,6 +32,7 @@ import type {
   Renderer,
   ThemeColors,
   ViewEvent,
+  ViewMessage,
   ViewModal,
   ViewSetup,
 } from '../../tui/src/index.ts'
@@ -63,6 +64,24 @@ interface Preset {
   readonly label: string
   readonly baseUrl: string
   readonly model: string
+}
+
+interface SessionSummary {
+  readonly id: string
+  readonly messages: number
+  readonly at: number
+  readonly preview: string
+}
+
+interface SessionRecord {
+  readonly role: 'system' | 'user' | 'assistant' | 'tool'
+  readonly content: string
+  readonly toolName?: string
+}
+
+interface SessionRecords {
+  readonly id: string
+  readonly records: readonly SessionRecord[]
 }
 
 interface PluginStatus {
@@ -328,6 +347,27 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
     }
 
+    case '/sessions': {
+      const list = (await loop.call('sessions', {})) as SessionSummary[]
+      if (!Array.isArray(list) || list.length === 0) return '还没有保存的会话'
+      return list
+        .map((entry, index) => `${index + 1}. ${entry.id}  ${entry.messages} 条  ${entry.preview}`)
+        .join('\n')
+    }
+
+    case '/resume': {
+      if (rest.length === 0) return '用法：/resume <id|latest>；交互模式可直接用 /sessions 选择'
+      try {
+        const data = (await loop.call(
+          'resume',
+          rest === 'latest' ? { latest: true } : { sessionId: rest },
+        )) as SessionRecords
+        return `已恢复会话 ${data.id}（${data.records.length} 条）`
+      } catch (error) {
+        return messageOf(error)
+      }
+    }
+
     case '/undo': {
       return runTool('rewind', rest.length > 0 ? { path: rest } : {})
     }
@@ -561,6 +601,9 @@ function runInteractive(): void {
   let modalClose = false
   let settingsOpen = false
   let settingsIndex = 0
+  let sessionsOpen = false
+  let sessionIndex = 0
+  let sessionChoices: SessionSummary[] = []
   let editing: { readonly key: keyof TuiConfig; readonly label: string } | null = null
 
   let retryText: string | null = null
@@ -935,6 +978,126 @@ function runInteractive(): void {
     set({ type: 'modal', modal: null })
   }
 
+  function historyMessages(records: readonly SessionRecord[]): ViewMessage[] {
+    const messages: ViewMessage[] = []
+
+    records.forEach((record, index) => {
+      if (record.role === 'assistant' && record.content.length === 0) return
+      const base = { id: `history-${index}`, text: record.content, done: true }
+      if (record.role === 'tool') {
+        messages.push({ ...base, role: 'tool', title: record.toolName ?? '工具' })
+        return
+      }
+      if (record.role === 'system') {
+        messages.push({ ...base, role: 'system' })
+        return
+      }
+      messages.push({ ...base, role: record.role })
+    })
+
+    return messages
+  }
+
+  function sessionLabel(summary: SessionSummary): string {
+    const preview = summary.preview.length > 0 ? `  ${summary.preview}` : ''
+    return `${summary.id}  ${summary.messages} 条${preview}`
+  }
+
+  function sessionsModal(): void {
+    const limit = Math.max(1, (process.stdout.rows ?? 24) - 8)
+    const theme = createTheme(colorEnabled(), colors())
+    const rows = selectRows(
+      {
+        options: sessionChoices.map((summary) => ({ label: sessionLabel(summary) })),
+        index: sessionIndex,
+        height: limit,
+      },
+      theme,
+    )
+    const lines = [
+      ...rows.map((row) => row.text),
+      '',
+      '↑↓ 选择 · Enter 恢复 · Esc 关闭 · 可用鼠标',
+    ]
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: {
+        title: '会话',
+        lines,
+        selectCount: rows.length,
+        selectIndices: rows.map((row) => row.index),
+      },
+    })
+    sessionsOpen = true
+  }
+
+  async function openSessions(): Promise<void> {
+    try {
+      const list = (await loop.call('sessions', {})) as SessionSummary[]
+      if (!Array.isArray(list) || list.length === 0) {
+        set({ type: 'system', text: '还没有保存的会话' })
+        return
+      }
+      sessionChoices = list
+      sessionIndex = 0
+      settingsOpen = false
+      sessionsModal()
+    } catch (error) {
+      set({ type: 'system', text: `读取会话失败：${messageOf(error)}` })
+    }
+  }
+
+  async function resumeSession(input: {
+    readonly sessionId?: string
+    readonly latest?: boolean
+  }): Promise<void> {
+    if (active !== null) {
+      set({ type: 'system', text: '正在回答，等这一轮结束再恢复会话' })
+      return
+    }
+
+    try {
+      const data = (await loop.call('resume', input)) as SessionRecords
+      sessionsOpen = false
+      lastAnswer = ''
+      set({ type: 'modal', modal: null })
+      set({ type: 'history', messages: historyMessages(data.records) })
+      set({
+        type: 'usage',
+        inputTokens: 0,
+        outputTokens: 0,
+        contextWindow: 0,
+        sessionTokens: 0,
+      })
+      set({ type: 'system', text: `已恢复会话 ${data.id}` })
+    } catch (error) {
+      set({ type: 'system', text: `恢复失败：${messageOf(error)}` })
+    }
+  }
+
+  function chooseSession(index: number): void {
+    const summary = sessionChoices[clampSelect(index, sessionChoices.length)]
+    if (summary === undefined) return
+    sessionsOpen = false
+    set({ type: 'modal', modal: null })
+    void resumeSession({ sessionId: summary.id })
+  }
+
+  function handleSessionsKey(key: Key): void {
+    if (key.type === 'escape') {
+      sessionsOpen = false
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'down') {
+      sessionIndex = moveSelect(sessionIndex, key.type === 'up' ? -1 : 1, sessionChoices.length)
+      sessionsModal()
+      return
+    }
+    if (key.type === 'enter') chooseSession(sessionIndex)
+  }
+
   function saveSetting(patch: Partial<TuiConfig>): void {
     try {
       applyTuiConfig(patch)
@@ -1093,6 +1256,19 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/sessions' || text === '/resume') {
+      await openSessions()
+      return
+    }
+
+    if (text.startsWith('/resume ')) {
+      const arg = text.slice('/resume'.length).trim()
+      if (arg.length === 0) await openSessions()
+      else if (arg === 'latest') await resumeSession({ latest: true })
+      else await resumeSession({ sessionId: arg })
+      return
+    }
+
     if (text === '/setup') {
       await beginSetup()
       return
@@ -1157,8 +1333,8 @@ function runInteractive(): void {
   }
 
   function currentSuggestions() {
-    const limit = Math.max(0, Math.min(6, (process.stdout.rows ?? 24) - 9))
-    return limit > 0 ? commandSuggestions(state.input, limit) : []
+    const limit = Math.max(0, (process.stdout.rows ?? 24) - 9)
+    return limit > 0 ? commandSuggestions(state.input) : []
   }
 
   function chooseSuggestion(index: number): void {
@@ -1175,6 +1351,11 @@ function runInteractive(): void {
   function handleListClick(hit: ListHit): void {
     if (hit.area === 'suggestion') {
       chooseSuggestion(hit.index)
+      return
+    }
+
+    if (hit.area === 'modal' && sessionsOpen) {
+      chooseSession(hit.index)
       return
     }
 
@@ -1412,6 +1593,11 @@ function runInteractive(): void {
       editor = createEditor()
       set({ type: 'input', text: '' })
       settingsModal()
+      return
+    }
+
+    if (sessionsOpen) {
+      handleSessionsKey(key)
       return
     }
 

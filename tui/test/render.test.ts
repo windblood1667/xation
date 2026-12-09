@@ -741,3 +741,24 @@ test('list hit: 命令候选、设置和 setup 都能用鼠标点选', () => {
     ['setup:0', 'setup:1'],
   )
 })
+
+test('suggestions: 候选超过窗口时随选中项滚动', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'input', text: '/' })
+  state = applyEvent(state, { type: 'completion.index', index: 10 })
+  renderer.render(state)
+
+  const hits = []
+  for (let y = 1; y <= 18; y += 1) {
+    const hit = renderer.hitList(5, y)
+    if (hit !== null && hit.area === 'suggestion') hits.push(hit.index)
+  }
+
+  assert.equal(hits.length, 9)
+  assert.equal(hits[0], 6)
+  assert.equal(hits.at(-1), 14)
+  assert.ok(!hits.includes(0))
+})

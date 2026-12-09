@@ -25,7 +25,9 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: '/job', description: '后台任务' },
   { name: '/plugins', description: '插件状态' },
   { name: '/events', description: '最近事件' },
-  { name: '/session', description: '会话信息' },
+  { name: '/session', description: '当前会话信息' },
+  { name: '/sessions', description: '列出并恢复会话' },
+  { name: '/resume', description: '恢复会话（latest 或 id）' },
   { name: '/config', description: '打开设置（同 /settings）' },
 ]
 
@@ -42,7 +44,10 @@ export function matchingCommands(input: string): readonly CommandInfo[] {
   return COMMANDS.filter((command) => command.name.startsWith(input))
 }
 
-export function commandSuggestions(input: string, limit = 6): readonly CommandInfo[] {
+export function commandSuggestions(
+  input: string,
+  limit = Number.POSITIVE_INFINITY,
+): readonly CommandInfo[] {
   const matches = matchingCommands(input)
   if (matches.length === 0 || isKnownCommand(input)) return []
   return matches.slice(0, limit)
