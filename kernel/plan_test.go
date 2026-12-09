@@ -18,6 +18,22 @@ func plugin(name string, provides, requires map[string]string) *Plugin {
 	}
 }
 
+func pluginWithOptional(
+	name string,
+	provides, requires, optionalRequires map[string]string,
+) *Plugin {
+	return &Plugin{
+		Dir: "/plugins/" + name,
+		Manifest: &Manifest{
+			Name:             name,
+			Version:          "1.0.0",
+			Provides:         provides,
+			Requires:         requires,
+			OptionalRequires: optionalRequires,
+		},
+	}
+}
+
 func names(plugins []*Plugin) []string {
 	out := make([]string, len(plugins))
 	for i, p := range plugins {
@@ -105,4 +121,64 @@ func TestPlanOrderUsesBuiltinForRequirements(t *testing.T) {
 	if len(order) != 1 {
 		t.Fatalf("order = %v", names(order))
 	}
+}
+
+func TestPlanOrderSkipsMissingOptionalProvider(t *testing.T) {
+	router := pluginWithOptional(
+		"router",
+		map[string]string{"session": "1.0.0"},
+		nil,
+		map[string]string{"session-tree": "^1.0.0"},
+	)
+
+	order, err := PlanOrder([]*Plugin{router}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(names(order), []string{"router"}) {
+		t.Fatalf("order = %v", names(order))
+	}
+}
+
+func TestPlanOrderOrdersPresentOptionalProviderFirst(t *testing.T) {
+	tree := plugin("tree", map[string]string{"session-tree": "1.0.0"}, nil)
+	router := pluginWithOptional(
+		"router",
+		map[string]string{"session": "1.0.0"},
+		nil,
+		map[string]string{"session-tree": "^1.0.0"},
+	)
+
+	order, err := PlanOrder([]*Plugin{router, tree}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(names(order), []string{"tree", "router"}) {
+		t.Fatalf("order = %v", names(order))
+	}
+}
+
+func TestPlanOrderRejectsMismatchedOptionalVersion(t *testing.T) {
+	tree := plugin("tree", map[string]string{"session-tree": "1.0.0"}, nil)
+	router := pluginWithOptional(
+		"router",
+		map[string]string{"session": "1.0.0"},
+		nil,
+		map[string]string{"session-tree": "^2.0.0"},
+	)
+
+	_, err := PlanOrder([]*Plugin{router, tree}, nil)
+	mustContain(t, err, "^2.0.0")
+}
+
+func TestPlanOrderRejectsOptionalSelfDependency(t *testing.T) {
+	selfish := pluginWithOptional(
+		"selfish",
+		map[string]string{"session": "1.0.0"},
+		nil,
+		map[string]string{"session": "^1.0.0"},
+	)
+
+	_, err := PlanOrder([]*Plugin{selfish}, nil)
+	mustContain(t, err, "session")
 }

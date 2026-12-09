@@ -8,11 +8,12 @@ import (
 )
 
 type Manifest struct {
-	Name     string            `json:"name"`
-	Version  string            `json:"version"`
-	Main     string            `json:"main"`
-	Provides map[string]string `json:"provides"`
-	Requires map[string]string `json:"requires"`
+	Name             string            `json:"name"`
+	Version          string            `json:"version"`
+	Main             string            `json:"main"`
+	Provides         map[string]string `json:"provides"`
+	Requires         map[string]string `json:"requires"`
+	OptionalRequires map[string]string `json:"optionalRequires"`
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
@@ -43,11 +44,25 @@ func ParseManifest(data []byte) (*Manifest, error) {
 		}
 	}
 
-	for capability, constraint := range manifest.Requires {
-		if _, err := semver.NewConstraint(constraint); err != nil {
+	for field, constraints := range map[string]map[string]string{
+		"requires":         manifest.Requires,
+		"optionalRequires": manifest.OptionalRequires,
+	} {
+		for capability, constraint := range constraints {
+			if _, err := semver.NewConstraint(constraint); err != nil {
+				return nil, &ManifestError{
+					Field:  field + "." + capability,
+					Reason: "必须是合法的版本范围，例如 ^1.0.0",
+				}
+			}
+		}
+	}
+
+	for capability := range manifest.OptionalRequires {
+		if _, duplicated := manifest.Requires[capability]; duplicated {
 			return nil, &ManifestError{
-				Field:  "requires." + capability,
-				Reason: "必须是合法的版本范围，例如 ^1.0.0",
+				Field:  "optionalRequires." + capability,
+				Reason: "同一个能力不能同时出现在 requires 和 optionalRequires",
 			}
 		}
 	}

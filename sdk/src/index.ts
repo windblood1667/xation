@@ -27,6 +27,7 @@ export interface PluginDefinition {
   readonly version: string
   readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
+  readonly optionalRequires?: Record<string, string>
   readonly methods: Record<string, Handler>
 }
 
@@ -38,6 +39,7 @@ export interface Client {
 
 export interface Runtime {
   client(capability: string): Client
+  has(capability: string): boolean
   close(): void
 }
 
@@ -77,6 +79,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
     version: definition.version,
     provides: definition.provides ?? {},
     requires: definition.requires ?? {},
+    optionalRequires: definition.optionalRequires ?? {},
     listen: address,
   })
 
@@ -114,6 +117,9 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
       const client = createClient(binding)
       clients.push(client)
       return client
+    },
+    has(capability) {
+      return bindings[capability] !== undefined
     },
     close,
   }

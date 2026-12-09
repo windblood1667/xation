@@ -44,8 +44,9 @@ func runtimeDir() (string, error) {
 	return dir, nil
 }
 
-func listenPeer(prefix string) (net.Listener, string, error) {
+func listenLocal(prefix string) (net.Listener, string, error) {
 	if runtime.GOOS == "windows" {
+		// Windows 上 Go 标准库不支持命名管道，控制通道临时走本机回环。
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return nil, "", fmt.Errorf("无法打开本机端点：%v。下一步：检查回环是否被禁用", err)
@@ -67,36 +68,15 @@ func listenPeer(prefix string) (net.Listener, string, error) {
 	return listener, socket, nil
 }
 
-func removeFile(path string) {
-	_ = os.Remove(path)
-}
-
 func newControlServer() (*controlServer, error) {
-	var (
-		listener net.Listener
-		endpoint string
-		err      error
-	)
+	listener, address, err := listenLocal("control")
+	if err != nil {
+		return nil, err
+	}
 
-	if runtime.GOOS == "windows" {
-		// Windows 上 Go 标准库不支持命名管道，控制通道临时走本机回环。
-		listener, err = net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return nil, fmt.Errorf("无法打开控制通道：%v。下一步：检查本机回环是否被禁用", err)
-		}
-		endpoint = "tcp:" + listener.Addr().String()
-	} else {
-		dir, dirErr := runtimeDir()
-		if dirErr != nil {
-			return nil, dirErr
-		}
-
-		socket := filepath.Join(dir, fmt.Sprintf("control-%d-%s.sock", os.Getpid(), uniqueSuffix()))
-		listener, err = net.Listen("unix", socket)
-		if err != nil {
-			return nil, fmt.Errorf("无法监听 %s：%v。下一步：检查该目录是否可写", socket, err)
-		}
-		endpoint = "unix:" + socket
+	endpoint := address
+	if runtime.GOOS != "windows" {
+		endpoint = "unix:" + address
 	}
 
 	server := &controlServer{

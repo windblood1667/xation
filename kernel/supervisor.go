@@ -73,23 +73,20 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 
 	host, err := newHostService(s)
 	if err != nil {
-		s.shutdownLocked()
-		return err
+		return s.failBoot(nil, err, false)
 	}
 	s.host = host
 
 	revokeHost, err := s.registry.Provide("host", "1.0.0", host)
 	if err != nil {
-		s.shutdownLocked()
-		return err
+		return s.failBoot(nil, err, false)
 	}
 	s.revokes = append(s.revokes, revokeHost)
 
 	for _, plugin := range order {
 		cmd, err := spawnProcess(plugin, s.launcher, control.endpoint, plugin.Manifest.Name == s.console, s.log)
 		if err != nil {
-			s.shutdownLocked()
-			return err
+			return s.failBoot(nil, err, false)
 		}
 
 		process := &runningProcess{
@@ -103,40 +100,27 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 
 		entry, err := control.Await(s.handshakeTimeout)
 		if err != nil {
-			_ = cmd.Process.Kill()
-			<-process.exited
-			s.shutdownLocked()
-			return err
-		}
-
-		if entry.hello.Name != plugin.Manifest.Name {
-			_ = entry.conn.Close()
-			_ = cmd.Process.Kill()
-			<-process.exited
-			s.shutdownLocked()
-			return &DependencyError{
-				Plugin:     plugin.Manifest.Name,
-				Capability: "握手",
-				Reason:     "控制通道上先连上来的是 " + entry.hello.Name + "，与清单不符",
-			}
-		}
-
-		if err := verifyHello(plugin.Manifest, entry.hello); err != nil {
-			_ = entry.conn.Close()
-			_ = cmd.Process.Kill()
-			<-process.exited
-			s.shutdownLocked()
-			return err
+			return s.failBoot(process, err, false)
 		}
 
 		process.conn = entry.conn
+		if entry.hello.Name != plugin.Manifest.Name {
+			return s.failBoot(process, &DependencyError{
+				Plugin:     plugin.Manifest.Name,
+				Capability: "握手",
+				Reason:     "控制通道上先连上来的是 " + entry.hello.Name + "，与清单不符",
+			}, false)
+		}
+
+		if err := verifyHello(plugin.Manifest, entry.hello); err != nil {
+			return s.failBoot(process, err, false)
+		}
+
 		process.listen = entry.hello.Listen
 
 		bindings, err := s.bindingsFor(plugin)
 		if err != nil {
-			process.stop(2 * time.Second)
-			s.shutdownLocked()
-			return err
+			return s.failBoot(process, err, true)
 		}
 
 		welcome := Message{
@@ -146,9 +130,7 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 			Bindings: bindings,
 		}
 		if err := WriteMessage(process.conn, welcome); err != nil {
-			process.stop(2 * time.Second)
-			s.shutdownLocked()
-			return err
+			return s.failBoot(process, err, true)
 		}
 
 		process.setState(StateActive)
@@ -158,9 +140,7 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 		for capability, version := range plugin.Manifest.Provides {
 			revoke, err := s.registry.Provide(capability, version, process)
 			if err != nil {
-				process.stop(2 * time.Second)
-				s.shutdownLocked()
-				return err
+				return s.failBoot(process, err, true)
 			}
 			s.revokes = append(s.revokes, revoke)
 		}
@@ -169,37 +149,71 @@ func (s *Supervisor) Boot(plugins []*Plugin) error {
 	return nil
 }
 
-func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
-	bindings := make(map[string]Binding, len(plugin.Manifest.Requires))
+func (s *Supervisor) failBoot(process *runningProcess, err error, graceful bool) error {
+	if process != nil {
+		if graceful {
+			process.stop(2 * time.Second)
+		} else {
+			if process.conn != nil {
+				_ = process.conn.Close()
+			}
+			if process.cmd.Process != nil {
+				_ = process.cmd.Process.Kill()
+			}
+			<-process.exited
+		}
+	}
+	s.shutdownLocked()
+	return err
+}
 
+func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
+	all := make(map[string]string, len(plugin.Manifest.Requires)+len(plugin.Manifest.OptionalRequires))
 	for capability, constraint := range plugin.Manifest.Requires {
-		endpoint, err := s.registry.Consume(capability, constraint)
+		all[capability] = constraint
+	}
+	for capability, constraint := range plugin.Manifest.OptionalRequires {
+		if s.registry.Has(capability) {
+			all[capability] = constraint
+		}
+	}
+
+	bindings := make(map[string]Binding, len(all))
+	for capability, constraint := range all {
+		binding, err := s.bindingFor(plugin, capability, constraint)
 		if err != nil {
 			return nil, err
 		}
+		bindings[capability] = binding
+	}
+	return bindings, nil
+}
 
-		provider, ok := endpoint.(Endpoint)
-		if !ok {
-			return nil, &DependencyError{
-				Plugin:     plugin.Manifest.Name,
-				Capability: capability,
-				Reason:     "提供者不是可连接的端点",
-			}
-		}
-
-		address, token, ok := provider.Binding()
-		if !ok || address == "" {
-			return nil, &DependencyError{
-				Plugin:     plugin.Manifest.Name,
-				Capability: capability,
-				Reason:     "提供者没有报告监听地址",
-			}
-		}
-
-		bindings[capability] = Binding{Address: address, Token: token}
+func (s *Supervisor) bindingFor(plugin *Plugin, capability, constraint string) (Binding, error) {
+	endpoint, err := s.registry.Consume(capability, constraint)
+	if err != nil {
+		return Binding{}, err
 	}
 
-	return bindings, nil
+	provider, ok := endpoint.(Endpoint)
+	if !ok {
+		return Binding{}, &DependencyError{
+			Plugin:     plugin.Manifest.Name,
+			Capability: capability,
+			Reason:     "提供者不是可连接的端点",
+		}
+	}
+
+	address, token, ok := provider.Binding()
+	if !ok || address == "" {
+		return Binding{}, &DependencyError{
+			Plugin:     plugin.Manifest.Name,
+			Capability: capability,
+			Reason:     "提供者没有报告监听地址",
+		}
+	}
+
+	return Binding{Address: address, Token: token}, nil
 }
 
 func (s *Supervisor) Shutdown() {

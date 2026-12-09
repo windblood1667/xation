@@ -246,3 +246,37 @@ func TestStatusListsRunningPlugins(t *testing.T) {
 		t.Fatalf("first status = %+v", status[0])
 	}
 }
+
+type stubEndpoint struct {
+	address string
+	token   string
+}
+
+func (e stubEndpoint) Binding() (string, string, bool) {
+	return e.address, e.token, e.address != ""
+}
+
+func TestBindingsIncludePresentOptionalProviders(t *testing.T) {
+	s := NewSupervisor(DefaultLauncher("node"), time.Second, io.Discard)
+	if _, err := s.registry.Provide("a", "1.0.0", stubEndpoint{address: "addr", token: "tok"}); err != nil {
+		t.Fatalf("provide: %v", err)
+	}
+
+	consumer := pluginWithOptional(
+		"consumer",
+		nil,
+		nil,
+		map[string]string{"a": "^1.0.0", "b": "^1.0.0"},
+	)
+	bindings, err := s.bindingsFor(consumer)
+	if err != nil {
+		t.Fatalf("bindings: %v", err)
+	}
+
+	if bindings["a"].Address != "addr" || bindings["a"].Token != "tok" {
+		t.Fatalf("present optional binding = %+v", bindings["a"])
+	}
+	if _, found := bindings["b"]; found {
+		t.Fatalf("missing optional provider should not be bound: %+v", bindings)
+	}
+}

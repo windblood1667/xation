@@ -35,6 +35,11 @@ func (r *Registry) Provide(capability, version string, endpoint any) (func(), er
 	}, nil
 }
 
+func (r *Registry) Has(capability string) bool {
+	_, ok := r.entries[capability]
+	return ok
+}
+
 func (r *Registry) Consume(capability, constraint string) (any, error) {
 	found, ok := r.entries[capability]
 	if !ok {

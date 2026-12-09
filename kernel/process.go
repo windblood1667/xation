@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -113,52 +114,32 @@ func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console
 	return cmd, nil
 }
 
+func handshakeError(manifest *Manifest, reason string) error {
+	return &DependencyError{Plugin: manifest.Name, Capability: "握手", Reason: reason}
+}
+
 func verifyHello(manifest *Manifest, hello Message) error {
 	if hello.Type != "hello" {
-		return &DependencyError{
-			Plugin:     manifest.Name,
-			Capability: "握手",
-			Reason:     fmt.Sprintf("期望 hello，收到 %q", hello.Type),
-		}
+		return handshakeError(manifest, fmt.Sprintf("期望 hello，收到 %q", hello.Type))
 	}
 
 	if hello.Protocol != ProtocolVersion {
-		return &DependencyError{
-			Plugin:     manifest.Name,
-			Capability: "握手",
-			Reason:     fmt.Sprintf("协议版本 %d，宿主支持 %d", hello.Protocol, ProtocolVersion),
-		}
+		return handshakeError(manifest, fmt.Sprintf("协议版本 %d，宿主支持 %d", hello.Protocol, ProtocolVersion))
 	}
 
 	if hello.Name != manifest.Name || hello.Version != manifest.Version {
-		return &DependencyError{
-			Plugin:     manifest.Name,
-			Capability: "握手",
-			Reason:     fmt.Sprintf("自报 %s@%s，与清单 %s@%s 不符", hello.Name, hello.Version, manifest.Name, manifest.Version),
-		}
+		return handshakeError(manifest, fmt.Sprintf("自报 %s@%s，与清单 %s@%s 不符", hello.Name, hello.Version, manifest.Name, manifest.Version))
 	}
 
 	if !sameCapabilities(hello.Provides, manifest.Provides) {
-		return &DependencyError{
-			Plugin:     manifest.Name,
-			Capability: "握手",
-			Reason:     "自报的能力与清单声明不一致",
-		}
+		return handshakeError(manifest, "自报的能力与清单声明不一致")
 	}
 
 	return nil
 }
 
 func sameCapabilities(left, right map[string]string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for capability, version := range left {
-		if right[capability] != version {
-			return false
-		}
-	}
-	return true
+	return maps.Equal(left, right)
 }
 
 func (p *runningProcess) stop(timeout time.Duration) {

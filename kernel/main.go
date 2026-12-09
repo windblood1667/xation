@@ -60,12 +60,7 @@ func usage() {
 }
 
 func runList(root string) {
-	plugins, err := LoadPlugins(root)
-	if err != nil {
-		fail(err)
-	}
-
-	order, err := PlanOrder(plugins, builtinCapabilities())
+	_, order, err := loadOrder(root)
 	if err != nil {
 		fail(err)
 	}
@@ -82,26 +77,16 @@ func runList(root string) {
 }
 
 func formatCapabilities(capabilities map[string]string) string {
-	names := make([]string, 0, len(capabilities))
-	for name := range capabilities {
-		names = append(names, name)
+	parts := make([]string, 0, len(capabilities))
+	for name, version := range capabilities {
+		parts = append(parts, name+"@"+version)
 	}
-	sort.Strings(names)
-
-	parts := make([]string, 0, len(names))
-	for _, name := range names {
-		parts = append(parts, name+"@"+capabilities[name])
-	}
+	sort.Strings(parts)
 	return strings.Join(parts, ", ")
 }
 
 func runPlan(root string) {
-	plugins, err := LoadPlugins(root)
-	if err != nil {
-		fail(err)
-	}
-
-	order, err := PlanOrder(plugins, builtinCapabilities())
+	_, order, err := loadOrder(root)
 	if err != nil {
 		fail(err)
 	}
@@ -109,6 +94,15 @@ func runPlan(root string) {
 	for index, plugin := range order {
 		fmt.Printf("%d. %s@%s\n", index+1, plugin.Manifest.Name, plugin.Manifest.Version)
 	}
+}
+
+func loadOrder(root string) ([]*Plugin, []*Plugin, error) {
+	plugins, err := LoadPlugins(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	order, err := PlanOrder(plugins, builtinCapabilities())
+	return plugins, order, err
 }
 
 func runBoot(runtime, console, root string) {
@@ -123,12 +117,7 @@ func runBoot(runtime, console, root string) {
 		root = defaultPluginsDir()
 	}
 
-	plugins, err := LoadPlugins(root)
-	if err != nil {
-		fail(err)
-	}
-
-	order, err := PlanOrder(plugins, builtinCapabilities())
+	plugins, order, err := loadOrder(root)
 	if err != nil {
 		fail(err)
 	}
@@ -225,15 +214,11 @@ func seedMissing(template, home string) bool {
 			continue
 		}
 		source := filepath.Join(template, entry.Name())
-		var copyErr error
 		if entry.IsDir() {
-			copyErr = os.CopyFS(target, os.DirFS(source))
-		} else if data, readErr := os.ReadFile(source); readErr != nil {
-			copyErr = readErr
-		} else {
-			copyErr = os.WriteFile(target, data, 0o644)
-		}
-		if copyErr == nil {
+			if os.CopyFS(target, os.DirFS(source)) == nil {
+				seeded = true
+			}
+		} else if data, readErr := os.ReadFile(source); readErr == nil && os.WriteFile(target, data, 0o644) == nil {
 			seeded = true
 		}
 	}
@@ -265,13 +250,12 @@ func defaultPluginsDir() string {
 func defaultConsole(plugins []*Plugin) string {
 	found := ""
 	for _, plugin := range plugins {
-		if _, provides := plugin.Manifest.Provides["channel"]; !provides {
-			continue
+		if _, ok := plugin.Manifest.Provides["channel"]; ok {
+			if found != "" {
+				return ""
+			}
+			found = plugin.Manifest.Name
 		}
-		if found != "" {
-			return ""
-		}
-		found = plugin.Manifest.Name
 	}
 	return found
 }

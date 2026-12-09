@@ -48,53 +48,11 @@ func PlanOrder(plugins []*Plugin, builtins map[string]string) ([]*Plugin, error)
 	}
 
 	for _, plugin := range plugins {
-		for capability, constraint := range plugin.Manifest.Requires {
-			provider, found := providers[capability]
-			if !found {
-				version, builtin := builtins[capability]
-				if builtin {
-					required, _ := semver.NewConstraint(constraint)
-					provided, _ := semver.StrictNewVersion(version)
-					if !required.Check(provided) {
-						return nil, &DependencyError{
-							Plugin:     plugin.Manifest.Name,
-							Capability: capability,
-							Reason:     "内核自带版本 " + version + " 不满足 " + constraint,
-						}
-					}
-					continue
-				}
-				return nil, &DependencyError{
-					Plugin:     plugin.Manifest.Name,
-					Capability: capability,
-					Reason:     "没有插件提供该能力",
-				}
-			}
-			if provider == plugin {
-				return nil, &DependencyError{
-					Plugin:     plugin.Manifest.Name,
-					Capability: capability,
-					Reason:     "不能依赖自己提供的能力",
-				}
-			}
-
-			provided, _ := semver.StrictNewVersion(provider.Manifest.Provides[capability])
-			required, _ := semver.NewConstraint(constraint)
-			if !required.Check(provided) {
-				return nil, &DependencyError{
-					Plugin:     plugin.Manifest.Name,
-					Capability: capability,
-					Reason: fmt.Sprintf(
-						"要求 %s，但 %s 提供的是 %s",
-						constraint,
-						provider.Manifest.Name,
-						provider.Manifest.Provides[capability],
-					),
-				}
-			}
-
-			indegree[plugin]++
-			dependents[provider] = append(dependents[provider], plugin)
+		if err := linkDependencies(plugin, plugin.Manifest.Requires, providers, builtins, true, indegree, dependents); err != nil {
+			return nil, err
+		}
+		if err := linkDependencies(plugin, plugin.Manifest.OptionalRequires, providers, nil, false, indegree, dependents); err != nil {
+			return nil, err
 		}
 	}
 
@@ -146,4 +104,67 @@ func PlanOrder(plugins []*Plugin, builtins map[string]string) ([]*Plugin, error)
 	}
 
 	return ordered, nil
+}
+
+func linkDependencies(
+	plugin *Plugin,
+	requires map[string]string,
+	providers map[string]*Plugin,
+	builtins map[string]string,
+	required bool,
+	indegree map[*Plugin]int,
+	dependents map[*Plugin][]*Plugin,
+) error {
+	for capability, constraint := range requires {
+		provider, found := providers[capability]
+		if !found {
+			if version, builtin := builtins[capability]; builtin {
+				wanted, _ := semver.NewConstraint(constraint)
+				provided, _ := semver.StrictNewVersion(version)
+				if !wanted.Check(provided) {
+					return &DependencyError{
+						Plugin:     plugin.Manifest.Name,
+						Capability: capability,
+						Reason:     "内核自带版本 " + version + " 不满足 " + constraint,
+					}
+				}
+				continue
+			}
+			if !required {
+				continue
+			}
+			return &DependencyError{
+				Plugin:     plugin.Manifest.Name,
+				Capability: capability,
+				Reason:     "没有插件提供该能力",
+			}
+		}
+
+		if provider == plugin {
+			return &DependencyError{
+				Plugin:     plugin.Manifest.Name,
+				Capability: capability,
+				Reason:     "不能依赖自己提供的能力",
+			}
+		}
+
+		provided, _ := semver.StrictNewVersion(provider.Manifest.Provides[capability])
+		wanted, _ := semver.NewConstraint(constraint)
+		if !wanted.Check(provided) {
+			return &DependencyError{
+				Plugin:     plugin.Manifest.Name,
+				Capability: capability,
+				Reason: fmt.Sprintf(
+					"要求 %s，但 %s 提供的是 %s",
+					constraint,
+					provider.Manifest.Name,
+					provider.Manifest.Provides[capability],
+				),
+			}
+		}
+
+		indegree[plugin]++
+		dependents[provider] = append(dependents[provider], plugin)
+	}
+	return nil
 }

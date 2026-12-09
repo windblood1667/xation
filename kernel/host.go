@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"os"
 	"runtime"
 	"sync"
 )
@@ -12,12 +13,11 @@ type hostService struct {
 	address    string
 	token      string
 	supervisor *Supervisor
-	closed     chan struct{}
 	once       sync.Once
 }
 
 func newHostService(supervisor *Supervisor) (*hostService, error) {
-	listener, address, err := listenPeer("host")
+	listener, address, err := listenLocal("host")
 	if err != nil {
 		return nil, err
 	}
@@ -27,7 +27,6 @@ func newHostService(supervisor *Supervisor) (*hostService, error) {
 		address:    address,
 		token:      newToken(),
 		supervisor: supervisor,
-		closed:     make(chan struct{}),
 	}
 
 	go service.acceptLoop()
@@ -85,10 +84,9 @@ func (h *hostService) handle(conn net.Conn) {
 
 func (h *hostService) Close() {
 	h.once.Do(func() {
-		close(h.closed)
 		_ = h.listener.Close()
 		if runtime.GOOS != "windows" && len(h.address) > 0 {
-			removeFile(h.address)
+			_ = os.Remove(h.address)
 		}
 	})
 }
