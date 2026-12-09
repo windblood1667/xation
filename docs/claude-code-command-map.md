@@ -3,7 +3,7 @@
 来源：本机 `F:\!Softwares\Basic\Claude Code\bin\x86_64\windows\claude.exe`（`claude --version` = 2.1.332）。
 下表从二进制的命令注册表提取，不是照文档抄的；`/help` 实际显示会再按账号、平台、插件和 feature flag 过滤。
 
-对照对象：本仓库当前的 26 个内置斜杠命令，以及内置 `ask` / `agent` / `skill` 工具。
+对照对象：本仓库当前的 31 个内置斜杠命令，以及内置 `ask` / `agent` / `skill` 工具。
 
 状态说明：
 
@@ -22,8 +22,8 @@
 | `/effort` | `/effort` | 已有 |
 | `/permissions` | `/permissions` | 部分：xation 只读规则；Claude 可交互增删 |
 | `/resume` | `/resume` | 已有 |
-| `/clear` | `/sessions`、`/resume` | 部分：能恢复旧会话，没有“开新会话”命令 |
-| `/compact` | 自动压缩 | 部分：超长自动丢消息，没有手动 `/compact` |
+| `/clear` | `/clear` | 已有：旧会话保留在 `/sessions` |
+| `/compact` | `/compact` + 自动压缩 | 已有：手动压缩并替换当前视图 |
 | `/usage`（`cost`/`stats`） | `/cost` | 部分：token 和成本有，套餐限额没有 |
 | `/context` | 状态栏 `ctx` | 部分：只有百分比，没有明细 |
 | `/status` | `/plugins`、`/session`、`/config` | 部分：信息分散，没有统一入口 |
@@ -36,21 +36,22 @@
 | `/memory` | `XATION.md`、`system.md` | 部分：机制有，没有 `/memory` 编辑命令 |
 | `/rewind`（`checkpoint`/`undo`） | `/undo` | 部分：只回退文件写入，不回退对话 |
 | `/skills` | 技能工具 | 部分：模型可按需加载，没有列表命令 |
-| `/init` | 无 | 可补 |
-| `/doctor` | 无 | 可补 |
+| `/init` | `/init` | 已有：生成 `XATION.md` |
+| `/doctor` | `/doctor` | 已有：体检并给出下一步 |
+| `/autocompact` | `/autocompact` | 已有：off / 百分比 / token |
 
 ## 2. 建议补的命令
 
 优先级按“用户每天会用到”和“架构上能直接落”排序。
 
-### P0
+### P0（本轮已做）
 
-| 命令 | 行为 | 为什么值得补 |
+| 命令 | 行为 | 状态 |
 |---|---|---|
-| `/init` | 扫描项目，生成或更新 `XATION.md` | 项目约定已经会被读取，缺的只是生成入口 |
-| `/clear` | 开新会话，旧会话保留在 `/sessions` | 现在只能重启进程或恢复旧会话，缺少“干净的下一轮” |
-| `/compact` | 手动总结当前上下文 | 自动压缩已经存在，缺手动触发和自定义总结指令 |
-| `/doctor` | 用户侧体检：插件、运行时、配置、路径、密钥、hooks | 诊断插件和 `selftest` 已有原料，缺用户可运行的入口 |
+| `/init` | 扫描项目，生成或更新 `XATION.md` | 已做：已有文件不覆盖 |
+| `/clear` | 开新会话，旧会话保留在 `/sessions` | 已做 |
+| `/compact` | 手动压缩当前上下文 | 已做：替换当前视图 |
+| `/doctor` | 用户侧体检：插件、模型、信任、hooks、MCP、会话目录、运行时 | 已做 |
 
 ### P1
 
@@ -106,6 +107,7 @@
 ## 5. 结论
 
 - 日常“能干活”的主干，xation 已经有一半：帮助、会话、恢复、模型、终端、权限、技能、后台任务。
-- 真正值得补的是 **`/init`、`/clear`、`/compact`、`/doctor`**，其次是 `/status`、`/context`、`/version`、`/diff`、`/export`、`/rewind`、`/skills`。
+- 本轮已补 **`/init`、`/clear`、`/compact`、`/doctor`**，并新增 `/autocompact`（off / 上下文百分比 / 绝对 token）。
+- 下一步值得补的是 `/status`、`/context`、`/version`、`/diff`、`/export`、`/rewind`、`/skills`。
 - Claude Code 的大量命令是账号、云、厂商集成和内部调试，不适合进入 xation 内核或基础插件；要么不做，要么由市场里的独立插件承担。
 - 插件和 skills 会动态增加斜杠命令；上面的清单只覆盖内置命令。

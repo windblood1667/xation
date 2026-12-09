@@ -1,7 +1,9 @@
 import readline from 'node:readline'
+import fs from 'node:fs'
+import path from 'node:path'
 
 import { spawn } from 'node:child_process'
-import { serve } from '../../sdk/src/index.ts'
+import { serve, xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import {
   applyEvent,
@@ -45,6 +47,7 @@ import { deletePlan, listPlans, readPlan, savePlan } from './plans.ts'
 import { costOf, formatUsd, pricesFrom } from './cost.ts'
 import { installGit, installLocal, listInstalled, removePlugin } from './marketplace.ts'
 import { createTurnView } from './view.ts'
+import { initProjectMemory } from './init.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 
@@ -281,10 +284,19 @@ async function turn(
     readonly options: readonly string[]
     readonly allowInput: boolean
   }) => void,
+  autocompact: {
+    readonly mode?: string
+    readonly percent?: string
+    readonly tokens?: string
+  } | null,
   signal?: AbortSignal,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
-  const payload = effort === null ? { text } : { text, effort }
+  const payload = {
+    text,
+    ...(effort === null ? {} : { effort }),
+    ...(autocompact === null ? {} : { autocompact }),
+  }
 
   for await (const event of loop.stream('turn', payload, options)) {
     const chunk = event as {
@@ -364,6 +376,30 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
         messages: number
       }
       return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
+    }
+
+    case '/init':
+      return '交互模式用 /init 生成 XATION.md'
+
+    case '/doctor':
+      return '交互模式用 /doctor 体检'
+
+    case '/autocompact':
+      return '交互模式用 /autocompact off | 80% | 120000'
+
+    case '/clear': {
+      const result = (await loop.call('clear', {})) as { id: string }
+      return `已开始新会话 ${result.id}`
+    }
+
+    case '/compact': {
+      const result = (await loop.call('compact', {})) as {
+        dropped: number
+        messages: number
+      }
+      return result.dropped > 0
+        ? `已压缩 ${result.dropped} 条较早消息，当前 ${result.messages} 条`
+        : '没有需要压缩的内容'
     }
 
     case '/provider':
@@ -763,6 +799,17 @@ function runInteractive(): void {
     }, 1000)
 
     try {
+      const stored = (await settings.call('all', {})) as Record<string, string>
+      const autocompactMode = stored['autocompact.mode']
+      const autocompact =
+        autocompactMode === undefined
+          ? null
+          : {
+              mode: autocompactMode,
+              percent: stored['autocompact.percent'] ?? '',
+              tokens: stored['autocompact.tokens'] ?? '',
+            }
+
       await turn(
         text,
         effort,
@@ -794,6 +841,7 @@ function runInteractive(): void {
           lastAnswer = ''
         },
         (ask) => openAsk(ask),
+        autocompact,
         controller.signal,
       )
       set({ type: 'assistant.end', id: answerId })
@@ -1404,6 +1452,122 @@ function runInteractive(): void {
     }
   }
 
+  async function handleAutocompact(arg: string): Promise<void> {
+    const stored = (await settings.call('all', {})) as Record<string, string>
+
+    if (arg.length === 0) {
+      const mode = stored['autocompact.mode']
+      if (mode === 'percent') {
+        set({
+          type: 'system',
+          text: `自动压缩：上下文 ${stored['autocompact.percent'] ?? '80'}%`,
+        })
+      } else if (mode === 'tokens') {
+        set({
+          type: 'system',
+          text: `自动压缩：${stored['autocompact.tokens'] ?? '100000'} token`,
+        })
+      } else if (mode === 'off') {
+        set({ type: 'system', text: '自动压缩：关闭' })
+      } else {
+        set({ type: 'system', text: '自动压缩：默认字符阈值；用 80% 或 120000 覆盖' })
+      }
+      return
+    }
+
+    const normalized = arg.trim().toLowerCase()
+    if (normalized === 'off') {
+      await settings.call('set', { key: 'autocompact.mode', value: 'off' })
+      set({ type: 'system', text: '自动压缩已关闭' })
+      return
+    }
+
+    const percentMatch =
+      /^(\d+)%$/.exec(normalized) ?? /^percent\s+(\d+)$/.exec(normalized)
+    if (percentMatch !== null) {
+      const percent = Number(percentMatch[1])
+      if (!Number.isFinite(percent) || percent <= 0 || percent >= 100) {
+        set({ type: 'system', text: '百分比要在 1 到 99 之间' })
+        return
+      }
+      await settings.call('set', { key: 'autocompact.mode', value: 'percent' })
+      await settings.call('set', { key: 'autocompact.percent', value: String(percent) })
+      set({ type: 'system', text: `自动压缩已设为上下文 ${percent}%` })
+      return
+    }
+
+    const tokenMatch = /^(\d+)$/.exec(normalized) ?? /^tokens?\s+(\d+)$/.exec(normalized)
+    if (tokenMatch !== null) {
+      const tokens = Number(tokenMatch[1])
+      if (!Number.isFinite(tokens) || tokens <= 0) {
+        set({ type: 'system', text: 'token 数要大于 0' })
+        return
+      }
+      await settings.call('set', { key: 'autocompact.mode', value: 'tokens' })
+      await settings.call('set', { key: 'autocompact.tokens', value: String(tokens) })
+      set({ type: 'system', text: `自动压缩已设为 ${tokens} token` })
+      return
+    }
+
+    set({
+      type: 'system',
+      text: '用法：/autocompact off | 80% | 120000（也可写 percent 80 / tokens 120000）',
+    })
+  }
+
+
+  async function doctorReport(): Promise<string[]> {
+    const lines: string[] = []
+    const stored = (await settings.call('all', {})) as Record<string, string>
+
+    try {
+      const plugins = await pluginStatus()
+      const failed = plugins.filter((plugin) => plugin.state !== 'active')
+      lines.push(
+        failed.length === 0
+          ? `✓ 插件：${plugins.length} 个 active`
+          : `✗ 插件：${failed.map((plugin) => `${plugin.name} ${plugin.state}`).join('、')}`,
+      )
+    } catch (error) {
+      lines.push(`✗ 插件状态读不到：${messageOf(error)}`)
+    }
+
+    const baseUrl = process.env['XATION_BASE_URL'] ?? stored['model.baseUrl'] ?? ''
+    const modelName = process.env['XATION_MODEL'] ?? stored['model.model'] ?? ''
+    const apiKey = process.env['XATION_API_KEY'] ?? stored['model.apiKey'] ?? ''
+    if (baseUrl.length > 0 && modelName.length > 0 && apiKey.length > 0) {
+      lines.push(`✓ 模型：${modelName} @ ${baseUrl}`)
+    } else {
+      lines.push('✗ 模型未配置完整。下一步：/provider 或 /connect')
+    }
+    lines.push(
+      stored['model.verified'] === 'true'
+        ? '✓ 模型连接已验证'
+        : '· 模型连接尚未验证。下一步：/connect',
+    )
+
+    lines.push(
+      isTrusted(process.cwd())
+        ? '✓ 当前目录已信任'
+        : '✗ 当前目录未信任。下一步：重启并确认信任',
+    )
+
+    const home = xationHome()
+    const hooks = [path.join(home, 'hooks.json'), path.join(process.cwd(), '.xation', 'hooks.json')]
+    lines.push(
+      hooks.some((file) => fs.existsSync(file)) ? '✓ hooks 配置存在' : '· 没有 hooks 配置',
+    )
+    const mcp = path.join(home, 'mcp.json')
+    lines.push(fs.existsSync(mcp) ? '✓ MCP 配置存在' : '· 没有 MCP 配置')
+
+    const sessions = process.env['XATION_SESSION_DIR'] ?? path.join(home, 'sessions')
+    lines.push(fs.existsSync(sessions) ? `✓ 会话目录：${sessions}` : `· 会话目录尚未创建：${sessions}`)
+
+    const runtime = process.execPath
+    lines.push(fs.existsSync(runtime) ? `✓ 运行时：${runtime}` : `✗ 运行时不存在：${runtime}`)
+    return lines
+  }
+
   async function submit(text: string): Promise<void> {
     if (state.setup !== null && state.setup.phase === 'credentials') {
       advanceSetupField(text)
@@ -1459,6 +1623,75 @@ function runInteractive(): void {
       if (arg.length === 0) await openSessions()
       else if (arg === 'latest') await resumeSession({ latest: true })
       else await resumeSession({ sessionId: arg })
+      return
+    }
+
+    if (text === '/init') {
+      set({
+        type: 'system',
+        text: initProjectMemory(process.env['XATION_WORKSPACE'] ?? process.cwd()),
+      })
+      return
+    }
+
+    if (text === '/clear') {
+      if (active !== null) {
+        set({ type: 'system', text: '正在回答，等这一轮结束再开新会话' })
+        return
+      }
+      const result = (await loop.call('clear', {})) as { id: string }
+      lastAnswer = ''
+      sessionInput = 0
+      sessionOutput = 0
+      set({ type: 'history', messages: [] })
+      set({
+        type: 'usage',
+        inputTokens: 0,
+        outputTokens: 0,
+        contextWindow: 0,
+        sessionTokens: 0,
+      })
+      set({ type: 'status', status: { tokens: 0 } })
+      set({ type: 'system', text: `已开始新会话 ${result.id}` })
+      return
+    }
+
+    if (text === '/compact') {
+      if (active !== null) {
+        set({ type: 'system', text: '正在回答，等这一轮结束再压缩' })
+        return
+      }
+      const result = (await loop.call('compact', {})) as {
+        dropped: number
+        messages: number
+      }
+      const records = (await loop.call('history', {})) as SessionRecord[]
+      set({ type: 'history', messages: historyMessages(records) })
+      set({
+        type: 'usage',
+        inputTokens: 0,
+        outputTokens: 0,
+        contextWindow: 0,
+        sessionTokens: 0,
+      })
+      set({
+        type: 'system',
+        text:
+          result.dropped > 0
+            ? `已压缩 ${result.dropped} 条较早消息，当前 ${result.messages} 条`
+            : '没有需要压缩的内容',
+      })
+      return
+    }
+
+    if (text === '/doctor') {
+      const lines = await doctorReport()
+      set({ type: 'system', text: lines.join('\n') })
+      return
+    }
+
+    if (text === '/autocompact' || text.startsWith('/autocompact ')) {
+      await handleAutocompact(text.slice('/autocompact'.length).trim())
       return
     }
 
@@ -2190,6 +2423,7 @@ async function runPipe(): Promise<void> {
           (ask) => {
             void loop.call('answer', { id: ask.id, value: '（管道模式无法交互提问）' })
           },
+          null,
         )
         process.stdout.write('\n')
         continue

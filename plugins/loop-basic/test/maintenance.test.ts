@@ -1,0 +1,109 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { Client } from '../../../sdk/src/index.ts'
+import type { ModelChunk, ModelRequest } from '../../../contracts/chat-model/types.ts'
+import { createTurn } from '../loop.ts'
+
+function model(): Client {
+  return {
+    async call() {
+      throw new Error('not used')
+    },
+    stream(_method: string, payload?: unknown) {
+      const request = payload as ModelRequest
+      const chunks: ModelChunk[] =
+        request.messages.some((message) => message.role === 'tool')
+          ? [{ type: 'text', text: '工具后的回答' }, { type: 'done', reason: 'stop' }]
+          : [{ type: 'text', text: '回答' }, { type: 'done', reason: 'stop' }]
+      return {
+        async *[Symbol.asyncIterator]() {
+          for (const chunk of chunks) yield chunk
+        },
+      }
+    },
+    close() {},
+  }
+}
+
+function tools(): Client {
+  return {
+    async call(method: string) {
+      if (method === 'list') return []
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function policy(): Client {
+  return {
+    async call() {
+      return { decision: 'allow', reason: 'ok' }
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function session(): Client {
+  return {
+    async call(method: string) {
+      if (method === 'latest' || method === 'load') return null
+      if (method === 'append') return { seq: 0 }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+function events(): Client {
+  return {
+    async call() {
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+}
+
+async function runTurn(loop: ReturnType<typeof createTurn>, text: string): Promise<void> {
+  for await (const _event of loop.turn({ text }, { signal: new AbortController().signal })) {
+    // 只推进生成器
+  }
+}
+
+test('clear: 清空当前对话并换一个新会话 id', async () => {
+  const loop = createTurn(model(), tools(), policy(), session(), events())
+  await runTurn(loop, '你好')
+  const before = await loop.info()
+  assert.ok(before.messages > 0)
+
+  const cleared = loop.clear()
+  assert.notEqual(cleared.id, before.id)
+  assert.equal(loop.history().length, 0)
+  assert.equal((await loop.info()).messages, 0)
+})
+
+test('compact: 手动压缩后返回丢弃数量并保留最近消息', async () => {
+  const loop = createTurn(model(), tools(), policy(), session(), events())
+  for (let index = 0; index < 8; index += 1) {
+    await runTurn(loop, `第 ${index} 条`)
+  }
+
+  const before = loop.history().length
+  const result = loop.compact()
+  assert.ok(result.dropped > 0)
+  assert.ok(result.messages < before)
+  assert.equal(loop.history()[0]?.role, 'system')
+})

@@ -14,13 +14,21 @@ import {
   loadSkills,
   skillToolDescription,
 } from './extensions.ts'
-import { compactMessages, compactionOptions } from './compaction.ts'
+import {
+  autocompactFrom,
+  compactMessages,
+  compactToKeep,
+  compactionOptions,
+  shouldAutocompact,
+} from './compaction.ts'
+import type { AutocompactInput } from './compaction.ts'
 import { loadHooks, runHooks } from './hooks.ts'
 import { buildSystemPrompt, workspaceDir } from './system.ts'
 
 export interface TurnPayload {
   readonly text: string
   readonly effort?: EffortLevel
+  readonly autocompact?: AutocompactInput
 }
 
 interface Verdict {
@@ -95,6 +103,8 @@ export function createTurn(
   let sessionId: string | null = null
   let resumed = false
   let sessionTokens = 0
+  let lastInputTokens = 0
+  let lastContextWindow = 0
 
   async function ensureSession(): Promise<string> {
     if (sessionId !== null) return sessionId
@@ -169,6 +179,27 @@ export function createTurn(
     return { id: await ensureSession(), resumed, messages: transcript.length, tokens: sessionTokens }
   }
 
+  function clear(): { readonly id: string } {
+    transcript.length = 0
+    sessionId = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+    resumed = false
+    sessionTokens = 0
+    lastInputTokens = 0
+    lastContextWindow = 0
+    return { id: sessionId }
+  }
+
+  function compact(): { readonly dropped: number; readonly messages: number } {
+    const result = compactToKeep(transcript, compactionOptions().keepMessages)
+    transcript.length = 0
+    transcript.push(...result.messages)
+    return { dropped: result.dropped, messages: transcript.length }
+  }
+
+  function history(): ChatMessage[] {
+    return [...transcript]
+  }
+
   function answer(input: { readonly id: string; readonly value: string }): { readonly ok: boolean } {
     const resolve = pendingAsks.get(input.id)
     if (resolve === undefined) return { ok: false }
@@ -225,6 +256,8 @@ export function createTurn(
     sessionId = data.id
     resumed = data.records.length > 0
     sessionTokens = 0
+    lastInputTokens = 0
+    lastContextWindow = 0
     return data
   }
 
@@ -308,7 +341,15 @@ export function createTurn(
       if (context.signal.aborted) return
       const calls: ToolCall[] = []
       let answer = ''
-      const compacted = compactMessages(transcript, compactionOptions())
+      const autocompact = autocompactFrom(payload.autocompact)
+      const compacted =
+        autocompact === null
+          ? compactMessages(transcript, compactionOptions())
+          : autocompact.mode === 'off'
+            ? { messages: [...transcript], dropped: 0 }
+            : shouldAutocompact(lastInputTokens, lastContextWindow, autocompact)
+              ? compactToKeep(transcript, autocompact.keepMessages)
+              : { messages: [...transcript], dropped: 0 }
 
       if (compacted.dropped > 0 && !compactNotified) {
         compactNotified = true
@@ -354,6 +395,8 @@ export function createTurn(
 
         if (chunk.type === 'usage') {
           sessionTokens += chunk.inputTokens + chunk.outputTokens
+          lastInputTokens = chunk.inputTokens
+          lastContextWindow = chunk.contextWindow
           yield {
             type: 'usage',
             inputTokens: chunk.inputTokens,
@@ -523,5 +566,5 @@ export function createTurn(
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
   }
 
-  return { turn, info, sessions, resume, answer }
+  return { turn, info, sessions, resume, answer, clear, compact, history }
 }

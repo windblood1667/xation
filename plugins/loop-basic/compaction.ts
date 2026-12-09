@@ -10,6 +10,19 @@ export interface CompactionResult {
   readonly dropped: number
 }
 
+export interface AutocompactInput {
+  readonly mode?: string
+  readonly percent?: string
+  readonly tokens?: string
+}
+
+export interface AutocompactConfig {
+  readonly mode: 'off' | 'percent' | 'tokens'
+  readonly percent: number
+  readonly tokens: number
+  readonly keepMessages: number
+}
+
 function envNumber(name: string, fallback: number): number {
   const parsed = Number(process.env[name] ?? '')
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
@@ -22,16 +35,42 @@ export function compactionOptions(): CompactionOptions {
   }
 }
 
-export function compactMessages(
+export function autocompactFrom(input: AutocompactInput | undefined): AutocompactConfig | null {
+  if (input === undefined) return null
+
+  const mode = input.mode
+  if (mode !== 'off' && mode !== 'percent' && mode !== 'tokens') return null
+
+  const percent = Number(input.percent ?? '')
+  const tokens = Number(input.tokens ?? '')
+
+  return {
+    mode,
+    percent: Number.isFinite(percent) && percent > 0 && percent < 100 ? Math.floor(percent) : 80,
+    tokens: Number.isFinite(tokens) && tokens > 0 ? Math.floor(tokens) : 100_000,
+    keepMessages: envNumber('XATION_COMPACT_KEEP', 12),
+  }
+}
+
+export function shouldAutocompact(
+  inputTokens: number,
+  contextWindow: number,
+  config: AutocompactConfig,
+): boolean {
+  if (config.mode === 'off' || inputTokens <= 0) return false
+  if (config.mode === 'tokens') return inputTokens >= config.tokens
+  return contextWindow > 0 && inputTokens * 100 >= contextWindow * config.percent
+}
+
+export function compactToKeep(
   messages: readonly ChatMessage[],
-  options: CompactionOptions = compactionOptions(),
+  keepMessages: number,
 ): CompactionResult {
-  const chars = messages.reduce((total, message) => total + message.content.length, 0)
-  if (chars <= options.maxChars || messages.length <= options.keepMessages) {
+  if (messages.length <= keepMessages) {
     return { messages: [...messages], dropped: 0 }
   }
 
-  let start = Math.max(0, messages.length - options.keepMessages)
+  let start = Math.max(0, messages.length - keepMessages)
   while (start > 0 && messages[start]?.role !== 'user') start -= 1
 
   if (messages[start]?.role !== 'user' || start === 0) {
@@ -48,4 +87,16 @@ export function compactMessages(
     ],
     dropped: start,
   }
+}
+
+export function compactMessages(
+  messages: readonly ChatMessage[],
+  options: CompactionOptions = compactionOptions(),
+): CompactionResult {
+  const chars = messages.reduce((total, message) => total + message.content.length, 0)
+  if (chars <= options.maxChars) {
+    return { messages: [...messages], dropped: 0 }
+  }
+
+  return compactToKeep(messages, options.keepMessages)
 }
