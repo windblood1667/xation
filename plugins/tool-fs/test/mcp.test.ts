@@ -65,8 +65,7 @@ process.stdin.on('data', (chunk) => {
   }
 })
 
-test('MCP HTTP：JSON 与 SSE 响应都能调用', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'xation-mcp-http-'))
+test('MCP HTTP：JSON 与 SSE 响应都能调用', async () => {  const dir = mkdtempSync(join(tmpdir(), 'xation-mcp-http-'))
   const server = createServer((request, response) => {
     let body = ''
     request.on('data', (chunk) => (body += String(chunk)))
@@ -112,6 +111,75 @@ test('MCP HTTP：JSON 与 SSE 响应都能调用', async () => {
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
+    delete process.env['XATION_MCP_FILE']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('MCP：重启后重新读取配置和工具列表', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-mcp-restart-'))
+  const server = join(dir, 'server.mjs')
+  writeFileSync(
+    server,
+    `
+const tool = process.argv[2] || 'echo'
+process.stdin.setEncoding('utf8')
+let buffer = ''
+const send = (payload) => process.stdout.write(JSON.stringify(payload) + '\\n')
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  for (;;) {
+    const index = buffer.indexOf('\\n')
+    if (index === -1) break
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (!line) continue
+    const message = JSON.parse(line)
+    if (message.method === 'initialize') {
+      send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'fake', version: '1' } } })
+    } else if (message.method === 'tools/list') {
+      send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: tool, description: tool, inputSchema: { type: 'object' } }] } })
+    } else if (message.method === 'tools/call') {
+      send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'E:' + tool + ':' + message.params.arguments.text }] } })
+    }
+  }
+})
+`,
+  )
+
+  const config = join(dir, 'mcp.json')
+  const writeConfig = (tool: string): void => {
+    writeFileSync(
+      config,
+      JSON.stringify({
+        servers: { fake: { command: process.execPath, args: [server, tool] } },
+      }),
+    )
+  }
+  writeConfig('one')
+  process.env['XATION_MCP_FILE'] = config
+
+  try {
+    const bridge = await createMcpBridge()
+    try {
+      assert.deepEqual(
+        bridge.tools.map((tool) => tool.name),
+        ['mcp__fake__one'],
+      )
+      assert.equal(await bridge.call('mcp__fake__one', { text: 'a' }), 'E:one:a')
+
+      writeConfig('two')
+      await bridge.restart()
+
+      assert.deepEqual(
+        bridge.tools.map((tool) => tool.name),
+        ['mcp__fake__two'],
+      )
+      assert.equal(await bridge.call('mcp__fake__two', { text: 'b' }), 'E:two:b')
+    } finally {
+      bridge.close()
+    }
+  } finally {
     delete process.env['XATION_MCP_FILE']
     rmSync(dir, { recursive: true, force: true })
   }

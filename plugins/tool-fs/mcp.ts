@@ -256,6 +256,7 @@ class Server {
 export interface McpBridge {
   readonly tools: readonly ToolDescriptor[]
   call(name: string, args: Record<string, unknown>): Promise<string>
+  restart(): Promise<void>
   close(): void
 }
 
@@ -277,25 +278,34 @@ function loadServers(): Record<string, ServerConfig> {
 
 export async function createMcpBridge(): Promise<McpBridge> {
   const servers: Server[] = []
+  const tools: ToolDescriptor[] = []
 
-  await Promise.all(
-    Object.entries(loadServers()).map(async ([name, config]) => {
-      const command = config.command
-      const url = config.url
-      const hasCommand = typeof command === 'string' && command.length > 0
-      const hasUrl = typeof url === 'string' && url.length > 0
-      if (!hasCommand && !hasUrl) return
-      const server = new Server(name, config)
-      try {
-        await server.start()
-        servers.push(server)
-      } catch {
-        server.close()
-      }
-    }),
-  )
+  async function startAll(): Promise<void> {
+    await Promise.all(
+      Object.entries(loadServers()).map(async ([name, config]) => {
+        const command = config.command
+        const url = config.url
+        const hasCommand = typeof command === 'string' && command.length > 0
+        const hasUrl = typeof url === 'string' && url.length > 0
+        if (!hasCommand && !hasUrl) return
+        const server = new Server(name, config)
+        try {
+          await server.start()
+          servers.push(server)
+        } catch {
+          server.close()
+        }
+      }),
+    )
+  }
 
-  const tools = servers.flatMap((server) => server.descriptors())
+  function rebuildTools(): void {
+    tools.length = 0
+    tools.push(...servers.flatMap((server) => server.descriptors()))
+  }
+
+  await startAll()
+  rebuildTools()
 
   return {
     tools,
@@ -313,6 +323,13 @@ export async function createMcpBridge(): Promise<McpBridge> {
         throw new Error(`没有这个 MCP 工具：${name}。下一步：向 list 查询可用工具`)
       }
       return server.call(toolName, args)
+    },
+    async restart() {
+      for (const server of servers) server.close()
+      servers.length = 0
+      tools.length = 0
+      await startAll()
+      rebuildTools()
     },
     close() {
       for (const server of servers) server.close()

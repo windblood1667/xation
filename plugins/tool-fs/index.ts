@@ -25,6 +25,7 @@ await serve({
       const result = tools.setWorkspace(target)
       process.chdir(result.workspace)
       process.env['XATION_WORKSPACE'] = result.workspace
+      await mcp.restart()
       await lsp.restart(result.workspace)
       return result
     },
