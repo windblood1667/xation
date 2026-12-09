@@ -54,7 +54,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/init` —— 扫描项目并生成 `XATION.md`；已存在时不覆盖
 - `/clear` —— 开始新会话，旧会话保留在 `/sessions`
 - `/compact` —— 手动压缩当前上下文：让模型把较早对话总结成摘要，替换当前视图；摘要失败时降级为丢弃并说明
-- `/recap` —— 让模型生成一段当前会话回顾
+- `/recap` —— 让模型生成一段当前会话回顾，并持久化到 `~/.xation/recaps/`；恢复会话时显示已保存的回顾，不重复生成
+- 自动回顾默认开启：一轮回答结束、用户 5 分钟没有发消息后，模型生成回顾并作为灰色系统消息保存；`XATION_RECAP_IDLE_MS` 可改等待时间，`/settings` 可关闭
 - `/doctor` —— 体检插件、模型、信任、hooks、MCP、会话目录和运行时，并给出下一步
 - `/autocompact off|80%|120000` —— 设置自动压缩：关闭、按上下文百分比或按绝对 token 数
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问

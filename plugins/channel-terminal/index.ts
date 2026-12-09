@@ -48,6 +48,7 @@ import { costOf, formatUsd, pricesFrom } from './cost.ts'
 import { installGit, installLocal, listInstalled, removePlugin } from './marketplace.ts'
 import { createTurnView } from './view.ts'
 import { initProjectMemory } from './init.ts'
+import { loadRecap, saveRecap } from './recap.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 
@@ -407,7 +408,15 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
     case '/recap': {
       const recap = (await loop.call('recap', {})) as string | null
-      return recap === null ? '还没有可回顾的内容' : `回顾：${recap}`
+      if (recap === null) return '还没有可回顾的内容'
+      const info = (await loop.call('sessionInfo', {})) as {
+        id?: string
+        messages?: number
+      }
+      if ((info.id ?? '').length > 0) {
+        saveRecap(xationHome(), info.id ?? '', info.messages ?? 0, recap)
+      }
+      return `回顾：${recap}`
     }
 
     case '/provider':
@@ -688,6 +697,7 @@ function runInteractive(): void {
   let askIndex = 0
   let askPreviousMode: 'inline' | 'fullscreen' = 'fullscreen'
   let localAskResolve: ((value: string | null) => void) | null = null
+  let recapTimer: ReturnType<typeof setTimeout> | null = null
 
   let retryText: string | null = null
   let setupPresets: Preset[] = []
@@ -764,6 +774,7 @@ function runInteractive(): void {
   }
 
   function shutdown(): never {
+    cancelIdleRecap()
     renderer.close()
     runtime.close()
     process.exit(0)
@@ -870,6 +881,7 @@ function runInteractive(): void {
       active = null
       set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
       set({ type: 'busy', busy: false })
+      if (state.setup === null && !failed) scheduleIdleRecap()
       if (tuiConfig.notify === 'on') process.stdout.write('\x07')
       if (!failed)
         set({
@@ -1190,26 +1202,66 @@ function runInteractive(): void {
     }
   }
 
-  async function maybeAutoRecap(messageCount: number): Promise<void> {
-    if (messageCount <= 0) return
+  function cancelIdleRecap(): void {
+    if (recapTimer !== null) {
+      clearTimeout(recapTimer)
+      recapTimer = null
+    }
+  }
+
+  function recapDelay(): number {
+    const parsed = Number(process.env['XATION_RECAP_IDLE_MS'] ?? '')
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 300_000
+  }
+
+  function showStoredRecap(sessionId: string): void {
+    const recap = loadRecap(xationHome(), sessionId)
+    if (recap === null) return
+    const when = recap.at > 0 ? new Date(recap.at).toLocaleString() : ''
+    set({
+      type: 'system',
+      text: when.length > 0 ? `回顾（${when}）：${recap.text}` : `回顾：${recap.text}`,
+    })
+  }
+
+  async function runIdleRecap(): Promise<void> {
+    recapTimer = null
 
     try {
       const stored = (await settings.call('all', {})) as Record<string, string>
       if ((stored['recap.enabled'] ?? 'on') === 'off') return
+      if (active !== null) return
 
-      set({ type: 'busy', busy: true })
-      set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
-      const recap = (await loop.call('recap', {})) as string | null
-      set({
-        type: 'system',
-        text: recap === null ? '自动回顾失败，可以手动 /recap' : `回顾：${recap}`,
-      })
+      const before = (await loop.call('sessionInfo', {})) as {
+        id?: string
+        messages?: number
+      }
+      const id = before.id ?? ''
+      const messages = before.messages ?? 0
+      if (id.length === 0 || messages <= 0) return
+
+      const text = (await loop.call('recap', {})) as string | null
+      if (text === null || active !== null) return
+
+      const after = (await loop.call('sessionInfo', {})) as {
+        id?: string
+        messages?: number
+      }
+      if ((after.id ?? '') !== id || (after.messages ?? 0) !== messages) return
+
+      saveRecap(xationHome(), id, messages, text)
+      set({ type: 'system', text: `回顾：${text}` })
     } catch (error) {
       set({ type: 'system', text: `自动回顾失败：${messageOf(error)}` })
-    } finally {
-      set({ type: 'busy', busy: false })
-      set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
     }
+  }
+
+  function scheduleIdleRecap(): void {
+    cancelIdleRecap()
+    recapTimer = setTimeout(() => {
+      void runIdleRecap()
+    }, recapDelay())
+    recapTimer.unref()
   }
 
   async function resumeSession(input: {
@@ -1235,7 +1287,7 @@ function runInteractive(): void {
         sessionTokens: 0,
       })
       set({ type: 'system', text: `已恢复会话 ${data.id}` })
-      await maybeAutoRecap(data.records.length)
+      showStoredRecap(data.id)
     } catch (error) {
       set({ type: 'system', text: `恢复失败：${messageOf(error)}` })
     }
@@ -1643,6 +1695,7 @@ function runInteractive(): void {
   }
 
   async function submit(text: string): Promise<void> {
+    cancelIdleRecap()
     if (state.setup !== null && state.setup.phase === 'credentials') {
       advanceSetupField(text)
       return
@@ -1766,11 +1819,23 @@ function runInteractive(): void {
         set({ type: 'system', text: '正在回答，等这一轮结束再回顾' })
         return
       }
-      const recap = (await loop.call('recap', {})) as string | null
-      set({
-        type: 'system',
-        text: recap === null ? '还没有可回顾的内容' : `回顾：${recap}`,
-      })
+      try {
+        const recap = (await loop.call('recap', {})) as string | null
+        if (recap === null) {
+          set({ type: 'system', text: '还没有可回顾的内容' })
+          return
+        }
+        const info = (await loop.call('sessionInfo', {})) as {
+          id?: string
+          messages?: number
+        }
+        if ((info.id ?? '').length > 0) {
+          saveRecap(xationHome(), info.id ?? '', info.messages ?? 0, recap)
+        }
+        set({ type: 'system', text: `回顾：${recap}` })
+      } catch (error) {
+        set({ type: 'system', text: `回顾失败：${messageOf(error)}` })
+      }
       return
     }
 
@@ -2426,8 +2491,13 @@ function runInteractive(): void {
 
     if ((process.env['XATION_RESUME'] ?? '').length > 0) {
       try {
-        const info = (await loop.call('sessionInfo', {})) as { messages?: number }
-        await maybeAutoRecap(info.messages ?? 0)
+        const info = (await loop.call('sessionInfo', {})) as {
+          id?: string
+          messages?: number
+        }
+        if ((info.messages ?? 0) > 0 && (info.id ?? '').length > 0) {
+          showStoredRecap(info.id ?? '')
+        }
       } catch {
         // 启动时续接失败不阻塞界面；用户仍可以用 /sessions 或 /resume
       }
