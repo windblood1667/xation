@@ -49,6 +49,7 @@ import { installGit, installLocal, listInstalled, removePlugin } from './marketp
 import { createTurnView } from './view.ts'
 import { initProjectMemory } from './init.ts'
 import { loadRecap, saveRecap } from './recap.ts'
+import { requestRecap } from './recap-model.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 
@@ -91,6 +92,10 @@ interface SessionRecords {
 type SettingKey =
   | 'notify'
   | 'recap.enabled'
+  | 'recap.provider'
+  | 'recap.baseUrl'
+  | 'recap.model'
+  | 'recap.apiKey'
   | 'approver.provider'
   | 'approver.baseUrl'
   | 'approver.model'
@@ -339,6 +344,24 @@ async function turn(
   }
 }
 
+async function generateRecapText(): Promise<string | null> {
+  const stored = (await settings.call('all', {})) as Record<string, string>
+  if ((stored['recap.provider'] ?? 'current') !== 'endpoint') {
+    return (await loop.call('recap', {})) as string | null
+  }
+
+  const records = (await loop.call('history', {})) as SessionRecord[]
+  if (records.length === 0) return null
+  return requestRecap(
+    {
+      baseUrl: stored['recap.baseUrl'] ?? '',
+      model: stored['recap.model'] ?? '',
+      apiKey: stored['recap.apiKey'] ?? '',
+    },
+    records,
+  )
+}
+
 async function executeCommand(text: string, ask: Ask): Promise<string | null> {
   if (!text.startsWith('/')) return null
 
@@ -407,7 +430,7 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
     }
 
     case '/recap': {
-      const recap = (await loop.call('recap', {})) as string | null
+      const recap = await generateRecapText()
       if (recap === null) return '还没有可回顾的内容'
       const info = (await loop.call('sessionInfo', {})) as {
         id?: string
@@ -1052,10 +1075,24 @@ function runInteractive(): void {
   }
 
   function settingItems(): SettingItem[] {
+    const recapProvider = settingsValues['recap.provider'] ?? 'current'
     const provider = settingsValues['approver.provider'] ?? 'current'
     return [
       { key: 'notify', label: '响铃', kind: 'boolean' },
       { key: 'recap.enabled', label: '自动回顾', kind: 'boolean' },
+      {
+        key: 'recap.provider',
+        label: '回顾模型',
+        kind: 'choice',
+        values: ['current', 'endpoint'],
+      },
+      ...(recapProvider === 'endpoint'
+        ? [
+            { key: 'recap.baseUrl' as const, label: '回顾地址', kind: 'text' as const },
+            { key: 'recap.model' as const, label: '回顾模型名', kind: 'text' as const },
+            { key: 'recap.apiKey' as const, label: '回顾密钥', kind: 'secret' as const },
+          ]
+        : []),
       {
         key: 'approver.provider',
         label: '审批器',
@@ -1075,6 +1112,7 @@ function runInteractive(): void {
   function settingValue(item: SettingItem): string {
     if (item.key === 'notify') return tuiConfig.notify
     if (item.key === 'recap.enabled') return settingsValues['recap.enabled'] ?? 'on'
+    if (item.key === 'recap.provider') return settingsValues['recap.provider'] ?? 'current'
     if (item.key === 'approver.provider') {
       return settingsValues['approver.provider'] ?? 'current'
     }
@@ -1240,7 +1278,7 @@ function runInteractive(): void {
       const messages = before.messages ?? 0
       if (id.length === 0 || messages <= 0) return
 
-      const text = (await loop.call('recap', {})) as string | null
+      const text = await generateRecapText()
       if (text === null || active !== null) return
 
       const after = (await loop.call('sessionInfo', {})) as {
@@ -1674,6 +1712,19 @@ function runInteractive(): void {
     const sessions = process.env['XATION_SESSION_DIR'] ?? path.join(home, 'sessions')
     lines.push(fs.existsSync(sessions) ? `✓ 会话目录：${sessions}` : `· 会话目录尚未创建：${sessions}`)
 
+    const recapProvider = stored['recap.provider'] ?? 'current'
+    if (recapProvider === 'endpoint') {
+      const recapBase = stored['recap.baseUrl'] ?? ''
+      const recapModel = stored['recap.model'] ?? ''
+      lines.push(
+        recapBase.length > 0 && recapModel.length > 0
+          ? `✓ 回顾模型：${recapModel} @ ${recapBase}`
+          : '✗ 回顾模型：endpoint 未配置完整。下一步：/settings',
+      )
+    } else {
+      lines.push('✓ 回顾模型：当前模型')
+    }
+
     const autoMode = stored['autocompact.mode'] ?? 'percent'
     if (autoMode === 'off') {
       lines.push('· 自动压缩：关闭')
@@ -1820,7 +1871,7 @@ function runInteractive(): void {
         return
       }
       try {
-        const recap = (await loop.call('recap', {})) as string | null
+        const recap = await generateRecapText()
         if (recap === null) {
           set({ type: 'system', text: '还没有可回顾的内容' })
           return

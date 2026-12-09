@@ -56,6 +56,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/compact` —— 手动压缩当前上下文：让模型把较早对话总结成摘要，替换当前视图；摘要失败时降级为丢弃并说明
 - `/recap` —— 让模型生成一段当前会话回顾，并持久化到 `~/.xation/recaps/`；恢复会话时显示已保存的回顾，不重复生成
 - 自动回顾默认开启：一轮回答结束、用户 5 分钟没有发消息后，模型生成回顾并作为灰色系统消息保存；`XATION_RECAP_IDLE_MS` 可改等待时间，`/settings` 可关闭
+- 回顾模型：`/settings` 的“回顾模型”可选 `current`（跟随当前模型）或 `endpoint`（任意 OpenAI 兼容端点，填地址、模型名、密钥）。本地端点可以把回顾成本降到零，不影响主模型
 - `/doctor` —— 体检插件、模型、信任、hooks、MCP、会话目录和运行时，并给出下一步
 - `/autocompact off|80%|120000` —— 设置自动压缩：关闭、按上下文百分比或按绝对 token 数
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
@@ -65,7 +66,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/sessions` —— 列出保存的会话，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
-- `/settings` —— 打开行为设置：响铃、自动回顾、审批器及其端点；←→ 切换，Enter 编辑/切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
+- `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点；←→ 切换，Enter 编辑/切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
 - `/provider` —— 从 `providers.json` 选择模型提供商；选中后设置地址和模型
 - `/connect` —— 用内联输入框填写地址、密钥、模型，保存并测试连接
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
