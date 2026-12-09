@@ -6,7 +6,8 @@ export interface CommandInfo {
 export const COMMANDS: readonly CommandInfo[] = [
   { name: '/help', description: '显示命令' },
   { name: '/mode', description: '切换权限模式' },
-  { name: '/approver', description: '切换自动审批器' },
+  { name: '/provider', description: '选择模型提供商' },
+  { name: '/connect', description: '配置模型连接并测试' },
   { name: '/settings', description: '打开设置' },
   { name: '/setup', description: '重新配置模型' },
   { name: '/tui', description: '切换 fullscreen / classic' },

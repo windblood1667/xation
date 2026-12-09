@@ -773,6 +773,7 @@ test('ask: 选项后带可输入行，并返回点击热区', () => {
       question: '选哪个？',
       options: ['A', 'B'],
       allowInput: true,
+      secret: false,
       value: '',
       cursor: 0,
       index: 2,

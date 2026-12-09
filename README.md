@@ -58,7 +58,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/sessions` —— 列出保存的会话，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
-- `/settings` —— 打开行为设置（目前是响铃开关），←→ 或 Enter 切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
+- `/settings` —— 打开行为设置：响铃、审批器及其端点；←→ 切换，Enter 编辑/切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
+- `/provider` —— 从 `providers.json` 选择模型提供商；选中后设置地址和模型
+- `/connect` —— 用内联输入框填写地址、密钥、模型，保存并测试连接
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
 - `/config` —— 打开设置页，和 `/settings` 相同
 - `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮，点击即回到底部；新内容会显示在按钮上。
@@ -90,7 +92,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退；`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
-- **自动审批器**：Shift+Tab 的 auto 模式不再无条件放行，而是把工具名、参数、工作目录交给审批器。`/approver current|endpoint|allow-all|ask` 切换：`current` 跟随当前模型，`endpoint` 读 `approver.baseUrl` / `approver.model` / `approver.apiKey`。审批器出错或回答不明确时转人工确认。
+- **自动审批器**：Shift+Tab 的 auto 模式不再无条件放行，而是把工具名、参数、工作目录交给审批器。在 `/settings` 里切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。审批器出错或回答不明确时转人工确认。
 - **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
 - **MCP**：`~/.xation/mcp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。

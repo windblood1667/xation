@@ -20,6 +20,7 @@ export interface ViewAsk {
   readonly question: string
   readonly options: readonly string[]
   readonly allowInput: boolean
+  readonly secret: boolean
   readonly value: string
   readonly cursor: number
   readonly index: number

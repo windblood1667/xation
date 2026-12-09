@@ -84,6 +84,20 @@ interface SessionRecords {
   readonly records: readonly SessionRecord[]
 }
 
+type SettingKey =
+  | 'notify'
+  | 'approver.provider'
+  | 'approver.baseUrl'
+  | 'approver.model'
+  | 'approver.apiKey'
+
+interface SettingItem {
+  readonly key: SettingKey
+  readonly label: string
+  readonly kind: 'boolean' | 'choice' | 'text' | 'secret'
+  readonly values?: readonly string[]
+}
+
 interface PluginStatus {
   readonly name: string
   readonly version: string
@@ -321,19 +335,6 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
     case '/help':
       return ['命令（Tab 补全）：', ...COMMANDS.map((entry) => `  ${entry.name}  ${entry.description}`)].join('\n')
 
-    case '/approver': {
-      const allowed = ['current', 'endpoint', 'allow-all', 'ask']
-      if (rest.length === 0) {
-        const current = await settings.call('get', { key: 'approver.provider' })
-        return `自动审批器：${String(current ?? 'current')}。可选 ${allowed.join(' / ')}`
-      }
-      if (!allowed.includes(rest)) {
-        return `未知审批器：${rest}。下一步：${allowed.join(' / ')}`
-      }
-      await settings.call('set', { key: 'approver.provider', value: rest })
-      return `自动审批器已切到 ${rest}`
-    }
-
     case '/mode': {
       if (rest.length === 0) return `当前模式：${mode}`
       try {
@@ -364,6 +365,12 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       }
       return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录）`
     }
+
+    case '/provider':
+      return '交互模式用 /provider 选择提供商；管道模式请直接设置 XATION_BASE_URL / XATION_MODEL'
+
+    case '/connect':
+      return '交互模式用 /connect 输入地址、密钥和模型；管道模式请设置 XATION_BASE_URL / XATION_API_KEY / XATION_MODEL'
 
     case '/sessions': {
       const list = (await loop.call('sessions', {})) as SessionSummary[]
@@ -619,18 +626,24 @@ function runInteractive(): void {
   let modalClose = false
   let settingsOpen = false
   let settingsIndex = 0
+  let settingsValues: Record<string, string> = {}
   let sessionsOpen = false
   let sessionIndex = 0
   let sessionChoices: SessionSummary[] = []
+  let providerOpen = false
+  let providerIndex = 0
+  let providerPresets: Preset[] = []
   let askData: {
     readonly id: string
     readonly question: string
     readonly options: readonly string[]
     readonly allowInput: boolean
+    readonly secret: boolean
   } | null = null
   let askEditor = createEditor()
   let askIndex = 0
   let askPreviousMode: 'inline' | 'fullscreen' = 'fullscreen'
+  let localAskResolve: ((value: string | null) => void) | null = null
 
   let retryText: string | null = null
   let setupPresets: Preset[] = []
@@ -970,16 +983,48 @@ function runInteractive(): void {
     }
   }
 
-  const SETTINGS_ITEMS: ReadonlyArray<{ readonly key: keyof TuiConfig; readonly label: string }> = [
-    { key: 'notify', label: '响铃' },
-  ]
+  function settingItems(): SettingItem[] {
+    const provider = settingsValues['approver.provider'] ?? 'current'
+    return [
+      { key: 'notify', label: '响铃', kind: 'boolean' },
+      {
+        key: 'approver.provider',
+        label: '审批器',
+        kind: 'choice',
+        values: ['current', 'endpoint', 'allow-all', 'ask'],
+      },
+      ...(provider === 'endpoint'
+        ? [
+            { key: 'approver.baseUrl' as const, label: '审批器地址', kind: 'text' as const },
+            { key: 'approver.model' as const, label: '审批器模型', kind: 'text' as const },
+            { key: 'approver.apiKey' as const, label: '审批器密钥', kind: 'secret' as const },
+          ]
+        : []),
+    ]
+  }
+
+  function settingValue(item: SettingItem): string {
+    if (item.key === 'notify') return tuiConfig.notify
+    if (item.key === 'approver.provider') {
+      return settingsValues['approver.provider'] ?? 'current'
+    }
+    return settingsValues[item.key] ?? ''
+  }
+
+  function settingDisplay(item: SettingItem): string {
+    const value = settingValue(item)
+    if (item.kind === 'secret') return value.length > 0 ? '（已设置）' : '（空）'
+    return value.length > 0 ? value : '（空）'
+  }
 
   function settingsModal(): void {
+    const items = settingItems()
+    settingsIndex = clampSelect(settingsIndex, items.length)
     const theme = createTheme(colorEnabled(), colors())
     const rows = selectRows(
       {
-        options: SETTINGS_ITEMS.map((item) => ({
-          label: `${item.label.padEnd(6, ' ')} ${String(tuiConfig[item.key])}`,
+        options: items.map((item) => ({
+          label: `${item.label.padEnd(8, ' ')} ${settingDisplay(item)}`,
         })),
         index: settingsIndex,
       },
@@ -989,14 +1034,27 @@ function runInteractive(): void {
       ...rows.map((row) => row.text),
       '',
       '外观、主题与自定义文案请编辑 ~/.xation/tui.json',
-      '←→ 切换开关 · ↑↓ 选择 · Enter 切换 · Esc 关闭 · 可用鼠标',
+      '←→ 切换 · Enter 编辑/切换 · ↑↓ 选择 · Esc 关闭 · 可用鼠标',
     ]
     set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
-      modal: { title: '设置', lines, selectCount: SETTINGS_ITEMS.length },
+      modal: { title: '设置', lines, selectCount: items.length },
     })
     settingsOpen = true
+  }
+
+  async function openSettings(startIndex = 0): Promise<void> {
+    try {
+      settingsValues = (await settings.call('all', {})) as Record<string, string>
+    } catch (error) {
+      settingsValues = {}
+      set({ type: 'system', text: `读取设置失败：${messageOf(error)}` })
+    }
+    providerOpen = false
+    sessionsOpen = false
+    settingsIndex = startIndex
+    settingsModal()
   }
 
   function closeSettings(): void {
@@ -1124,6 +1182,125 @@ function runInteractive(): void {
     if (key.type === 'enter') chooseSession(sessionIndex)
   }
 
+  function providerModal(): void {
+    const theme = createTheme(colorEnabled(), colors())
+    const rows = selectRows(
+      {
+        options: providerPresets.map((preset) => ({
+          label: preset.label,
+          description: preset.baseUrl.length > 0 ? `${preset.baseUrl}  ${preset.model}` : '',
+        })),
+        index: providerIndex,
+      },
+      theme,
+    )
+    const lines = [
+      ...rows.map((row) => row.text),
+      '',
+      '↑↓ 选择 · Enter 选择 · Esc 关闭 · 可用鼠标',
+    ]
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: { title: '提供商', lines, selectCount: providerPresets.length },
+    })
+    providerOpen = true
+  }
+
+  async function openProviderPicker(): Promise<void> {
+    try {
+      const presets = (await setup.call('presets', {})) as Preset[]
+      providerPresets =
+        Array.isArray(presets) && presets.length > 0
+          ? presets
+          : [{ id: 'custom', label: '自定义', baseUrl: '', model: '' }]
+      providerIndex = 0
+      settingsOpen = false
+      sessionsOpen = false
+      providerModal()
+    } catch (error) {
+      set({ type: 'system', text: `读取提供商失败：${messageOf(error)}` })
+    }
+  }
+
+  async function applyProvider(preset: Preset): Promise<void> {
+    try {
+      await settings.call('set', { key: 'model.baseUrl', value: preset.baseUrl })
+      await settings.call('set', { key: 'model.model', value: preset.model })
+      await settings.call('set', { key: 'model.verified', value: 'false' })
+      modelName = preset.model
+      set({ type: 'status', status: { model: modelName } })
+      set({
+        type: 'system',
+        text: `已选择提供商 ${preset.label}。下一步：/connect 设置密钥并测试连接`,
+      })
+    } catch (error) {
+      set({ type: 'system', text: `保存提供商失败：${messageOf(error)}` })
+    }
+  }
+
+  async function connectFlow(initial?: {
+    readonly baseUrl?: string
+    readonly model?: string
+  }): Promise<void> {
+    const stored = (await settings.call('all', {})) as Record<string, string>
+    const baseUrl = await promptText(
+      'API 地址',
+      initial?.baseUrl ?? stored['model.baseUrl'] ?? '',
+    )
+    if (baseUrl === null) return
+
+    const apiKey = await promptText('API 密钥', stored['model.apiKey'] ?? '', true)
+    if (apiKey === null) return
+
+    const modelValue = await promptText(
+      '模型名',
+      initial?.model ?? stored['model.model'] ?? '',
+    )
+    if (modelValue === null) return
+
+    try {
+      await settings.call('set', { key: 'model.baseUrl', value: baseUrl.trim() })
+      await settings.call('set', { key: 'model.apiKey', value: apiKey.trim() })
+      await settings.call('set', { key: 'model.model', value: modelValue.trim() })
+      modelName = modelValue.trim()
+      set({ type: 'status', status: { model: modelName } })
+      await testConnection(model)
+      await settings.call('set', { key: 'model.verified', value: 'true' })
+      prices = pricesFrom(process.env, (await settings.call('all', {})) as Record<string, string>)
+      set({ type: 'system', text: '连接成功，模型配置已保存' })
+    } catch (error) {
+      await settings.call('set', { key: 'model.verified', value: 'false' }).catch(() => undefined)
+      set({ type: 'system', text: `连接失败：${messageOf(error)}` })
+    }
+  }
+
+  function chooseProvider(index: number): void {
+    const preset = providerPresets[clampSelect(index, providerPresets.length)]
+    if (preset === undefined) return
+    providerOpen = false
+    set({ type: 'modal', modal: null })
+    if (preset.id === 'custom' || preset.baseUrl.length === 0) {
+      void connectFlow({ baseUrl: preset.baseUrl, model: preset.model })
+      return
+    }
+    void applyProvider(preset)
+  }
+
+  function handleProviderKey(key: Key): void {
+    if (key.type === 'escape') {
+      providerOpen = false
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'down') {
+      providerIndex = moveSelect(providerIndex, key.type === 'up' ? -1 : 1, providerPresets.length)
+      providerModal()
+      return
+    }
+    if (key.type === 'enter') chooseProvider(providerIndex)
+  }
+
   function saveSetting(patch: Partial<TuiConfig>): void {
     try {
       applyTuiConfig(patch)
@@ -1132,14 +1309,51 @@ function runInteractive(): void {
     }
   }
 
-  function activateSetting(): void {
-    const item = SETTINGS_ITEMS[settingsIndex]
-    if (item === undefined) return
+  async function saveStored(key: string, value: string): Promise<void> {
+    try {
+      await settings.call('set', { key, value })
+      settingsValues[key] = value
+    } catch (error) {
+      set({ type: 'system', text: `保存设置失败：${messageOf(error)}` })
+    }
+  }
 
-    if (item.key === 'notify') {
+  async function cycleSetting(item: SettingItem, delta: number): Promise<void> {
+    if (item.kind === 'boolean') {
       saveSetting({ notify: tuiConfig.notify === 'on' ? 'off' : 'on' })
       settingsModal()
+      return
     }
+
+    if (item.kind === 'choice') {
+      const values = item.values ?? []
+      if (values.length === 0) return
+      const current = values.indexOf(settingValue(item))
+      const next = values[(current + delta + values.length) % values.length] ?? values[0] ?? ''
+      await saveStored(item.key, next)
+      settingsModal()
+    }
+  }
+
+  async function activateSetting(): Promise<void> {
+    const item = settingItems()[settingsIndex]
+    if (item === undefined) return
+
+    if (item.kind === 'boolean' || item.kind === 'choice') {
+      await cycleSetting(item, 1)
+      return
+    }
+
+    const restore = settingsIndex
+    settingsOpen = false
+    set({ type: 'modal', modal: null })
+    const value = await promptText(item.label, settingValue(item), item.kind === 'secret')
+    if (value === null) {
+      await openSettings(restore)
+      return
+    }
+    await saveStored(item.key, value.trim())
+    await openSettings(restore)
   }
 
   function handleSettingsKey(key: Key): void {
@@ -1148,21 +1362,23 @@ function runInteractive(): void {
       return
     }
 
+    const items = settingItems()
     if (key.type === 'up') {
-      settingsIndex = Math.max(0, settingsIndex - 1)
+      settingsIndex = clampSelect(settingsIndex - 1, items.length)
       settingsModal()
       return
     }
 
     if (key.type === 'down') {
-      settingsIndex = Math.min(SETTINGS_ITEMS.length - 1, settingsIndex + 1)
+      settingsIndex = clampSelect(settingsIndex + 1, items.length)
       settingsModal()
       return
     }
 
-    if (key.type === 'left' || key.type === 'right' || key.type === 'enter') {
-      activateSetting()
-    }
+    const item = items[settingsIndex]
+    if (item === undefined) return
+    if (key.type === 'left') void cycleSetting(item, -1)
+    if (key.type === 'right' || key.type === 'enter') void activateSetting()
   }
 
   async function cycleMode(): Promise<void> {
@@ -1228,13 +1444,8 @@ function runInteractive(): void {
       return
     }
 
-    if (text === '/config') {
-      settingsModal()
-      return
-    }
-
-    if (text === '/settings') {
-      settingsModal()
+    if (text === '/config' || text === '/settings') {
+      await openSettings()
       return
     }
 
@@ -1248,6 +1459,38 @@ function runInteractive(): void {
       if (arg.length === 0) await openSessions()
       else if (arg === 'latest') await resumeSession({ latest: true })
       else await resumeSession({ sessionId: arg })
+      return
+    }
+
+    if (text === '/provider') {
+      await openProviderPicker()
+      return
+    }
+
+    if (text.startsWith('/provider ')) {
+      const arg = text.slice('/provider'.length).trim()
+      try {
+        const presets = (await setup.call('presets', {})) as Preset[]
+        const preset = (Array.isArray(presets) ? presets : []).find(
+          (entry) => entry.id === arg || entry.label === arg,
+        )
+        if (preset === undefined) {
+          set({ type: 'system', text: `没有这个提供商：${arg}。下一步：/provider 查看列表` })
+          return
+        }
+        if (preset.id === 'custom' || preset.baseUrl.length === 0) {
+          await connectFlow({ baseUrl: preset.baseUrl, model: preset.model })
+          return
+        }
+        await applyProvider(preset)
+      } catch (error) {
+        set({ type: 'system', text: `读取提供商失败：${messageOf(error)}` })
+      }
+      return
+    }
+
+    if (text === '/connect') {
+      await connectFlow()
       return
     }
 
@@ -1336,15 +1579,19 @@ function runInteractive(): void {
       return
     }
 
+    if (hit.area === 'modal' && providerOpen) {
+      chooseProvider(hit.index)
+      return
+    }
+
     if (hit.area === 'modal' && sessionsOpen) {
       chooseSession(hit.index)
       return
     }
 
     if (hit.area === 'modal' && settingsOpen) {
-      settingsIndex = clampSelect(hit.index, SETTINGS_ITEMS.length)
-      settingsModal()
-      activateSetting()
+      settingsIndex = clampSelect(hit.index, settingItems().length)
+      void activateSetting()
       return
     }
 
@@ -1376,6 +1623,7 @@ function runInteractive(): void {
         question: askData.question,
         options: askData.options,
         allowInput: askData.allowInput,
+        secret: askData.secret,
         value: askEditor.text,
         cursor: askEditor.cursor,
         index: askIndex,
@@ -1395,9 +1643,27 @@ function runInteractive(): void {
   }
 
   function submitAsk(value: string): void {
+    const local = localAskResolve
+    localAskResolve = null
     const data = askData
     closeAsk()
+    if (local !== null) {
+      local(value)
+      return
+    }
     if (data !== null) void loop.call('answer', { id: data.id, value })
+  }
+
+  function cancelAsk(): void {
+    const local = localAskResolve
+    localAskResolve = null
+    const data = askData
+    closeAsk()
+    if (local !== null) {
+      local(null)
+      return
+    }
+    if (data !== null) void loop.call('answer', { id: data.id, value: '（已取消）' })
   }
 
   function openAsk(ask: {
@@ -1405,13 +1671,36 @@ function runInteractive(): void {
     readonly question: string
     readonly options: readonly string[]
     readonly allowInput: boolean
+    readonly secret?: boolean
+    readonly initial?: string
   }): void {
     askPreviousMode = state.mode === 'inline' ? 'inline' : 'fullscreen'
     if (askPreviousMode === 'inline') set({ type: 'mode', mode: 'fullscreen' })
-    askData = ask
-    askEditor = createEditor()
+    askData = {
+      id: ask.id,
+      question: ask.question,
+      options: ask.options,
+      allowInput: ask.allowInput,
+      secret: ask.secret === true,
+    }
+    const initial = ask.initial ?? ''
+    askEditor = { ...createEditor(), text: initial, cursor: initial.length }
     askIndex = 0
     syncAsk()
+  }
+
+  function promptText(question: string, initial = '', secret = false): Promise<string | null> {
+    return new Promise((resolve) => {
+      localAskResolve = resolve
+      openAsk({
+        id: '',
+        question,
+        options: [],
+        allowInput: true,
+        secret,
+        initial,
+      })
+    })
   }
 
   function handleAskHit(index: number): void {
@@ -1428,8 +1717,9 @@ function runInteractive(): void {
     if (askData === null) return
 
     if (key.type === 'ctrl-c') {
-      closeAsk()
-      active?.abort()
+      const agentAsk = localAskResolve === null
+      cancelAsk()
+      if (agentAsk) active?.abort()
       return
     }
 
@@ -1441,7 +1731,7 @@ function runInteractive(): void {
     }
 
     if (key.type === 'escape') {
-      submitAsk('（已取消）')
+      cancelAsk()
       return
     }
 
@@ -1504,7 +1794,7 @@ function runInteractive(): void {
         return
       }
       if (target === 'mode') void cycleMode()
-      if (target === 'model') settingsModal()
+      if (target === 'model') void openSettings()
       return
     }
 
@@ -1678,6 +1968,11 @@ function runInteractive(): void {
         publishSetup()
         return
       }
+    }
+
+    if (providerOpen) {
+      handleProviderKey(key)
+      return
     }
 
     if (sessionsOpen) {

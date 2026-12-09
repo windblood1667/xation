@@ -534,7 +534,7 @@ export function createRenderer(
               ...(ask.allowInput
                 ? {
                     input: {
-                      value: ask.value,
+                      value: ask.secret ? '*'.repeat(ask.value.length) : ask.value,
                       cursor: ask.cursor,
                       placeholder: '_Write your answer here...',
                     },

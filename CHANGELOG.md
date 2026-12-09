@@ -48,7 +48,8 @@
 - 命令候选改为滚动列表：匹配项不再截断到 6 条，选中项移动时窗口自动滚动
 - 会话管理：`/sessions` 打开可滚动的会话选择列表，`/resume <id|latest>` 直接恢复；恢复后当前视图被会话记录替换
 - 模型提问：新增内置 `ask` 工具，选项列表后带自由输入行；用户可以用 ↑↓、←→、Enter 或鼠标回答，不再在聊天输入框里输入回答
-- 设置页：只保留行为开关；主题、外观、提示符和自定义文案从界面编辑中移除，改在 `~/.xation/tui.json`；true/false 用 ←→ 或 Enter 切换
+- 设置页：响铃、审批器及审批器端点；主题、外观、提示符和自定义文案从界面编辑中移除，改在 `~/.xation/tui.json`；true/false 用 ←→ 或 Enter 切换
+- 模型配置：新增 `/provider` 选择提供商，`/connect` 用内联输入框填写地址、密钥、模型并测试；不再需要把配置输入到聊天框
 - 后台任务：状态在进程与输出流都关闭后才变为结束，避免 Windows 上锁住工作目录
 - 模式颜色：按 Pi 调色板，manual 灰、plan 青绿、acceptEdits 紫、auto 橙；主题文件可单独覆盖这四个色
 - 布局：内容从顶部向下排列，不再贴底；工具/思考步骤与最终回答按时间顺序分段，过程始终在最终回答之前
@@ -59,7 +60,7 @@
 - LSP：新增引用查找与重命名，重命名只应用工作目录内的 WorkspaceEdit
 - MCP：HTTP/SSE 传输、会话 ID、静态 Bearer 头
 - 沙箱：命令工具在 macOS 用 sandbox-exec，Linux 用 bwrap；preferred 降级、require 拒绝
-- 自动审批器：auto 模式把工具调用交给当前模型、通用端点或明确放行/询问；`/approver` 切换
+- 自动审批器：auto 模式把工具调用交给当前模型、通用端点或明确放行/询问；审批器配置集成到 `/settings`，不再用 `/approver` 命令
 - 引导页：删除内置厂商/地址/模型预设，改读用户自己的 `providers.json`，默认只有自定义
 - 系统提示：默认以 Xation 为身份，自动带上工作目录、模型名与可用工具；支持 `system.md` 或 JSON 的 `prompt` 字段覆盖，保留 `{{cwd}}` / `{{model}}` / `{{tools}}` 占位符
 - Claude Code 本地能力盘点与差距表：`docs/claude-code-feature-map.md`
