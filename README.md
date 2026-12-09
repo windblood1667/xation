@@ -53,7 +53,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本
 - `/init` —— 扫描项目并生成 `XATION.md`；已存在时不覆盖
-- `/clear` —— 开始新会话，旧会话保留在 `/sessions`
+- `/clear` —— 开始新会话；装了多个存储后端时先问用哪种，旧会话保留在 `/sessions`
 - `/compact` —— 手动压缩当前上下文：让模型把较早对话总结成摘要，替换当前视图；摘要失败时降级为丢弃并说明
 - `/recap` —— 让模型生成一段当前会话回顾，并持久化到 `~/.xation/recaps/`；恢复会话时显示已保存的回顾，不重复生成
 - 自动回顾默认开启：一轮回答结束、用户 5 分钟没有发消息后，模型生成回顾并作为灰色系统消息保存；`XATION_RECAP_IDLE_MS` 可改等待时间，`/settings` 可关闭
@@ -63,8 +63,10 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
-- `/session` —— 当前会话 id、是否续接、已有多少条记录
-- `/sessions` —— 列出保存的会话，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
+- `/session` —— 当前会话 id、是否续接、已有多少条记录、用的哪种存储
+- `/sessions` —— 列出保存的会话和存储类型，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
+- `/storage` —— 查看可用的会话存储后端、默认后端和当前会话用的后端
+- `/convert [会话 id|current] <jsonl|tree|memory>` —— 在存储格式之间转换会话；树转线性只保留当前分支
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
 - `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点；←→ 切换，Enter 编辑/切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
@@ -175,7 +177,22 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 XATION_RESUME=latest /tmp/xation-kernel boot --runtime node --console channel-terminal plugins
 ```
 
-想换存储位置就设 `XATION_SESSION_DIR`；不想落盘就用 `plugins-official/session-memory` 替换 `plugins/session-jsonl`。
+默认组合是 `session-router` + `session-jsonl`：路由插件提供稳定的会话能力，线性插件负责落盘。索引在 `~/.xation/session-index.json`；设了 `XATION_SESSION_DIR` 时索引放在同一目录，`XATION_SESSION_INDEX` 可单独指定。不想落盘就安装 `session-memory` 并移走 `session-jsonl`。
+
+### 会话存储后端（可选）
+
+两个存储插件可以单独装，也可以一起装：
+
+- `session-jsonl` —— 线性 JSONL，默认。
+- `session-tree` —— 树形，每条记录有父节点，当前叶子决定读回哪条分支。
+
+```bash
+node tools/build-plugin.mjs session-tree
+```
+
+两个都装时，`/clear` 会先问新会话用哪种存储；`/storage` 查看可用后端和当前会话用的后端；`/convert [id|current] <jsonl|tree>` 在两种格式之间转换。树转线性只保留当前分支；转换成功后原树文件会删除，其他分支不会再保留。
+
+树形数据在 `~/.xation/sessions-tree/`，`XATION_SESSION_TREE_DIR` 可改。项目还没发布，不做旧数据迁移；索引缺失时会从后端列表自动补全。`/tree` 分支导航界面和分支摘要还没做，见 `docs/design-session-tree.md`。
 
 ## 用真模型
 

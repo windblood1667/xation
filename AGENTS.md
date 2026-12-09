@@ -36,7 +36,9 @@
 5. 业务类型只能从契约包或提供者的类型声明进入；内核源码里不出现具体领域类型。
 6. 插件是独立进程，代码零互相引用。共享能力只通过消息，走两条路：插件自带 API，或公共契约。
 7. **新增 provider / tool / transport / loop 时，内核 diff 必须为空。** 有 diff = 契约设计失败，先修契约，不许加判断绕过。
+   可选依赖（`optionalRequires`）是内核的一次性通用机制：提供者存在就绑定并排序，缺失就跳过；新增可选提供者仍然要求内核 diff 为空。
 8. **没有第二个真实实现的抽象，不进内核、不进契约。测试替身不算第二个实现。** 具体先写死，等第二个实现真的出现再抽。
+   路由型门面（一个稳定契约 + 多个真实后端）不算单实现：后端必须各有真实用途，并且同一门面要在至少两个后端上跑通端到端测试。
 9. **所有插件走同一条进程边界，没有内置插件特权。** 生产传输必须是管道；内存传输只能用于开发与测试，且必须与管道跑同一套消息测试。
 
 ## 2. SOLID 的落地含义（每条都可被检查，不是口号）
@@ -131,20 +133,21 @@ xation/
 1. 内核在可执行文件里，不是启动器。复制文件夹即安装，删除即卸载；用户数据在 `~/.xation`。
 2. 插件只有一种身份：`~/.xation/plugins` 里的文件。默认集只是首次初始化带上的内容；没有内置/官方/社区特权，内核和清单里没有这类标记。
 3. 默认集 = 最小可用组合，随包预放在发行模板 `.xation/plugins`，首次运行初始化到 `~/.xation/plugins`：
-   - 对话循环、默认模型、文件工具、终端通道（交互与管道两种前端）、会话存储、事件、策略、引导、诊断、后台任务
+   - 对话循环、默认模型、文件工具、终端通道（交互与管道两种前端）、会话路由 + 默认线性存储、事件、策略、引导、诊断、后台任务
+   - 会话存储后端按需选装：默认带 `session-jsonl`；`session-tree` 可选。两个都装时新建会话询问存储，支持 `/storage` 查看和 `/convert` 转换。`session-router` 只做路由，不存会话。
    - 冷启动到出现输入提示 ≤ 3 秒。
    - 默认插件不自动更新；更新走通用市场，不给默认插件开后门。
 4. 升级只替换内核与运行时，不覆盖 `.xation/plugins`、配置或会话；要更新插件走市场或删除重装。
-5. **版本策略**：内核、契约、插件独立版本号；插件用 `requires` 声明契约范围；契约只允许新增大版本，已发布语义永不修改。
+5. **版本策略**：内核、契约、插件独立版本号；插件用 `requires` 声明契约范围，用 `optionalRequires` 声明可选提供者；契约只允许新增大版本，已发布语义永不修改。
 6. 升级只替换内核与运行时；回滚保留上一份可执行文件，涉及 `.xation` 的迁移必须先备份、可逆，禁止隐藏缓存与首次解包。
 7. 发布前必须过：`selftest` 全绿 + 干净机器上首次运行成功 + 插件作者按文档 5 分钟写出一个 hello 插件。
 
 ## 7. selftest：唯一的质量门禁
 
 一条命令：`pnpm selftest`。全程**离线、无 API key、确定性、可重复**。
-15 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
+23 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
 
-> 22 个阶段已接线（15 条门禁 + `check:policy` + `check:dist` + session/onboarding/events/tool/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存）、`tool`（文件 + 只读命令）、`channel`（终端管道 + JSON-lines）四套一致性测试；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
+> 23 个阶段已接线（15 条门禁 + `check:policy` + `check:dist` + session/session-storage/onboarding/events/tool/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存）、`tool`（文件 + 只读命令）、`channel`（终端管道 + JSON-lines）四套一致性测试；`test:session-storage` 在真实线性 + 树形后端上跑会话创建、切换、列表和格式转换；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
 
 ### 7.1 阶段清单
 
@@ -241,8 +244,10 @@ xation/
 |---|---|
 | §1.1–1.4、1.6 | `test:kernel`（纯度） |
 | §1.5 | `typecheck` |
-| §1.7 | `test:swap`（内核 diff 为空） |
+| §1.7 | `test:swap`（内核 diff 为空）+ `test:kernel`（可选依赖单测） |
 | §1.8、§3 全部 | `lint:generic` + PR 三行门禁（人工） |
+| 可选依赖 `optionalRequires` | `test:kernel`（PlanOrder / bindings 单测）+ `test:session-storage` |
+| §6 会话存储多后端 | `test:session-storage`（真实线性 + 树形，创建/切换/列表/转换） |
 | §1.9 进程边界 | `test:integration`（管道模式）+ `test:fault` + 人工评审 |
 | §2 SRP / ISP | `test:kernel`（职责与依赖）+ 人工 |
 | §2 LSP | `test:contracts` / `test:swap` |
