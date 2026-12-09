@@ -20,6 +20,7 @@ export interface ViewModal {
   readonly title: string
   readonly lines: readonly string[]
   readonly selected?: number
+  readonly selectCount?: number
 }
 
 export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed'
@@ -66,6 +67,7 @@ export interface ViewState {
   readonly expandTools: boolean
   readonly focusCard: number
   readonly expandedCards: readonly string[]
+  readonly completionIndex: number
 }
 
 export type ViewEvent =
@@ -100,6 +102,7 @@ export type ViewEvent =
   | { readonly type: 'expand.tools'; readonly expanded: boolean }
   | { readonly type: 'focus.card'; readonly index: number }
   | { readonly type: 'card.toggle'; readonly id: string }
+  | { readonly type: 'completion.index'; readonly index: number }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -123,6 +126,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     expandTools: false,
     focusCard: -1,
     expandedCards: [],
+    completionIndex: 0,
   }
 }
 
@@ -252,5 +256,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
           ? state.expandedCards.filter((id) => id !== event.id)
           : [...state.expandedCards, event.id],
       }
+    case 'completion.index':
+      return { ...state, completionIndex: Math.max(0, event.index) }
   }
 }

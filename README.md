@@ -57,12 +57,12 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/session` —— 当前会话 id、是否续接、已有多少条记录
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
 - `/settings` —— 打开界面内设置页，↑↓ 选择、Enter 修改、Esc 关闭
-- `/setup` —— 重新走一遍模型配置引导；连接测试成功直接进入界面，不留常驻提示
-- `/config` —— 打印当前界面配置与 `tui.json` 路径
+- `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
+- `/config` —— 打开设置页，和 `/settings` 相同
 - `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮，点击即回到底部；新内容会显示在按钮上。
 - `Shift+Tab` —— 按 `manual → acceptEdits → plan → auto` 循环权限模式；四种模式按 Pi 配色：manual 灰、plan 青绿、acceptEdits 紫、auto 橙
 - `/help` —— 以系统消息列出全部命令；命令结果也是系统消息，不会显示成工具卡片
-- 输入 `/` 会弹出命令候选，`Tab` 补全；输入框里的有效命令用强调色显示
+- 输入 `/` 会弹出命令候选：↑↓ 选择、Enter 选中、`Tab` 补全，也可以直接点击；输入框里的有效命令用强调色显示
 - 模式切换（`Shift+Tab` 或 `/mode <模式>`）不再弹提示；错误、确认和命令结果统一作为普通系统消息，输入框上方没有临时提示行
 - 新对话顶部显示按键提示：`Shift+Tab 循环模式`、`Tab 补全命令`、`Ctrl+E 展开过程`
 

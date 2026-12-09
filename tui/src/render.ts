@@ -5,12 +5,18 @@ import type { LayoutOptions } from './theme.ts'
 import { formatDuration, formatTokens } from './format.ts'
 import { renderMarkdown } from './markdown.ts'
 import { commandSuggestions, isKnownCommand } from './commands.ts'
+import { selectRows } from './select.ts'
 import { textWidth, truncate, wrap } from './wrap.ts'
 
 export interface Terminal {
   write(text: string): void
   readonly columns: number
   readonly rows: number
+}
+
+export interface ListHit {
+  readonly area: 'modal' | 'setup' | 'suggestion'
+  readonly index: number
 }
 
 export interface Renderer {
@@ -20,6 +26,7 @@ export interface Renderer {
   hit(x: number, y: number): 'mode' | 'model' | 'bottom' | null
   hitLink(x: number, y: number): string | null
   hitCard(x: number, y: number): string | null
+  hitList(x: number, y: number): ListHit | null
   close(): void
 }
 
@@ -126,6 +133,8 @@ export function createRenderer(
   } = { row: 0, mode: { start: 0, end: 0 }, model: null }
   let linkHits: LinkHit[] = []
   let cardHits: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
+  let listHits: Array<{ readonly area: ListHit['area']; readonly index: number; readonly row: number }> = []
+  let modalSelectSpans: Array<{ readonly index: number; readonly start: number; readonly end: number }> = []
   let bottomRow = 0
 
   function clearPrompt(): void {
@@ -365,21 +374,35 @@ export function createRenderer(
       lines.push('  是否信任这个目录？', '')
       lines.push(`  ${theme.accent(setup.message ?? '')}`, '')
       lines.push(theme.dim('  信任后可以读取和修改这里的文件、执行命令。'), '')
-      const options = ['是，信任并继续', '否，退出']
-      options.forEach((label, index) => {
-        const selected = index === setup.presetIndex
-        lines.push(`  ${selected ? theme.accent('> ') : '  '}${selected ? theme.bold(label) : label}`)
-      })
-      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
+      const rows = selectRows(
+        {
+          options: [{ label: '是，信任并继续' }, { label: '否，退出' }],
+          index: setup.presetIndex,
+        },
+        theme,
+      )
+      for (const row of rows) {
+        lines.push(`  ${row.text}`)
+        listHits.push({ area: 'setup', index: row.index, row: lines.length })
+      }
+      hint = '↑↓ 选择 · Enter 确认 · Esc 退出 · 可用鼠标'
     }
 
     if (setup.phase === 'provider') {
       lines.push('  选择提供商', '')
-      setup.presets.forEach((preset, index) => {
-        const selected = index === setup.presetIndex
-        lines.push(`  ${selected ? theme.accent('> ') : '  '}${selected ? theme.bold(preset.label) : preset.label}`)
-      })
-      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
+      const rows = selectRows(
+        {
+          options: setup.presets.map((preset) => ({ label: preset.label })),
+          index: setup.presetIndex,
+          height: Math.max(1, height - 10),
+        },
+        theme,
+      )
+      for (const row of rows) {
+        lines.push(`  ${row.text}`)
+        listHits.push({ area: 'setup', index: row.index, row: lines.length })
+      }
+      hint = '↑↓ 选择 · Enter 确认 · Esc 退出 · 可用鼠标'
     }
 
     if (setup.phase === 'credentials') {
@@ -421,7 +444,18 @@ export function createRenderer(
       for (const line of detail.slice(0, Math.max(1, height - 10))) {
         lines.push(`  ${theme.dim(line)}`)
       }
-      hint = 'Enter 重试 · Esc 修改'
+      const rows = selectRows(
+        {
+          options: [{ label: '重试' }, { label: '修改' }],
+          index: setup.presetIndex,
+        },
+        theme,
+      )
+      for (const row of rows) {
+        lines.push(`  ${row.text}`)
+        listHits.push({ area: 'setup', index: row.index, row: lines.length })
+      }
+      hint = '↑↓ 选择 · Enter 确认 · Esc 返回 · 可用鼠标'
     }
 
     while (lines.length < height - 1) lines.push('')
@@ -463,6 +497,8 @@ export function createRenderer(
     const width = terminal.columns
     const height = terminal.rows
     cardHits = []
+    listHits = []
+    modalSelectSpans = []
     bottomRow = 0
     if (state.setup !== null) return setupLines(state, width, height)
     if (state.transcript) return transcriptLines(state, width, height)
@@ -483,9 +519,14 @@ export function createRenderer(
 
     if (state.modal !== null) {
       body.push(theme.accent(`— ${state.modal.title} —`))
+      const selectCount = state.modal.selectCount ?? 0
       state.modal.lines.forEach((line, index) => {
         const selected = state.modal?.selected === index
+        const start = body.length
         body.push(selected ? theme.reversed(`> ${line}`) : `  ${line}`)
+        if (index < selectCount) {
+          modalSelectSpans.push({ index, start, end: body.length })
+        }
       })
     } else if (state.messages.length === 0 && layout.banner) {
       body = welcome(state, width)
@@ -577,6 +618,13 @@ export function createRenderer(
       ]
     })
 
+    for (const span of modalSelectSpans) {
+      const from = Math.max(span.start, startIndex)
+      const to = Math.min(span.end, startIndex + bodyHeight)
+      if (to <= from) continue
+      listHits.push({ area: 'modal', index: span.index, row: 2 + (from - startIndex) })
+    }
+
     if (hasBusyLine) {
       const frames = ['-', '\\', '|', '/']
       const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
@@ -596,8 +644,20 @@ export function createRenderer(
       bottomRow = lines.length
     }
 
-    for (const command of suggestions) {
-      lines.push(`  ${theme.accent(command.name)} ${theme.dim(command.description)}`)
+    const suggestionRows = selectRows(
+      {
+        options: suggestions.map((command) => ({
+          label: command.name,
+          description: command.description,
+        })),
+        index: state.completionIndex,
+        height: suggestions.length,
+      },
+      theme,
+    )
+    for (const row of suggestionRows) {
+      lines.push(`  ${row.text}`)
+      listHits.push({ area: 'suggestion', index: row.index, row: lines.length })
     }
 
     const innerWidth = Math.max(0, width - 2)
@@ -745,6 +805,15 @@ export function createRenderer(
       if (x < 1) return null
       for (const hit of cardHits) {
         if (y >= hit.start && y <= hit.end) return hit.id
+      }
+      return null
+    },
+
+    hitList(x, y) {
+      if (mode !== 'fullscreen') return null
+      if (x < 1) return null
+      for (const hit of listHits) {
+        if (hit.row === y) return { area: hit.area, index: hit.index }
       }
       return null
     },

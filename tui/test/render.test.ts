@@ -565,7 +565,9 @@ test('setup: 失败页显示原因和重试提示', () => {  const terminal = fa
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('连接失败'))
   assert.ok(visible.includes('密钥无效'))
-  assert.ok(visible.includes('Enter 重试'))
+  assert.ok(visible.includes('> 重试'))
+  assert.ok(visible.includes('  修改'))
+  assert.ok(visible.includes('↑↓ 选择'))
 })
 
 test('fullscreen: 内容从顶部开始向下排列，不贴底', () => {
@@ -674,4 +676,68 @@ test('fullscreen: 新对话在顶部显示按键提示', () => {
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('Shift+Tab 循环模式'))
   assert.ok(visible.includes('Tab 补全命令'))
+})
+
+test('list hit: 命令候选、设置和 setup 都能用鼠标点选', () => {
+  const suggestionTerminal = fakeTerminal(80, 18)
+  const suggestionRenderer = createRenderer(suggestionTerminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'input', text: '/h' })
+  state = applyEvent(state, { type: 'completion.index', index: 1 })
+  suggestionRenderer.render(state)
+
+  const suggestionHits = []
+  for (let y = 1; y <= 18; y += 1) {
+    const hit = suggestionRenderer.hitList(5, y)
+    if (hit !== null) suggestionHits.push(hit)
+  }
+  assert.deepEqual(
+    suggestionHits.map((hit) => `${hit.area}:${hit.index}`),
+    ['suggestion:0', 'suggestion:1'],
+  )
+
+  const modalTerminal = fakeTerminal(80, 18)
+  const modalRenderer = createRenderer(modalTerminal)
+  let modalState = initialState('fullscreen')
+  modalState = applyEvent(modalState, {
+    type: 'modal',
+    modal: { title: '设置', lines: ['> A', '  B', '', '提示'], selectCount: 2 },
+  })
+  modalRenderer.render(modalState)
+
+  const modalHits = []
+  for (let y = 1; y <= 18; y += 1) {
+    const hit = modalRenderer.hitList(5, y)
+    if (hit !== null) modalHits.push(hit)
+  }
+  assert.deepEqual(
+    modalHits.map((hit) => `${hit.area}:${hit.index}`),
+    ['modal:0', 'modal:1'],
+  )
+
+  const setupTerminal = fakeTerminal(80, 18)
+  const setupRenderer = createRenderer(setupTerminal)
+  let setupState = initialState('fullscreen')
+  setupState = applyEvent(setupState, {
+    type: 'setup',
+    setup: {
+      phase: 'provider',
+      presets: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+      presetIndex: 1,
+      fields: [],
+      fieldIndex: 0,
+      message: null,
+    },
+  })
+  setupRenderer.render(setupState)
+
+  const setupHits = []
+  for (let y = 1; y <= 18; y += 1) {
+    const hit = setupRenderer.hitList(5, y)
+    if (hit !== null) setupHits.push(hit)
+  }
+  assert.deepEqual(
+    setupHits.map((hit) => `${hit.area}:${hit.index}`),
+    ['setup:0', 'setup:1'],
+  )
 })

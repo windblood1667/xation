@@ -6,23 +6,36 @@ import type { Client } from '../../sdk/src/index.ts'
 import {
   applyEvent,
   applyKey,
+  clampSelect,
   CLAUDE_COLORS,
   colorEnabled,
+  commandSuggestions,
   COMMANDS,
   completeCommand,
   createEditor,
   createRenderer,
+  createTheme,
   estimateTokens,
   formatDuration,
   formatTokens,
   initialState,
   MONO_COLORS,
+  moveSelect,
   parseKeys,
   readMode,
+  selectRows,
   writeMode,
 } from '../../tui/src/index.ts'
-import type { Key, Renderer, ThemeColors, ViewEvent, ViewModal, ViewSetup } from '../../tui/src/index.ts'
-import { fillTemplate, loadThemeFile, loadTuiConfig, saveTuiConfig, tuiConfigPath } from './config.ts'
+import type {
+  Key,
+  ListHit,
+  Renderer,
+  ThemeColors,
+  ViewEvent,
+  ViewModal,
+  ViewSetup,
+} from '../../tui/src/index.ts'
+import { fillTemplate, loadThemeFile, loadTuiConfig, saveTuiConfig } from './config.ts'
 import type { TuiConfig } from './config.ts'
 import { testConnection } from './connectivity.ts'
 import { appendHistory, loadHistory, searchHistory } from './history.ts'
@@ -631,6 +644,7 @@ function runInteractive(): void {
   }
 
   function askApproval(reason: string, modal: ViewModal): Promise<boolean> {
+    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
       modal: {
@@ -879,6 +893,7 @@ function runInteractive(): void {
       if (retry !== null) void runTurn(retry)
     } catch (error) {
       setupPhase = 'failed'
+      setupPresetIndex = 0
       setupMessage = messageOf(error)
       publishSetup()
     }
@@ -896,14 +911,21 @@ function runInteractive(): void {
   ]
 
   function settingsModal(): void {
-    const lines = SETTINGS_ITEMS.map((item) => {
-      const value = String(tuiConfig[item.key])
-      return `${item.label.padEnd(6, ' ')} ${value}`
-    })
-    lines.push('', '↑↓ 选择 · Enter 修改 · Esc 关闭')
+    const theme = createTheme(colorEnabled(), colors())
+    const rows = selectRows(
+      {
+        options: SETTINGS_ITEMS.map((item) => ({
+          label: `${item.label.padEnd(6, ' ')} ${String(tuiConfig[item.key])}`,
+        })),
+        index: settingsIndex,
+      },
+      theme,
+    )
+    const lines = [...rows.map((row) => row.text), '', '↑↓ 选择 · Enter 修改 · Esc 关闭 · 可用鼠标']
+    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
-      modal: { title: '设置', lines, selected: settingsIndex },
+      modal: { title: '设置', lines, selectCount: SETTINGS_ITEMS.length },
     })
     settingsOpen = true
   }
@@ -1062,10 +1084,7 @@ function runInteractive(): void {
     }
 
     if (text === '/config') {
-      set({
-        type: 'system',
-        text: `主题 ${tuiConfig.theme} · 间距 ${tuiConfig.spacing} · 横幅 ${tuiConfig.banner} · 配置 ${tuiConfigPath()}`,
-      })
+      settingsModal()
       return
     }
 
@@ -1096,6 +1115,7 @@ function runInteractive(): void {
     if (text === '/plugins') {
       const lines = await pluginDetails()
       lines.push('', '按任意键关闭')
+      set({ type: 'scroll', scroll: 0 })
       set({ type: 'modal', modal: { title: '插件', lines } })
       modalClose = true
       return
@@ -1126,10 +1146,74 @@ function runInteractive(): void {
     await runTurn(text)
   }
 
+  function confirmTrust(): void {
+    if (trustIndex !== 0) {
+      shutdown()
+      return
+    }
+    trustDirectory(process.cwd())
+    set({ type: 'setup', setup: null })
+    void continueStartup()
+  }
+
+  function currentSuggestions() {
+    const limit = Math.max(0, Math.min(6, (process.stdout.rows ?? 24) - 9))
+    return limit > 0 ? commandSuggestions(state.input, limit) : []
+  }
+
+  function chooseSuggestion(index: number): void {
+    const list = currentSuggestions()
+    const picked = list[clampSelect(index, list.length)]
+    if (picked === undefined) return
+
+    editor = { ...editor, text: picked.name, cursor: picked.name.length, historyIndex: -1 }
+    set({ type: 'input', text: picked.name })
+    set({ type: 'cursor', cursor: picked.name.length })
+    set({ type: 'completion.index', index: 0 })
+  }
+
+  function handleListClick(hit: ListHit): void {
+    if (hit.area === 'suggestion') {
+      chooseSuggestion(hit.index)
+      return
+    }
+
+    if (hit.area === 'modal' && settingsOpen) {
+      settingsIndex = clampSelect(hit.index, SETTINGS_ITEMS.length)
+      settingsModal()
+      activateSetting()
+      return
+    }
+
+    const setup = state.setup
+    if (hit.area !== 'setup' || setup === null) return
+
+    if (setup.phase === 'trust') {
+      trustIndex = hit.index
+      confirmTrust()
+      return
+    }
+    if (setup.phase === 'provider') {
+      setupPresetIndex = hit.index
+      choosePreset()
+      return
+    }
+    if (setup.phase === 'failed') {
+      setupPresetIndex = hit.index
+      if (hit.index === 0) void startSetupTest()
+      else backSetup()
+    }
+  }
+
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
 
     if (key.type === 'mouse') {
+      const listHit = renderer.hitList(key.x, key.y)
+      if (listHit !== null) {
+        handleListClick(listHit)
+        return
+      }
       if (state.modal !== null || state.setup !== null || state.transcript) return
       const link = renderer.hitLink(key.x, key.y)
       if (link !== null) {
@@ -1185,6 +1269,31 @@ function runInteractive(): void {
         set({ type: 'transcript.scroll', scroll: Math.max(0, state.transcriptScroll - page) })
       if (key.type === 'ctrl-home') set({ type: 'transcript.scroll', scroll: 99999 })
       if (key.type === 'ctrl-end') set({ type: 'transcript.scroll', scroll: 0 })
+      return
+    }
+
+    const typingCommand =
+      state.modal === null &&
+      state.setup === null &&
+      !settingsOpen &&
+      !modalClose &&
+      approval === null
+    const suggestions = typingCommand ? currentSuggestions() : []
+
+    if (suggestions.length > 0 && (key.type === 'up' || key.type === 'down')) {
+      set({
+        type: 'completion.index',
+        index: moveSelect(
+          state.completionIndex,
+          key.type === 'up' ? -1 : 1,
+          suggestions.length,
+        ),
+      })
+      return
+    }
+
+    if (suggestions.length > 0 && key.type === 'enter') {
+      chooseSuggestion(state.completionIndex)
       return
     }
 
@@ -1246,15 +1355,7 @@ function runInteractive(): void {
           set({ type: 'setup', setup: { ...state.setup, presetIndex: trustIndex } })
           return
         }
-        if (key.type === 'enter') {
-          if (trustIndex !== 0) {
-            shutdown()
-            return
-          }
-          trustDirectory(process.cwd())
-          set({ type: 'setup', setup: null })
-          void continueStartup()
-        }
+        if (key.type === 'enter') confirmTrust()
         return
       }
 
@@ -1277,7 +1378,18 @@ function runInteractive(): void {
       }
 
       if (state.setup.phase === 'failed') {
-        if (key.type === 'enter') void startSetupTest()
+        if (key.type === 'up' || key.type === 'down') {
+          setupPresetIndex = moveSelect(
+            setupPresetIndex,
+            key.type === 'up' ? -1 : 1,
+            2,
+          )
+          publishSetup()
+        }
+        if (key.type === 'enter') {
+          if (setupPresetIndex === 0) void startSetupTest()
+          else backSetup()
+        }
         return
       }
 
@@ -1315,11 +1427,16 @@ function runInteractive(): void {
 
     if (key.type === 'ctrl') {
       if (key.key === 'i') {
+        if (currentSuggestions().length > 0) {
+          chooseSuggestion(state.completionIndex)
+          return
+        }
         const completed = completeCommand(state.input)
         if (completed !== null) {
           editor = { ...editor, text: completed, cursor: completed.length, historyIndex: -1 }
           set({ type: 'input', text: completed })
           set({ type: 'cursor', cursor: completed.length })
+          set({ type: 'completion.index', index: 0 })
         }
         return
       }
@@ -1386,6 +1503,7 @@ function runInteractive(): void {
     editor = result.editor
     set({ type: 'input', text: editor.text })
     set({ type: 'cursor', cursor: editor.cursor })
+    set({ type: 'completion.index', index: 0 })
 
     if (result.submit !== undefined) void submit(result.submit)
   }

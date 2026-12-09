@@ -1,0 +1,61 @@
+import type { Theme } from './theme.ts'
+
+export interface SelectOption {
+  readonly label: string
+  readonly description?: string
+}
+
+export interface SelectView {
+  readonly options: readonly SelectOption[]
+  readonly index: number
+  readonly height?: number
+}
+
+export interface SelectRow {
+  readonly index: number
+  readonly option: SelectOption
+  readonly text: string
+}
+
+export function clampSelect(index: number, count: number): number {
+  if (count <= 0) return 0
+  return Math.max(0, Math.min(index, count - 1))
+}
+
+export function moveSelect(index: number, delta: number, count: number): number {
+  return clampSelect(index + delta, count)
+}
+
+export function selectWindow(
+  index: number,
+  count: number,
+  height: number,
+): { readonly start: number; readonly end: number } {
+  const visible = Math.max(1, Math.min(height, count))
+  const start = Math.max(0, Math.min(index - Math.floor(visible / 2), count - visible))
+  return { start, end: Math.min(count, start + visible) }
+}
+
+export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
+  const count = view.options.length
+  if (count === 0) return []
+
+  const index = clampSelect(view.index, count)
+  const { start, end } = selectWindow(index, count, view.height ?? count)
+  const rows: SelectRow[] = []
+
+  for (let cursor = start; cursor < end; cursor += 1) {
+    const option = view.options[cursor]
+    if (option === undefined) continue
+    const selected = cursor === index
+    const prefix = selected ? theme.accent('> ') : '  '
+    const label = selected ? theme.bold(option.label) : option.label
+    const description =
+      option.description === undefined || option.description.length === 0
+        ? ''
+        : `  ${theme.dim(option.description)}`
+    rows.push({ index: cursor, option, text: `${prefix}${label}${description}` })
+  }
+
+  return rows
+}

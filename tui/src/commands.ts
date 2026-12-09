@@ -26,7 +26,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: '/plugins', description: '插件状态' },
   { name: '/events', description: '最近事件' },
   { name: '/session', description: '会话信息' },
-  { name: '/config', description: '查看界面配置' },
+  { name: '/config', description: '打开设置（同 /settings）' },
 ]
 
 export function isKnownCommand(token: string): boolean {

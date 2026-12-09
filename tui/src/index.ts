@@ -12,7 +12,7 @@ export type {
   ViewModal,
 } from './store.ts'
 export { applyEvent, initialState } from './store.ts'
-export type { Renderer, Terminal } from './render.ts'
+export type { ListHit, Renderer, Terminal } from './render.ts'
 export { createRenderer } from './render.ts'
 export type { RendererOptions, Theme } from './theme.ts'
 export type { LayoutOptions, ThemeColors } from './theme.ts'
@@ -25,6 +25,8 @@ export { parseKeys } from './keys.ts'
 export type { EditorState, KeyResult } from './editor.ts'
 export { applyKey, createEditor } from './editor.ts'
 export { configPath, readMode, writeMode } from './config.ts'
+export type { SelectOption, SelectRow, SelectView } from './select.ts'
+export { clampSelect, moveSelect, selectRows, selectWindow } from './select.ts'
 export type { CommandInfo } from './commands.ts'
 export {
   COMMANDS,
