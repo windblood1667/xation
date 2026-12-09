@@ -1190,6 +1190,28 @@ function runInteractive(): void {
     }
   }
 
+  async function maybeAutoRecap(messageCount: number): Promise<void> {
+    if (messageCount <= 0) return
+
+    try {
+      const stored = (await settings.call('all', {})) as Record<string, string>
+      if ((stored['recap.enabled'] ?? 'on') === 'off') return
+
+      set({ type: 'busy', busy: true })
+      set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
+      const recap = (await loop.call('recap', {})) as string | null
+      set({
+        type: 'system',
+        text: recap === null ? '自动回顾失败，可以手动 /recap' : `回顾：${recap}`,
+      })
+    } catch (error) {
+      set({ type: 'system', text: `自动回顾失败：${messageOf(error)}` })
+    } finally {
+      set({ type: 'busy', busy: false })
+      set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
+    }
+  }
+
   async function resumeSession(input: {
     readonly sessionId?: string
     readonly latest?: boolean
@@ -1213,27 +1235,7 @@ function runInteractive(): void {
         sessionTokens: 0,
       })
       set({ type: 'system', text: `已恢复会话 ${data.id}` })
-
-      try {
-        const stored = (await settings.call('all', {})) as Record<string, string>
-        if ((stored['recap.enabled'] ?? 'on') !== 'off' && data.records.length > 0) {
-          set({ type: 'busy', busy: true })
-          set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
-          const recap = (await loop.call('recap', {})) as string | null
-          set({
-            type: 'system',
-            text:
-              recap === null
-                ? '自动回顾失败，可以手动 /recap'
-                : `回顾：${recap}`,
-          })
-        }
-      } catch (error) {
-        set({ type: 'system', text: `自动回顾失败：${messageOf(error)}` })
-      } finally {
-        set({ type: 'busy', busy: false })
-        set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
-      }
+      await maybeAutoRecap(data.records.length)
     } catch (error) {
       set({ type: 'system', text: `恢复失败：${messageOf(error)}` })
     }
@@ -2420,6 +2422,15 @@ function runInteractive(): void {
       if ((await setup.call('needsSetup', {})) === true) await beginSetup()
     } catch {
       // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
+    }
+
+    if ((process.env['XATION_RESUME'] ?? '').length > 0) {
+      try {
+        const info = (await loop.call('sessionInfo', {})) as { messages?: number }
+        await maybeAutoRecap(info.messages ?? 0)
+      } catch {
+        // 启动时续接失败不阻塞界面；用户仍可以用 /sessions 或 /resume
+      }
     }
   }
 
