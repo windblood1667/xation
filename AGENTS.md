@@ -133,7 +133,7 @@ xation/
 1. 内核在可执行文件里，不是启动器。复制文件夹即安装，删除即卸载；用户数据在 `~/.xation`。
 2. 插件只有一种身份：`~/.xation/plugins` 里的文件。默认集只是首次初始化带上的内容；没有内置/官方/社区特权，内核和清单里没有这类标记。
 3. 默认集 = 最小可用组合，随包预放在发行模板 `.xation/plugins`，首次运行初始化到 `~/.xation/plugins`：
-   - 对话循环、默认模型、文件工具、终端通道（交互与管道两种前端）、会话路由 + 默认线性存储、事件、策略、引导、诊断、后台任务
+   - 对话循环、默认模型、工具聚合 + 文件工具 + MCP、终端通道（交互与管道两种前端）、会话路由 + 默认线性存储、事件、策略、引导、诊断、后台任务
    - 会话存储后端按需选装：默认带 `session-jsonl`；`session-tree` 可选。两个都装时，首次启动和 `/clear` 新建会话都会询问存储，支持 `/storage` 查看和 `/convert` 转换。`session-router` 只做路由，不存会话。
    - 冷启动到出现输入提示 ≤ 3 秒。
    - 默认插件不自动更新；更新走通用市场，不给默认插件开后门。
@@ -145,9 +145,9 @@ xation/
 ## 7. selftest：唯一的质量门禁
 
 一条命令：`pnpm selftest`。全程**离线、无 API key、确定性、可重复**。
-23 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
+24 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
 
-> 23 个阶段已接线（15 条门禁 + `check:policy` + `check:dist` + session/session-storage/onboarding/events/tool/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存）、`tool`（文件 + 只读命令）、`channel`（终端管道 + JSON-lines）四套一致性测试；`test:session-storage` 在真实线性 + 树形后端上跑会话创建、切换、列表和格式转换；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
+> 24 个阶段已接线（15 条门禁 + `check:policy` + `check:dist` + session/session-storage/onboarding/events/tool/tool-mcp/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存）、`tool`（文件 + 只读命令）、`channel`（终端管道 + JSON-lines）四套一致性测试；`test:session-storage` 在真实线性 + 树形后端上跑会话创建、切换、列表和格式转换；`test:tool-mcp` 用真实 `tool-hub` + `tool-mcp` 和一个假 MCP 服务器跑通模型调用；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
 
 ### 7.1 阶段清单
 
@@ -248,6 +248,7 @@ xation/
 | §1.8、§3 全部 | `lint:generic` + PR 三行门禁（人工） |
 | 可选依赖 `optionalRequires` | `test:kernel`（PlanOrder / bindings 单测）+ `test:session-storage` |
 | §6 会话存储多后端 | `test:session-storage`（真实线性 + 树形，创建/切换/列表/转换） |
+| §6 工具聚合 + MCP | `test:tool-mcp`（真实 `tool-hub` + `tool-mcp` + 假 MCP 服务器） |
 | §1.9 进程边界 | `test:integration`（管道模式）+ `test:fault` + 人工评审 |
 | §2 SRP / ISP | `test:kernel`（职责与依赖）+ 人工 |
 | §2 LSP | `test:contracts` / `test:swap` |

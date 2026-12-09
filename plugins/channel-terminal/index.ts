@@ -435,6 +435,15 @@ async function switchWorkspace(target: string): Promise<WorkspaceSwitch> {
     }
   }
 
+  const warnings: string[] = []
+  const toolResult = results[1]
+  if (toolResult?.status === 'fulfilled') {
+    const value = toolResult.value as { warnings?: unknown }
+    if (Array.isArray(value.warnings)) {
+      warnings.push(...value.warnings.filter((item): item is string => typeof item === 'string'))
+    }
+  }
+
   try {
     process.chdir(real)
   } catch (error) {
@@ -450,7 +459,9 @@ async function switchWorkspace(target: string): Promise<WorkspaceSwitch> {
   process.env['XATION_WORKSPACE'] = real
   return {
     ok: true,
-    message: `工作区已切换到 ${real}（会话不变${isTrusted(real) ? '' : '；新目录未信任，写入前会询问'}）`,
+    message: `工作区已切换到 ${real}（会话不变${isTrusted(real) ? '' : '；新目录未信任，写入前会询问'}）${
+      warnings.length > 0 ? `\n工具提醒：${warnings.join('；')}` : ''
+    }`,
     workspace: real,
   }
 }

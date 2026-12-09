@@ -5,7 +5,6 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import type { LspBridge } from './lsp.ts'
-import type { McpBridge } from './mcp.ts'
 
 const MAX_READ_BYTES = 200_000
 const CHECKPOINT_KEEP = 20
@@ -18,7 +17,6 @@ export type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types
 export interface CheckpointOptions {
   readonly enabled?: boolean
   readonly directory?: string
-  readonly mcp?: McpBridge
   readonly lsp?: LspBridge
   readonly now?: () => number
 }
@@ -202,7 +200,6 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
   return {
     list() {
       return [
-        ...(options.mcp?.tools ?? []),
         ...(options.lsp?.tools ?? []),
         {
           name: 'read',
@@ -354,9 +351,6 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         }
 
         default:
-          if (call.name.startsWith('mcp__') && options.mcp !== undefined) {
-            return options.mcp.call(call.name, call.args)
-          }
           if (options.lsp !== undefined) {
             const file = String(call.args['path'] ?? '')
             const line = Number(call.args['line'] ?? 0)

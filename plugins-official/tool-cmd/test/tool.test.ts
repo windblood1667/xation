@@ -62,3 +62,16 @@ test('git 的写子命令被拒绝', () => {
     /不在允许列表/,
   )
 })
+
+test('切换工作区后命令工具使用新目录', () => {
+  const root = workspace()
+  const next = workspace()
+  const tool = createCommandTool(root)
+
+  assert.deepEqual(tool.setWorkspace(next), { workspace: next })
+  assert.equal(tool.currentWorkspace(), next)
+
+  if (process.platform !== 'win32') {
+    assert.equal(call(tool, { name: 'run', args: { command: 'pwd' } }).trim(), next)
+  }
+})

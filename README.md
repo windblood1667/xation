@@ -9,10 +9,10 @@
 ## 现状
 
 - 微内核（Go）+ 插件 SDK（TypeScript）
-- 六个插件：回声模型、策略、文件工具、对话循环、终端（另有一个官方可选的真模型）
+- 默认插件：对话循环、工具聚合、文件工具、MCP、会话路由、终端、策略等（另有可选真模型和树形会话）
 - 端到端可用：输入一句话，回答流式逐字出现
 - 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）
-- 体检 22 段，全绿
+- 体检 24 段，全绿
 
 ## 跑起来
 
@@ -23,7 +23,7 @@ pnpm install      # macOS / Linux
 npm install       # Windows（pnpm 在该文件系统上建符号链接会失败）
 
 pnpm demo         # 离线，回声模型；不联网不花钱
-pnpm selftest     # 22 段体检
+pnpm selftest     # 24 段体检
 ```
 
 Windows 上用 `npm run demo` / `npm run selftest`；`selftest` 会自动找到 Git Bash 的 `sh`，不需要手动改 PATH。
@@ -106,7 +106,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
 - **自动审批器**：Shift+Tab 的 auto 模式不再无条件放行，而是把工具名、参数、工作目录交给审批器。在 `/settings` 里切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。审批器出错或回答不明确时转人工确认。
 - **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
-- **MCP**：`~/.xation/mcp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
+- **MCP**：由独立插件 `tool-mcp` 提供，工具经 `tool-hub` 聚合；`~/.xation/mcp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
 - **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market remove <名字> --trust`；安装后重启生效，信任来源记录到 `~/.xation/plugin-trust.json`。
 - **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供诊断、跳转定义、悬停、引用、重命名五个工具；重命名只应用工作目录内的编辑。

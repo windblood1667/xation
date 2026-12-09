@@ -1,0 +1,11 @@
+{
+  "name": "tool-hub",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "provides": { "tool": "1.1.0" },
+  "optionalRequires": {
+    "tool-fs": "^1.1.0",
+    "tool-mcp": "^1.0.0",
+    "tool-cmd": "^1.1.0"
+  }
+}

@@ -16,7 +16,13 @@ const GIT_READONLY = new Set([
   '--version',
 ])
 
-export function createCommandTool(workspaceInput: string): Tools {  const workspace = fs.realpathSync(workspaceInput)
+export interface CommandTool extends Tools {
+  setWorkspace(input: string): { readonly workspace: string }
+  currentWorkspace(): string
+}
+
+export function createCommandTool(workspaceInput: string): CommandTool {
+  let workspace = fs.realpathSync(workspaceInput)
 
   const descriptor: ToolDescriptor = {
     name: 'run',
@@ -76,6 +82,16 @@ export function createCommandTool(workspaceInput: string): Tools {  const worksp
         const reason = error instanceof Error ? error.message : String(error)
         throw new Error(`命令失败：${command} ${args.join(' ')}：${reason}。下一步：检查参数或沙箱设置`)
       }
+    },
+
+    setWorkspace(input) {
+      const next = fs.realpathSync(input)
+      workspace = next
+      return { workspace: next }
+    },
+
+    currentWorkspace() {
+      return workspace
     },
   }
 }
