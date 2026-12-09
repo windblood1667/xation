@@ -23,7 +23,7 @@
 | `/permissions` | `/permissions` | 部分：xation 只读规则；Claude 可交互增删 |
 | `/resume` | `/resume` | 已有 |
 | `/clear` | `/clear` | 已有：旧会话保留在 `/sessions` |
-| `/compact` | `/compact` + 自动压缩 | 已有：手动压缩并替换当前视图 |
+| `/compact` | `/compact` + 自动压缩 | 已有：模型总结较早对话，失败时降级为丢弃 |
 | `/usage`（`cost`/`stats`） | `/cost` | 部分：token 和成本有，套餐限额没有 |
 | `/context` | 状态栏 `ctx` | 部分：只有百分比，没有明细 |
 | `/status` | `/plugins`、`/session`、`/config` | 部分：信息分散，没有统一入口 |
@@ -50,7 +50,7 @@
 |---|---|---|
 | `/init` | 扫描项目，生成或更新 `XATION.md` | 已做：已有文件不覆盖 |
 | `/clear` | 开新会话，旧会话保留在 `/sessions` | 已做 |
-| `/compact` | 手动压缩当前上下文 | 已做：替换当前视图 |
+| `/compact` | 模型总结较早对话并替换当前视图 | 已做；摘要失败时降级为丢弃并说明 |
 | `/doctor` | 用户侧体检：插件、模型、信任、hooks、MCP、会话目录、运行时 | 已做 |
 
 ### P1
@@ -72,7 +72,7 @@
 |---|---|---|
 | `/rename` | 给当前会话起名 | 会话列表可读性 |
 | `/copy` | 复制上一条回答 | 终端已有选择复制，命令更直接 |
-| `/recap` | 一句话回顾当前会话 | 长会话回到现场 |
+| `/recap` | 一句话回顾当前会话 | 已做；恢复会话时默认自动回顾，可在设置关闭 |
 | `/model` | 快速切模型，不打开 `/provider` | `/provider` + `/connect` 已覆盖，命令是快捷方式 |
 | `/plan` | 显式进入 plan 模式 | 已有 `Shift+Tab`，命令是补全 |
 | `/exit` | 正常退出 | `Ctrl+C`/`Ctrl+D` 已可用，命令是习惯对齐 |
@@ -107,7 +107,7 @@
 ## 5. 结论
 
 - 日常“能干活”的主干，xation 已经有一半：帮助、会话、恢复、模型、终端、权限、技能、后台任务。
-- 本轮已补 **`/init`、`/clear`、`/compact`、`/doctor`**，并新增 `/autocompact`（off / 上下文百分比 / 绝对 token）。
+- 本轮已补 **`/init`、`/clear`、`/compact`、`/doctor`**，并新增 `/autocompact`（off / 上下文百分比 / 绝对 token）和 `/recap`（恢复会话时默认自动回顾）。压缩已从“只丢弃”升级为“模型摘要，失败才降级”。
 - 下一步值得补的是 `/status`、`/context`、`/version`、`/diff`、`/export`、`/rewind`、`/skills`。
 - Claude Code 的大量命令是账号、云、厂商集成和内部调试，不适合进入 xation 内核或基础插件；要么不做，要么由市场里的独立插件承担。
 - 插件和 skills 会动态增加斜杠命令；上面的清单只覆盖内置命令。

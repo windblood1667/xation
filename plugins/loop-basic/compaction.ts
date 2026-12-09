@@ -77,18 +77,38 @@ export function shouldAutocompact(
   )
 }
 
-export function compactToKeep(
+export interface CompactionPlan {
+  readonly kept: ChatMessage[]
+  readonly dropped: ChatMessage[]
+}
+
+export function splitForCompaction(
   messages: readonly ChatMessage[],
   keepMessages: number,
-): CompactionResult {
+): CompactionPlan {
   if (messages.length <= keepMessages) {
-    return { messages: [...messages], dropped: 0 }
+    return { kept: [...messages], dropped: [] }
   }
 
   let start = Math.max(0, messages.length - keepMessages)
   while (start > 0 && messages[start]?.role !== 'user') start -= 1
 
   if (messages[start]?.role !== 'user' || start === 0) {
+    return { kept: [...messages], dropped: [] }
+  }
+
+  return {
+    kept: messages.slice(start),
+    dropped: messages.slice(0, start),
+  }
+}
+
+export function compactToKeep(
+  messages: readonly ChatMessage[],
+  keepMessages: number,
+): CompactionResult {
+  const plan = splitForCompaction(messages, keepMessages)
+  if (plan.dropped.length === 0) {
     return { messages: [...messages], dropped: 0 }
   }
 
@@ -96,10 +116,10 @@ export function compactToKeep(
     messages: [
       {
         role: 'system',
-        content: `[已压缩] 较早的 ${start} 条消息因上下文过长被省略。`,
+        content: `[已压缩] 较早的 ${plan.dropped.length} 条消息因上下文过长被省略。`,
       },
-      ...messages.slice(start),
+      ...plan.kept,
     ],
-    dropped: start,
+    dropped: plan.dropped.length,
   }
 }

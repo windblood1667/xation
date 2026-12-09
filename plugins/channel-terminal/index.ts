@@ -89,6 +89,7 @@ interface SessionRecords {
 
 type SettingKey =
   | 'notify'
+  | 'recap.enabled'
   | 'approver.provider'
   | 'approver.baseUrl'
   | 'approver.model'
@@ -396,10 +397,17 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
       const result = (await loop.call('compact', {})) as {
         dropped: number
         messages: number
+        summarized: boolean
       }
-      return result.dropped > 0
-        ? `已压缩 ${result.dropped} 条较早消息，当前 ${result.messages} 条`
-        : '没有需要压缩的内容'
+      if (result.dropped === 0) return '没有需要压缩的内容'
+      return result.summarized
+        ? `已把 ${result.dropped} 条较早消息压缩成摘要，当前 ${result.messages} 条`
+        : `摘要失败，已丢弃 ${result.dropped} 条较早消息，当前 ${result.messages} 条`
+    }
+
+    case '/recap': {
+      const recap = (await loop.call('recap', {})) as string | null
+      return recap === null ? '还没有可回顾的内容' : `回顾：${recap}`
     }
 
     case '/provider':
@@ -1035,6 +1043,7 @@ function runInteractive(): void {
     const provider = settingsValues['approver.provider'] ?? 'current'
     return [
       { key: 'notify', label: '响铃', kind: 'boolean' },
+      { key: 'recap.enabled', label: '自动回顾', kind: 'boolean' },
       {
         key: 'approver.provider',
         label: '审批器',
@@ -1053,6 +1062,7 @@ function runInteractive(): void {
 
   function settingValue(item: SettingItem): string {
     if (item.key === 'notify') return tuiConfig.notify
+    if (item.key === 'recap.enabled') return settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'approver.provider') {
       return settingsValues['approver.provider'] ?? 'current'
     }
@@ -1203,6 +1213,27 @@ function runInteractive(): void {
         sessionTokens: 0,
       })
       set({ type: 'system', text: `已恢复会话 ${data.id}` })
+
+      try {
+        const stored = (await settings.call('all', {})) as Record<string, string>
+        if ((stored['recap.enabled'] ?? 'on') !== 'off' && data.records.length > 0) {
+          set({ type: 'busy', busy: true })
+          set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
+          const recap = (await loop.call('recap', {})) as string | null
+          set({
+            type: 'system',
+            text:
+              recap === null
+                ? '自动回顾失败，可以手动 /recap'
+                : `回顾：${recap}`,
+          })
+        }
+      } catch (error) {
+        set({ type: 'system', text: `自动回顾失败：${messageOf(error)}` })
+      } finally {
+        set({ type: 'busy', busy: false })
+        set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
+      }
     } catch (error) {
       set({ type: 'system', text: `恢复失败：${messageOf(error)}` })
     }
@@ -1368,7 +1399,11 @@ function runInteractive(): void {
 
   async function cycleSetting(item: SettingItem, delta: number): Promise<void> {
     if (item.kind === 'boolean') {
-      saveSetting({ notify: tuiConfig.notify === 'on' ? 'off' : 'on' })
+      if (item.key === 'notify') {
+        saveSetting({ notify: tuiConfig.notify === 'on' ? 'off' : 'on' })
+      } else {
+        await saveStored(item.key, settingValue(item) === 'on' ? 'off' : 'on')
+      }
       settingsModal()
       return
     }
@@ -1701,6 +1736,7 @@ function runInteractive(): void {
       const result = (await loop.call('compact', {})) as {
         dropped: number
         messages: number
+        summarized: boolean
       }
       const records = (await loop.call('history', {})) as SessionRecord[]
       set({ type: 'history', messages: historyMessages(records) })
@@ -1714,9 +1750,24 @@ function runInteractive(): void {
       set({
         type: 'system',
         text:
-          result.dropped > 0
-            ? `已压缩 ${result.dropped} 条较早消息，当前 ${result.messages} 条`
-            : '没有需要压缩的内容',
+          result.dropped === 0
+            ? '没有需要压缩的内容'
+            : result.summarized
+              ? `已把 ${result.dropped} 条较早消息压缩成摘要，当前 ${result.messages} 条`
+              : `摘要失败，已丢弃 ${result.dropped} 条较早消息，当前 ${result.messages} 条`,
+      })
+      return
+    }
+
+    if (text === '/recap') {
+      if (active !== null) {
+        set({ type: 'system', text: '正在回答，等这一轮结束再回顾' })
+        return
+      }
+      const recap = (await loop.call('recap', {})) as string | null
+      set({
+        type: 'system',
+        text: recap === null ? '还没有可回顾的内容' : `回顾：${recap}`,
       })
       return
     }

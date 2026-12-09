@@ -10,6 +10,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: '/compact', description: '手动压缩上下文' },
   { name: '/doctor', description: '体检并给出下一步' },
   { name: '/autocompact', description: '设置自动压缩阈值' },
+  { name: '/recap', description: '回顾当前会话' },
   { name: '/mode', description: '切换权限模式' },
   { name: '/provider', description: '选择模型提供商' },
   { name: '/connect', description: '配置模型连接并测试' },

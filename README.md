@@ -53,7 +53,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本
 - `/init` —— 扫描项目并生成 `XATION.md`；已存在时不覆盖
 - `/clear` —— 开始新会话，旧会话保留在 `/sessions`
-- `/compact` —— 手动压缩当前上下文，替换当前视图
+- `/compact` —— 手动压缩当前上下文：让模型把较早对话总结成摘要，替换当前视图；摘要失败时降级为丢弃并说明
+- `/recap` —— 让模型生成一段当前会话回顾
 - `/doctor` —— 体检插件、模型、信任、hooks、MCP、会话目录和运行时，并给出下一步
 - `/autocompact off|80%|120000` —— 设置自动压缩：关闭、按上下文百分比或按绝对 token 数
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
@@ -63,7 +64,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/sessions` —— 列出保存的会话，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
-- `/settings` —— 打开行为设置：响铃、审批器及其端点；←→ 切换，Enter 编辑/切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
+- `/settings` —— 打开行为设置：响铃、自动回顾、审批器及其端点；←→ 切换，Enter 编辑/切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
 - `/provider` —— 从 `providers.json` 选择模型提供商；选中后设置地址和模型
 - `/connect` —— 用内联输入框填写地址、密钥、模型，保存并测试连接
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
@@ -103,7 +104,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
 - **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market remove <名字> --trust`；安装后重启生效，信任来源记录到 `~/.xation/plugin-trust.json`。
 - **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供诊断、跳转定义、悬停、引用、重命名五个工具；重命名只应用工作目录内的编辑。
-- **自动压缩**：只有一条 token 路径。`/autocompact 80%` 按模型报告的上下文窗口百分比触发，`/autocompact 120000` 按绝对 token 数触发，`/autocompact off` 关闭。优先使用模型回报的真实输入 token；模型没有回报时，用当前消息估算 token。百分比模式要求模型插件报告上下文窗口；没有报告时命令会拒绝设置并提示改用 token 数。保留最近 `XATION_COMPACT_KEEP` 条（默认 12）；`/compact` 可手动触发。压缩语义是丢弃较早消息并留下系统提示，不是模型摘要。
+- **自动压缩**：只有一条 token 路径。`/autocompact 80%` 按模型报告的上下文窗口百分比触发，`/autocompact 120000` 按绝对 token 数触发，`/autocompact off` 关闭。优先使用模型回报的真实输入 token；模型没有回报时，用当前消息估算 token。百分比模式要求模型插件报告上下文窗口；没有报告时命令会拒绝设置并提示改用 token 数。保留最近 `XATION_COMPACT_KEEP` 条（默认 12）。触发后让模型把较早消息总结成摘要，放在保留消息之前；摘要失败才降级为丢弃，并在界面说明。`/compact` 可手动触发同一套摘要。
 - **自动记忆**：`XATION_AUTO_MEMORY=1` 时，每轮把用户请求与回答摘要追加到 `~/.xation/memory.md`，下次作为上下文注入；默认关闭。
 - 完整的 Claude Code 本地能力盘点与差距见 `docs/claude-code-feature-map.md`。
 

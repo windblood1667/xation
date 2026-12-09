@@ -102,8 +102,45 @@ test('compact: 手动压缩后返回丢弃数量并保留最近消息', async ()
   }
 
   const before = loop.history().length
-  const result = loop.compact()
+  const result = await loop.compact()
   assert.ok(result.dropped > 0)
   assert.ok(result.messages < before)
   assert.equal(loop.history()[0]?.role, 'system')
+  assert.equal(result.summarized, true)
+})
+
+test('recap: 返回模型生成的会话回顾', async () => {
+  const loop = createTurn(model(), tools(), policy(), session(), events())
+  await runTurn(loop, '回顾一下')
+  assert.equal(await loop.recap(), '回答')
+})
+
+test('compact: 摘要失败时降级为丢弃并标记失败', async () => {
+  const summaryFails: Client = {
+    async call() {
+      throw new Error('not used')
+    },
+    stream(_method: string, payload?: unknown) {
+      const request = payload as ModelRequest
+      if (request.messages[0]?.content.includes('会话压缩器')) {
+        throw new Error('summary failed')
+      }
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'text', text: '回答' }
+          yield { type: 'done', reason: 'stop' }
+        },
+      }
+    },
+    close() {},
+  }
+
+  const loop = createTurn(summaryFails, tools(), policy(), session(), events())
+  for (let index = 0; index < 8; index += 1) {
+    await runTurn(loop, `第 ${index} 条`)
+  }
+
+  const result = await loop.compact()
+  assert.equal(result.summarized, false)
+  assert.match(loop.history()[0]?.content ?? '', /已压缩/)
 })

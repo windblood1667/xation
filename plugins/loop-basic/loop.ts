@@ -20,6 +20,7 @@ import {
   compactionOptions,
   estimateMessageTokens,
   shouldAutocompact,
+  splitForCompaction,
 } from './compaction.ts'
 import type { AutocompactInput } from './compaction.ts'
 import { loadHooks, runHooks } from './hooks.ts'
@@ -181,6 +182,73 @@ export function createTurn(
     return { id: await ensureSession(), resumed, messages: transcript.length, tokens: sessionTokens }
   }
 
+  function transcriptText(messages: readonly ChatMessage[]): string {
+    return messages
+      .map((message) => {
+        const name = message.toolName === undefined ? '' : `(${message.toolName})`
+        return `${message.role}${name}: ${message.content.slice(0, 2000)}`
+      })
+      .join('\n')
+  }
+
+  async function callModelText(
+    systemPrompt: string,
+    messages: readonly ChatMessage[],
+    parent?: AbortSignal,
+  ): Promise<string | null> {
+    if (messages.length === 0) return null
+    if (parent?.aborted === true) return null
+
+    const controller = new AbortController()
+    const onAbort = (): void => controller.abort()
+    parent?.addEventListener('abort', onAbort, { once: true })
+    const timer = setTimeout(() => controller.abort(), 20_000)
+
+    try {
+      let text = ''
+      const stream = model.stream(
+        'stream',
+        {
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: transcriptText(messages) },
+          ],
+          tools: [],
+        },
+        { signal: controller.signal },
+      ) as AsyncIterable<ModelChunk>
+
+      for await (const chunk of stream) {
+        if (chunk.type === 'text') text += chunk.text
+        if (chunk.type === 'done') break
+      }
+
+      return text.trim().length > 0 ? text.trim() : null
+    } catch {
+      // 摘要/回顾失败时由调用方降级为丢弃较早消息并显示原因，不阻断主对话
+      return null
+    } finally {
+      clearTimeout(timer)
+      parent?.removeEventListener('abort', onAbort)
+    }
+  }
+
+  function summarize(messages: readonly ChatMessage[], parent?: AbortSignal): Promise<string | null> {
+    return callModelText(
+      '你是会话压缩器。把下面的较早对话压缩成一段中文摘要，保留：目标、已确认事实、改过的文件或命令、未完成任务、用户偏好。不要编造，不超过 300 字。',
+      messages,
+      parent,
+    )
+  }
+
+  async function recap(): Promise<string | null> {
+    if (transcript.length === 0) return null
+    return callModelText(
+      '用一段话回顾当前会话：用户想做什么、已经完成了什么、还有什么没完成。不要编造，不超过 120 字。',
+      transcript,
+    )
+  }
+
   function clear(): { readonly id: string } {
     transcript.length = 0
     sessionId = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
@@ -191,11 +259,32 @@ export function createTurn(
     return { id: sessionId }
   }
 
-  function compact(): { readonly dropped: number; readonly messages: number } {
-    const result = compactToKeep(transcript, compactionOptions().keepMessages)
+  async function compact(): Promise<{
+    readonly dropped: number
+    readonly messages: number
+    readonly summarized: boolean
+  }> {
+    const plan = splitForCompaction(transcript, compactionOptions().keepMessages)
+    if (plan.dropped.length === 0) {
+      return { dropped: 0, messages: transcript.length, summarized: false }
+    }
+
+    const summary = await summarize(plan.dropped)
+    const messages =
+      summary === null
+        ? compactToKeep(transcript, compactionOptions().keepMessages).messages
+        : [
+            { role: 'system' as const, content: `[会话摘要]\n${summary}` },
+            ...plan.kept,
+          ]
+
     transcript.length = 0
-    transcript.push(...result.messages)
-    return { dropped: result.dropped, messages: transcript.length }
+    transcript.push(...messages)
+    return {
+      dropped: plan.dropped.length,
+      messages: transcript.length,
+      summarized: summary !== null,
+    }
   }
 
   function history(): ChatMessage[] {
@@ -373,15 +462,41 @@ export function createTurn(
         }
       }
 
-      const compacted = shouldAutocompact(metric, autocompact)
-        ? compactToKeep(transcript, autocompact.keepMessages)
-        : { messages: [...transcript], dropped: 0 }
+      let compacted = { messages: [...transcript], dropped: 0 }
+      let summarized = false
+
+      if (shouldAutocompact(metric, autocompact)) {
+        const plan = splitForCompaction(transcript, autocompact.keepMessages)
+        if (plan.dropped.length > 0) {
+          const summary = await summarize(plan.dropped, context.signal)
+          if (context.signal.aborted) return
+
+          if (summary !== null) {
+            compacted = {
+              messages: [
+                { role: 'system', content: `[会话摘要]\n${summary}` },
+                ...plan.kept,
+              ],
+              dropped: plan.dropped.length,
+            }
+            summarized = true
+          } else {
+            compacted = compactToKeep(transcript, autocompact.keepMessages)
+          }
+
+          transcript.length = 0
+          transcript.push(...compacted.messages)
+        }
+      }
 
       if (compacted.dropped > 0 && !compactNotified) {
         compactNotified = true
+        const source = metric.source === 'usage' ? '真实用量' : '估算 token'
         yield {
           type: 'text',
-          text: `\n[compact] 上下文过长，按${metric.source === 'usage' ? '真实用量' : '估算 token'}省略了较早的 ${compacted.dropped} 条消息\n`,
+          text: summarized
+            ? `\n[compact] 按${source}把较早的 ${compacted.dropped} 条消息压缩成摘要\n`
+            : `\n[compact] 摘要失败，按${source}丢弃较早的 ${compacted.dropped} 条消息\n`,
         }
       }
 
@@ -592,5 +707,5 @@ export function createTurn(
     yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
   }
 
-  return { turn, info, sessions, resume, answer, clear, compact, history }
+  return { turn, info, sessions, resume, answer, clear, compact, history, recap }
 }
