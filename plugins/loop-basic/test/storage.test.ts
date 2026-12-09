@@ -108,8 +108,10 @@ test('clear：传入存储时转给会话路由', async () => {
   const client = session()
   const loop = loopOf(client)
 
+  assert.deepEqual(loop.sessionExists(), { exists: false })
   const result = await loop.clear({ storage: 'tree' })
   assert.equal(result.id, 's-tree-1')
+  assert.deepEqual(loop.sessionExists(), { exists: true })
   assert.deepEqual(
     client.calls.find((call) => call.method === 'create')?.payload,
     { storage: 'tree' },

@@ -350,6 +350,10 @@ export function createTurn(
     }
   }
 
+  function sessionExists(): { readonly exists: boolean } {
+    return { exists: sessionId !== null }
+  }
+
   async function clear(input: { readonly storage?: string } = {}): Promise<{ readonly id: string }> {
     transcript.length = 0
     sessionId = await newSession(input.storage ?? preferredStorage())
@@ -879,5 +883,6 @@ export function createTurn(
     sessionBackends,
     convertSession,
     sessionStorage,
+    sessionExists,
   }
 }

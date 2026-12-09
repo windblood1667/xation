@@ -1783,6 +1783,21 @@ function runInteractive(): void {
     if (key.type === 'enter') chooseStorage(storageIndex)
   }
 
+  async function maybeAskInitialStorage(): Promise<void> {
+    if ((process.env['XATION_RESUME'] ?? '').length > 0) return
+    if ((process.env['XATION_SESSION_STORAGE'] ?? '').length > 0) return
+
+    try {
+      const exists = (await loop.call('sessionExists', {})) as { exists?: boolean }
+      if (exists.exists === true) return
+      const info = (await loop.call('sessionBackends', {})) as { available?: string[] }
+      if (!Array.isArray(info.available) || info.available.length < 2) return
+      await openStorageChoice({ type: 'clear' })
+    } catch {
+      // 存储列表不可用时照常启动；首条消息会用默认后端
+    }
+  }
+
   async function showStorage(): Promise<void> {
     try {
       const info = (await loop.call('sessionBackends', {})) as {
@@ -3028,6 +3043,7 @@ function runInteractive(): void {
     if (result.submit !== undefined) void submit(result.submit)
   }
 
+  void maybeAskInitialStorage()
   process.stdout.on('resize', () => renderer.render(state))
   process.stdin.setRawMode(true)
   process.stdin.resume()
