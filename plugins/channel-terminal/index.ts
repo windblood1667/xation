@@ -1,5 +1,6 @@
 import readline from 'node:readline'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import { spawn } from 'node:child_process'
@@ -146,6 +147,14 @@ function storageLabel(storage: string): string {
   if (storage === 'tree') return '树形'
   if (storage === 'memory') return '内存'
   return storage.length > 0 ? storage : '未知'
+}
+
+function expandHome(target: string): string {
+  if (target === '~') return os.homedir()
+  if (target.startsWith('~/') || target.startsWith('~\\')) {
+    return path.join(os.homedir(), target.slice(2))
+  }
+  return target
 }
 
 function openExternal(url: string): void {
@@ -392,7 +401,7 @@ async function generateRecapText(): Promise<string | null> {
 
 async function switchWorkspace(target: string): Promise<WorkspaceSwitch> {
   const previous = process.env['XATION_WORKSPACE'] ?? process.cwd()
-  const resolved = path.resolve(previous, target)
+  const resolved = path.resolve(previous, expandHome(target))
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
     return {
       ok: false,
