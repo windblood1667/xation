@@ -1,7 +1,6 @@
 import type { ChatMessage } from '../../contracts/chat-model/types.ts'
 
 export interface CompactionOptions {
-  readonly maxChars: number
   readonly keepMessages: number
 }
 
@@ -23,6 +22,14 @@ export interface AutocompactConfig {
   readonly keepMessages: number
 }
 
+export interface AutocompactMetric {
+  readonly tokens: number
+  readonly source: 'usage' | 'estimate'
+  readonly contextWindow: number
+}
+
+const CJK = /[\u3000-\u9fff\uff00-\uffef]/
+
 function envNumber(name: string, fallback: number): number {
   const parsed = Number(process.env[name] ?? '')
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
@@ -30,36 +37,44 @@ function envNumber(name: string, fallback: number): number {
 
 export function compactionOptions(): CompactionOptions {
   return {
-    maxChars: envNumber('XATION_COMPACT_CHARS', 120_000),
     keepMessages: envNumber('XATION_COMPACT_KEEP', 12),
   }
 }
 
-export function autocompactFrom(input: AutocompactInput | undefined): AutocompactConfig | null {
-  if (input === undefined) return null
-
-  const mode = input.mode
-  if (mode !== 'off' && mode !== 'percent' && mode !== 'tokens') return null
-
-  const percent = Number(input.percent ?? '')
-  const tokens = Number(input.tokens ?? '')
+export function autocompactFrom(input: AutocompactInput | undefined): AutocompactConfig {
+  const mode = input?.mode
+  const percent = Number(input?.percent ?? '')
+  const tokens = Number(input?.tokens ?? '')
 
   return {
-    mode,
-    percent: Number.isFinite(percent) && percent > 0 && percent < 100 ? Math.floor(percent) : 80,
+    mode: mode === 'off' || mode === 'tokens' ? mode : 'percent',
+    percent:
+      Number.isFinite(percent) && percent > 0 && percent < 100 ? Math.floor(percent) : 80,
     tokens: Number.isFinite(tokens) && tokens > 0 ? Math.floor(tokens) : 100_000,
     keepMessages: envNumber('XATION_COMPACT_KEEP', 12),
   }
 }
 
+export function estimateMessageTokens(messages: readonly ChatMessage[]): number {
+  let tokens = 0
+  for (const message of messages) {
+    for (const character of message.content) {
+      tokens += CJK.test(character) ? 1 : 0.25
+    }
+  }
+  return Math.ceil(tokens)
+}
+
 export function shouldAutocompact(
-  inputTokens: number,
-  contextWindow: number,
+  metric: AutocompactMetric,
   config: AutocompactConfig,
 ): boolean {
-  if (config.mode === 'off' || inputTokens <= 0) return false
-  if (config.mode === 'tokens') return inputTokens >= config.tokens
-  return contextWindow > 0 && inputTokens * 100 >= contextWindow * config.percent
+  if (config.mode === 'off' || metric.tokens <= 0) return false
+  if (config.mode === 'tokens') return metric.tokens >= config.tokens
+  return (
+    metric.contextWindow > 0 &&
+    metric.tokens * 100 >= metric.contextWindow * config.percent
+  )
 }
 
 export function compactToKeep(
@@ -87,16 +102,4 @@ export function compactToKeep(
     ],
     dropped: start,
   }
-}
-
-export function compactMessages(
-  messages: readonly ChatMessage[],
-  options: CompactionOptions = compactionOptions(),
-): CompactionResult {
-  const chars = messages.reduce((total, message) => total + message.content.length, 0)
-  if (chars <= options.maxChars) {
-    return { messages: [...messages], dropped: 0 }
-  }
-
-  return compactToKeep(messages, options.keepMessages)
 }

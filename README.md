@@ -103,7 +103,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
 - **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market remove <名字> --trust`；安装后重启生效，信任来源记录到 `~/.xation/plugin-trust.json`。
 - **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供诊断、跳转定义、悬停、引用、重命名五个工具；重命名只应用工作目录内的编辑。
-- **自动压缩**：`/autocompact 80%` 按上下文窗口百分比触发，`/autocompact 120000` 按绝对 token 数触发，`/autocompact off` 关闭。未设置时沿用字符阈值 `XATION_COMPACT_CHARS`（默认 120000），保留最近 `XATION_COMPACT_KEEP` 条（默认 12）；`/compact` 可手动触发。
+- **自动压缩**：只有一条 token 路径。`/autocompact 80%` 按模型报告的上下文窗口百分比触发，`/autocompact 120000` 按绝对 token 数触发，`/autocompact off` 关闭。优先使用模型回报的真实输入 token；模型没有回报时，用当前消息估算 token。百分比模式要求模型插件报告上下文窗口；没有报告时命令会拒绝设置并提示改用 token 数。保留最近 `XATION_COMPACT_KEEP` 条（默认 12）；`/compact` 可手动触发。压缩语义是丢弃较早消息并留下系统提示，不是模型摘要。
 - **自动记忆**：`XATION_AUTO_MEMORY=1` 时，每轮把用户请求与回答摘要追加到 `~/.xation/memory.md`，下次作为上下文注入；默认关闭。
 - 完整的 Claude Code 本地能力盘点与差距见 `docs/claude-code-feature-map.md`。
 

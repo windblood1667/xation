@@ -16,9 +16,9 @@ import {
 } from './extensions.ts'
 import {
   autocompactFrom,
-  compactMessages,
   compactToKeep,
   compactionOptions,
+  estimateMessageTokens,
   shouldAutocompact,
 } from './compaction.ts'
 import type { AutocompactInput } from './compaction.ts'
@@ -105,6 +105,8 @@ export function createTurn(
   let sessionTokens = 0
   let lastInputTokens = 0
   let lastContextWindow = 0
+  let describedContextWindow = 0
+  let warnedNoContextWindow = false
 
   async function ensureSession(): Promise<string> {
     if (sessionId !== null) return sessionId
@@ -318,9 +320,19 @@ export function createTurn(
 
     let modelName = '未知模型'
     try {
-      const info = (await model.call('describe', {})) as { model?: unknown } | null
+      const info = (await model.call('describe', {})) as {
+        model?: unknown
+        contextWindow?: unknown
+      } | null
       if (info !== null && typeof info.model === 'string' && info.model.length > 0) {
         modelName = info.model
+      }
+      if (
+        info !== null &&
+        typeof info.contextWindow === 'number' &&
+        info.contextWindow > 0
+      ) {
+        describedContextWindow = Math.floor(info.contextWindow)
       }
     } catch {
       // 旧模型插件没有 describe；系统提示里用通用名称，不影响对话
@@ -342,20 +354,34 @@ export function createTurn(
       const calls: ToolCall[] = []
       let answer = ''
       const autocompact = autocompactFrom(payload.autocompact)
-      const compacted =
-        autocompact === null
-          ? compactMessages(transcript, compactionOptions())
-          : autocompact.mode === 'off'
-            ? { messages: [...transcript], dropped: 0 }
-            : shouldAutocompact(lastInputTokens, lastContextWindow, autocompact)
-              ? compactToKeep(transcript, autocompact.keepMessages)
-              : { messages: [...transcript], dropped: 0 }
+      const metric = {
+        tokens: lastInputTokens > 0 ? lastInputTokens : estimateMessageTokens(transcript),
+        source: lastInputTokens > 0 ? ('usage' as const) : ('estimate' as const),
+        contextWindow:
+          lastContextWindow > 0 ? lastContextWindow : describedContextWindow,
+      }
+
+      if (
+        autocompact.mode === 'percent' &&
+        metric.contextWindow <= 0 &&
+        !warnedNoContextWindow
+      ) {
+        warnedNoContextWindow = true
+        yield {
+          type: 'text',
+          text: '\n[compact] 当前模型没有报告上下文窗口，百分比阈值暂不生效。下一步：/doctor 或改用 /autocompact <token>\n',
+        }
+      }
+
+      const compacted = shouldAutocompact(metric, autocompact)
+        ? compactToKeep(transcript, autocompact.keepMessages)
+        : { messages: [...transcript], dropped: 0 }
 
       if (compacted.dropped > 0 && !compactNotified) {
         compactNotified = true
         yield {
           type: 'text',
-          text: `\n[compact] 上下文过长，省略了较早的 ${compacted.dropped} 条消息\n`,
+          text: `\n[compact] 上下文过长，按${metric.source === 'usage' ? '真实用量' : '估算 token'}省略了较早的 ${compacted.dropped} 条消息\n`,
         }
       }
 

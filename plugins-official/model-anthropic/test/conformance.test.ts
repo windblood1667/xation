@@ -73,6 +73,6 @@ test('契约一致性：工具调用以 done:tool_calls 收尾', async () => {
 })
 
 test('契约一致性：describe 返回当前模型名', () => {
-  const model = createModel(options)
-  assert.deepEqual(model.describe?.(), { model: 'claude-test' })
+  const model = createModel({ ...options, contextWindow: 23456 })
+  assert.deepEqual(model.describe?.(), { model: 'claude-test', contextWindow: 23456 })
 })

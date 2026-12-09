@@ -26,6 +26,6 @@ await serve({
   provides: { 'chat-model': '1.2.0' },
   methods: {
     stream: (payload, context) => model.stream(payload as ModelRequest, { signal: context.signal }),
-    describe: () => ({ model: model.describe?.().model ?? '' }),
+    describe: () => model.describe?.() ?? { model: '' },
   },
 })

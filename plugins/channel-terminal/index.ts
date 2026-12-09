@@ -1452,25 +1452,40 @@ function runInteractive(): void {
     }
   }
 
+  async function modelContextWindow(): Promise<number> {
+    try {
+      const info = (await model.call('describe', {})) as { contextWindow?: unknown } | null
+      return info !== null && typeof info.contextWindow === 'number' && info.contextWindow > 0
+        ? Math.floor(info.contextWindow)
+        : 0
+    } catch {
+      // 旧模型插件没有 describe；窗口未知时百分比模式会被明确拒绝
+      return 0
+    }
+  }
+
   async function handleAutocompact(arg: string): Promise<void> {
     const stored = (await settings.call('all', {})) as Record<string, string>
+    const window = await modelContextWindow()
 
     if (arg.length === 0) {
-      const mode = stored['autocompact.mode']
+      const mode = stored['autocompact.mode'] ?? 'percent'
       if (mode === 'percent') {
+        const percent = Number(stored['autocompact.percent'] ?? '80')
         set({
           type: 'system',
-          text: `自动压缩：上下文 ${stored['autocompact.percent'] ?? '80'}%`,
+          text:
+            window > 0
+              ? `自动压缩：上下文 ${percent}%（窗口 ${window}，约 ${Math.floor((window * percent) / 100)} token；优先真实用量，缺失时按消息估算）`
+              : `自动压缩：上下文 ${percent}%，但当前模型没有报告窗口，百分比不会生效。下一步：/autocompact <token> 或 /doctor`,
         })
       } else if (mode === 'tokens') {
         set({
           type: 'system',
-          text: `自动压缩：${stored['autocompact.tokens'] ?? '100000'} token`,
+          text: `自动压缩：${stored['autocompact.tokens'] ?? '100000'} token（优先真实用量，缺失时按消息估算）`,
         })
-      } else if (mode === 'off') {
-        set({ type: 'system', text: '自动压缩：关闭' })
       } else {
-        set({ type: 'system', text: '自动压缩：默认字符阈值；用 80% 或 120000 覆盖' })
+        set({ type: 'system', text: '自动压缩：关闭' })
       }
       return
     }
@@ -1488,6 +1503,13 @@ function runInteractive(): void {
       const percent = Number(percentMatch[1])
       if (!Number.isFinite(percent) || percent <= 0 || percent >= 100) {
         set({ type: 'system', text: '百分比要在 1 到 99 之间' })
+        return
+      }
+      if (window <= 0) {
+        set({
+          type: 'system',
+          text: '当前模型没有报告上下文窗口，百分比阈值不会生效。下一步：/autocompact <token>，或换一个报告窗口的模型插件',
+        })
         return
       }
       await settings.call('set', { key: 'autocompact.mode', value: 'percent' })
@@ -1562,6 +1584,21 @@ function runInteractive(): void {
 
     const sessions = process.env['XATION_SESSION_DIR'] ?? path.join(home, 'sessions')
     lines.push(fs.existsSync(sessions) ? `✓ 会话目录：${sessions}` : `· 会话目录尚未创建：${sessions}`)
+
+    const autoMode = stored['autocompact.mode'] ?? 'percent'
+    if (autoMode === 'off') {
+      lines.push('· 自动压缩：关闭')
+    } else if (autoMode === 'tokens') {
+      lines.push(`✓ 自动压缩：${stored['autocompact.tokens'] ?? '100000'} token`)
+    } else {
+      const window = await modelContextWindow()
+      const percent = stored['autocompact.percent'] ?? '80'
+      lines.push(
+        window > 0
+          ? `✓ 自动压缩：上下文 ${percent}%（窗口 ${window}）`
+          : `✗ 自动压缩：百分比模式，但当前模型没有报告窗口。下一步：/autocompact <token>`,
+      )
+    }
 
     const runtime = process.execPath
     lines.push(fs.existsSync(runtime) ? `✓ 运行时：${runtime}` : `✗ 运行时不存在：${runtime}`)

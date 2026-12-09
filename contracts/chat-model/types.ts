@@ -40,5 +40,5 @@ export type ModelChunk =
 
 export interface ChatModel {
   stream(request: ModelRequest, options: { signal: AbortSignal }): AsyncIterable<ModelChunk>
-  describe?(): { readonly model: string }
+  describe?(): { readonly model: string; readonly contextWindow?: number }
 }

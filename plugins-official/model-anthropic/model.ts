@@ -356,5 +356,11 @@ export function createModel(options: AnthropicOptions): ChatModel {
     }
   }
 
-  return { stream, describe: () => ({ model: options.model }) }
+  return {
+    stream,
+    describe: () => ({
+      model: options.model,
+      ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+    }),
+  }
 }

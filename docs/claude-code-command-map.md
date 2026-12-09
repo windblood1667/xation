@@ -38,7 +38,7 @@
 | `/skills` | 技能工具 | 部分：模型可按需加载，没有列表命令 |
 | `/init` | `/init` | 已有：生成 `XATION.md` |
 | `/doctor` | `/doctor` | 已有：体检并给出下一步 |
-| `/autocompact` | `/autocompact` | 已有：off / 百分比 / token |
+| `/autocompact` | `/autocompact` | 已有：off / 百分比 / token；统一 token 口径，真实用量优先、缺失时估算 |
 
 ## 2. 建议补的命令
 
@@ -86,7 +86,7 @@
 | `/theme`、`/color`、`/statusline`、`/scroll-speed` | 不做命令；主题文件与 `tui.json` 已有 |
 | `/vim`、`/voice`、`/focus`、`/brief`、`/wellbeing`、`/fast` | 暂不做；需要时做成配置或插件 |
 | `/terminal-setup` | 不做；不同终端各自设置 |
-| `/autocompact` | 暂不做命令；已有 `XATION_COMPACT_CHARS` |
+| `/autocompact` | 已做：off / 百分比 / token，统一 token 口径 |
 | `/advisor`、`/auto-mode-setup` | 审批器已在 `/settings`，分类器配置不单独开命令 |
 | `/keybindings`、`/keybindings-help` | 键位映射已有 `tui.json` 的 `bindings` |
 | `/output-style` | 暂不做；和系统提示模板重叠 |

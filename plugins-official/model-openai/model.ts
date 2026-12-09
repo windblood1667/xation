@@ -448,5 +448,11 @@ export function createModel(options: ModelOptions): ChatModel {
     }
   }
 
-  return { stream, describe: () => ({ model: options.model }) }
+  return {
+    stream,
+    describe: () => ({
+      model: options.model,
+      ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+    }),
+  }
 }
