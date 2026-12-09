@@ -2,7 +2,7 @@
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT="$ROOT/dist/xation"
+OUT="${XATION_DIST_ROOT:-$ROOT/dist}/xation"
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) BINARY=xation.exe ;;

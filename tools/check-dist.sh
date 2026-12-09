@@ -2,7 +2,7 @@
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DIST="$ROOT/dist"
+DIST=${XATION_DIST_ROOT:-"$ROOT/dist"}
 failures=0
 
 check() {
