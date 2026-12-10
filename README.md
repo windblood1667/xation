@@ -49,7 +49,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - 工具调用显示为卡片，默认折叠成一行（工具名 + 行数）；点击卡片或 `Ctrl+E` 展开/收起，`Ctrl+J/K` 可移动焦点后按 `Enter` 切换单张。
 - 思考流单独显示为“思考”卡片，同样支持鼠标点击、`Ctrl+E` 与焦点展开；两个真模型实现分别解析 OpenAI 的 reasoning_content 与 Anthropic 的 thinking_delta。
 - 全屏视图支持鼠标滚轮滚动，也可用 `PgUp` / `PgDn` 翻页、`Ctrl+Home` / `Ctrl+End` 到顶/底；转录视图用 ↑↓ 或滚轮滚动。
-- `/trust` —— 当前目录是否已信任
+- `/trust` / `/trust add` —— 查看当前目录是否已信任；`/trust add` 信任当前目录，项目 MCP 配置要再 `/cd .` 才会加载
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本
 - `/init` —— 扫描项目并生成 `XATION.md`；已存在时不覆盖
@@ -106,7 +106,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
 - **自动审批器**：Shift+Tab 的 auto 模式不再无条件放行，而是把工具名、参数、工作目录交给审批器。在 `/settings` 里切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。审批器出错或回答不明确时转人工确认。
 - **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
-- **MCP**：由独立插件 `tool-mcp` 提供，工具经 `tool-hub` 聚合；`~/.xation/mcp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
+- **MCP**：由独立插件 `tool-mcp` 提供，工具经 `tool-hub` 聚合。默认检测 `~/.xation/mcp.json`、`<工作区>/mcp.json`、`<工作区>/.xation/mcp.json`，后读到的同名服务器覆盖前面的；项目文件只在目录已信任时加载。`/settings` 的“MCP 配置检测”可以用逗号分隔的路径替换默认列表，支持 `~` 和相对工作区的路径；`XATION_MCP_FILE` 单文件覆盖、`XATION_MCP_FILES` 列表覆盖仍可用。改完重启或 `/cd` 生效。每个文件仍是 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
 - **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market remove <名字> --trust`；安装后重启生效，信任来源记录到 `~/.xation/plugin-trust.json`。
 - **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供诊断、跳转定义、悬停、引用、重命名五个工具；重命名只应用工作目录内的编辑。

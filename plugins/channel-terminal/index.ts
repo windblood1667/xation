@@ -118,6 +118,7 @@ type SettingKey =
   | 'recap.baseUrl'
   | 'recap.model'
   | 'recap.apiKey'
+  | 'mcp.files'
   | 'approver.provider'
   | 'approver.baseUrl'
   | 'approver.model'
@@ -148,6 +149,8 @@ function storageLabel(storage: string): string {
   if (storage === 'memory') return '内存'
   return storage.length > 0 ? storage : '未知'
 }
+
+const DEFAULT_MCP_FILES_LABEL = `${xationHome()}/mcp.json, mcp.json, .xation/mcp.json`
 
 function expandHome(target: string): string {
   if (target === '~') return os.homedir()
@@ -781,9 +784,14 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
     }
 
     case '/trust': {
+      if (rest.trim() === 'add') {
+        if (isTrusted(process.cwd())) return `已信任：${process.cwd()}`
+        trustDirectory(process.cwd())
+        return `已信任：${process.cwd()}。下一步：/cd . 让项目 MCP 配置重新加载`
+      }
       return isTrusted(process.cwd())
         ? `已信任：${process.cwd()}\n${trustPath()}`
-        : `未信任：${process.cwd()}。下一步：重新启动并按确认页选择“信任”`
+        : `未信任：${process.cwd()}。下一步：/trust add 信任当前目录，或重启后在确认页选择“信任”`
     }
 
     case '/transcript':
@@ -1285,6 +1293,7 @@ function runInteractive(): void {
             { key: 'recap.apiKey' as const, label: '回顾密钥', kind: 'secret' as const },
           ]
         : []),
+      { key: 'mcp.files', label: 'MCP 配置检测', kind: 'text' },
       {
         key: 'approver.provider',
         label: '审批器',
@@ -1305,6 +1314,9 @@ function runInteractive(): void {
     if (item.key === 'notify') return tuiConfig.notify
     if (item.key === 'recap.enabled') return settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return settingsValues['recap.provider'] ?? 'current'
+    if (item.key === 'mcp.files') {
+      return settingsValues['mcp.files'] ?? DEFAULT_MCP_FILES_LABEL
+    }
     if (item.key === 'approver.provider') {
       return settingsValues['approver.provider'] ?? 'current'
     }

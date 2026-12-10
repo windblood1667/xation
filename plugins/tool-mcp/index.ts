@@ -2,37 +2,72 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { serve } from '../../sdk/src/index.ts'
+import type { Client } from '../../sdk/src/index.ts'
 import type { ToolCall } from '../../contracts/tool/types.ts'
+import { resolveConfigFiles } from './files.ts'
 import { createMcpBridge } from './mcp.ts'
+import type { McpBridge, McpConfigFile, McpOptions } from './mcp.ts'
+import { isTrusted } from './trust.ts'
 
-const bridge = await createMcpBridge()
-process.on('exit', () => bridge.close())
+let workspace = process.env['XATION_WORKSPACE'] ?? process.cwd()
+let settings: Client | undefined
 
-await serve({
+let resolveBridge: (bridge: McpBridge) => void = () => {}
+const ready = new Promise<McpBridge>((resolve) => {
+  resolveBridge = resolve
+})
+
+async function configFiles(): Promise<McpConfigFile[]> {
+  let value = ''
+  if (settings !== undefined) {
+    try {
+      const all = (await settings.call('all', {})) as Record<string, string>
+      value = all['mcp.files'] ?? ''
+    } catch {
+      // 设置不可用时使用默认检测列表
+    }
+  }
+  return resolveConfigFiles({ workspace, value })
+}
+
+async function mcpOptions(): Promise<McpOptions> {
+  return { workspace, files: await configFiles(), trusted: isTrusted(workspace) }
+}
+
+const runtime = await serve({
   name: 'tool-mcp',
   version: '0.1.0',
   provides: { 'tool-mcp': '1.0.0' },
+  optionalRequires: { settings: '^1.0.0' },
   methods: {
-    list: () => bridge.tools,
-    call: (payload) => {
+    list: async () => (await ready).tools,
+    call: async (payload) => {
       const call = (payload ?? {}) as ToolCall
-      return bridge.call(String(call.name ?? ''), call.args ?? {})
+      return (await ready).call(String(call.name ?? ''), call.args ?? {})
     },
     setWorkspace: async (payload) => {
       const target = path.resolve(String((payload as { path?: unknown }).path ?? ''))
       if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
         throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
       }
+
       process.chdir(target)
       process.env['XATION_WORKSPACE'] = target
-      await bridge.restart()
-      return { workspace: target }
+      workspace = target
+
+      const bridge = await ready
+      await bridge.restart(await mcpOptions())
+      return { workspace: target, warnings: bridge.describe().warnings }
     },
-    currentWorkspace: () => ({ workspace: process.env['XATION_WORKSPACE'] ?? process.cwd() }),
-    describe: () => ({
-      capability: 'tool-mcp',
-      version: '1.0.0',
-      tools: bridge.tools.map((tool) => tool.name),
-    }),
+    currentWorkspace: () => ({ workspace }),
+    describe: async () => {
+      const bridge = await ready
+      return { capability: 'tool-mcp', version: '1.0.0', ...bridge.describe() }
+    },
   },
 })
+
+settings = runtime.has('settings') ? runtime.client('settings') : undefined
+const bridge = await createMcpBridge(await mcpOptions())
+resolveBridge(bridge)
+process.on('exit', () => bridge.close())

@@ -2,5 +2,6 @@
   "name": "tool-mcp",
   "version": "0.1.0",
   "main": "index.ts",
-  "provides": { "tool-mcp": "1.0.0" }
+  "provides": { "tool-mcp": "1.0.0" },
+  "optionalRequires": { "settings": "^1.0.0" }
 }

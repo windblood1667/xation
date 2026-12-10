@@ -1,10 +1,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 
 import type { ToolDescriptor } from '../../contracts/tool/types.ts'
-import { xationHome } from '../../sdk/src/index.ts'
 
 interface ServerConfig {
   readonly command?: string
@@ -12,6 +9,17 @@ interface ServerConfig {
   readonly env?: Readonly<Record<string, string>>
   readonly url?: string
   readonly headers?: Readonly<Record<string, string>>
+}
+
+export interface McpConfigFile {
+  readonly path: string
+  readonly project: boolean
+}
+
+export interface McpOptions {
+  readonly workspace: string
+  readonly files: readonly McpConfigFile[]
+  readonly trusted: boolean
 }
 
 interface RawTool {
@@ -256,33 +264,64 @@ class Server {
 export interface McpBridge {
   readonly tools: readonly ToolDescriptor[]
   call(name: string, args: Record<string, unknown>): Promise<string>
-  restart(): Promise<void>
+  restart(options: McpOptions): Promise<void>
+  describe(): {
+    readonly files: readonly string[]
+    readonly servers: readonly string[]
+    readonly warnings: readonly string[]
+  }
   close(): void
 }
 
-function configFile(): string {
-  return process.env['XATION_MCP_FILE'] ?? path.join(xationHome(), 'mcp.json')
-}
+function loadConfig(options: McpOptions): {
+  servers: Record<string, ServerConfig>
+  warnings: string[]
+  files: string[]
+} {
+  const servers: Record<string, ServerConfig> = {}
+  const warnings: string[] = []
+  const files: string[] = []
 
-function loadServers(): Record<string, ServerConfig> {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(configFile(), 'utf8')) as {
-      servers?: Record<string, ServerConfig>
+  for (const file of options.files) {
+    if (!fs.existsSync(file.path)) continue
+    if (file.project && !options.trusted) {
+      warnings.push(`跳过项目 MCP 配置 ${file.path}：目录未信任`)
+      continue
     }
-    return parsed.servers ?? {}
-  } catch {
-    // 没有 MCP 配置就是没有外部工具
-    return {}
+
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file.path, 'utf8')) as { servers?: unknown }
+      if (parsed.servers === null || typeof parsed.servers !== 'object') {
+        warnings.push(`MCP 配置没有 servers：${file.path}`)
+        continue
+      }
+      Object.assign(servers, parsed.servers as Record<string, ServerConfig>)
+      files.push(file.path)
+    } catch (error) {
+      warnings.push(
+        `MCP 配置损坏：${file.path}（${error instanceof Error ? error.message : String(error)}）`,
+      )
+    }
   }
+
+  return { servers, warnings, files }
 }
 
-export async function createMcpBridge(): Promise<McpBridge> {
+export async function createMcpBridge(options: McpOptions): Promise<McpBridge> {
   const servers: Server[] = []
   const tools: ToolDescriptor[] = []
+  let warnings: string[] = []
+  let loadedFiles: string[] = []
+  let serverNames: string[] = []
 
-  async function startAll(): Promise<void> {
+  async function startAll(current: McpOptions): Promise<void> {
+    const loaded = loadConfig(current)
+    warnings = loaded.warnings
+    loadedFiles = loaded.files
+    serverNames = Object.keys(loaded.servers)
+
     await Promise.all(
-      Object.entries(loadServers()).map(async ([name, config]) => {
+      Object.entries(loaded.servers).map(async ([name, config]) => {
         const command = config.command
         const url = config.url
         const hasCommand = typeof command === 'string' && command.length > 0
@@ -304,7 +343,7 @@ export async function createMcpBridge(): Promise<McpBridge> {
     tools.push(...servers.flatMap((server) => server.descriptors()))
   }
 
-  await startAll()
+  await startAll(options)
   rebuildTools()
 
   return {
@@ -324,12 +363,15 @@ export async function createMcpBridge(): Promise<McpBridge> {
       }
       return server.call(toolName, args)
     },
-    async restart() {
+    async restart(next) {
       for (const server of servers) server.close()
       servers.length = 0
       tools.length = 0
-      await startAll()
+      await startAll(next)
       rebuildTools()
+    },
+    describe() {
+      return { files: loadedFiles, servers: serverNames, warnings }
     },
     close() {
       for (const server of servers) server.close()
