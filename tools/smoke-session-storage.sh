@@ -20,7 +20,7 @@ for d in "$ROOT"/plugins/*; do
 done
 ln -s "$ROOT/plugins-official/session-tree" "$ASSEMBLY/session-tree"
 
-OUT=$(printf '/storage\n/clear tree\n你好\n/storage\n/sessions\n/convert current jsonl\n/storage\n/sessions\n' |
+OUT=$(printf '/storage\n/clear tree\n你好\n/storage\n/sessions\n/convert jsonl\n/storage\n/sessions\n' |
   XATION_HOME="$TMP/home" XATION_SESSION_DIR="$TMP/sessions" XATION_SESSION_TREE_DIR="$TMP/tree" \
   "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
 printf '%s\n' "$OUT"

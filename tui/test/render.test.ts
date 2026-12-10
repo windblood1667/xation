@@ -793,9 +793,9 @@ test('suggestions: 候选超过窗口时随选中项滚动', () => {
     if (hit !== null && hit.area === 'suggestion') hits.push(hit.index)
   }
 
-  assert.equal(hits.length, 9)
+  assert.equal(hits.length, 8)
   assert.equal(hits[0], 6)
-  assert.equal(hits.at(-1), 14)
+  assert.equal(hits.at(-1), 13)
   assert.ok(!hits.includes(0))
 })
 

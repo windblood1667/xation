@@ -57,8 +57,9 @@ export function createRouter(options: RouterOptions): Router {
   function backendOf(name: string): Backend {
     const found = byName.get(name)
     if (found === undefined) {
+      const names = available().join('、')
       throw new Error(
-        `没有安装存储后端 ${name}。下一步：安装 session-${name}，或换一个已安装的后端`,
+        `没有安装存储后端 ${name}。可用：${names.length > 0 ? names : '无'}。下一步：先 /storage 查看可用后端，或安装对应存储插件`,
       )
     }
     return found

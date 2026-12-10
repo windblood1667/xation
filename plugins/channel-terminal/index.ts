@@ -766,10 +766,10 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
     case '/convert': {
       const parts = rest.split(/\s+/).filter((part) => part.length > 0)
-      const target = parts[0] ?? 'current'
-      const storage = parts[1] ?? ''
+      const storage = parts[0] ?? ''
+      const target = parts[1] ?? 'current'
       if (storage.length === 0) {
-        return '用法：/convert [会话 id|current] <jsonl|tree|memory>'
+        return '用法：/convert <jsonl|tree|memory> [会话 id]'
       }
       let sessionId = target
       if (sessionId === 'current') {
@@ -1111,6 +1111,7 @@ function runInteractive(): void {
       prompt: tuiConfig.prompt,
       workingFormat: tuiConfig.workingFormat,
       suggestionWidth: tuiConfig.suggestionWidth,
+      suggestionLimit: tuiConfig.suggestionLimit,
       mouse: true,
     },
   })
@@ -1438,6 +1439,12 @@ function runInteractive(): void {
     const provider = settingsValues['approver.provider'] ?? 'current'
     return [
       { key: 'notify', label: '响铃', kind: 'boolean' },
+      {
+        key: 'suggestionLimit',
+        label: '补全条数',
+        kind: 'choice',
+        values: ['4', '6', '8', '12', '16'],
+      },
       { key: 'recap.enabled', label: '自动回顾', kind: 'boolean' },
       {
         key: 'recap.provider',
@@ -1471,6 +1478,7 @@ function runInteractive(): void {
 
   function settingValue(item: SettingItem): string {
     if (item.key === 'notify') return tuiConfig.notify
+    if (item.key === 'suggestionLimit') return String(tuiConfig.suggestionLimit)
     if (item.key === 'recap.enabled') return settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return settingsValues['recap.provider'] ?? 'current'
     if (item.key === 'approver.provider') {
@@ -1539,6 +1547,16 @@ function runInteractive(): void {
     }
 
     settingsSchema = []
+    let activePlugins: Set<string> | null = null
+    try {
+      activePlugins = new Set(
+        (await pluginStatus())
+          .filter((plugin) => plugin.state === 'active')
+          .map((plugin) => plugin.name),
+      )
+    } catch {
+      // 插件状态不可用时不过滤注册项，避免把本可用的配置藏掉
+    }
     try {
       const groups = (await settings.call('schema', {})) as Array<{
         plugin?: unknown
@@ -1549,6 +1567,7 @@ function runInteractive(): void {
         const plugin = (group as { plugin?: unknown }).plugin
         const items = (group as { items?: unknown }).items
         if (typeof plugin !== 'string' || !Array.isArray(items)) continue
+        if (activePlugins !== null && !activePlugins.has(plugin)) continue
 
         for (const raw of items) {
           if (raw === null || typeof raw !== 'object') continue
@@ -2217,8 +2236,8 @@ function runInteractive(): void {
 
   async function handleConvertCommand(rest: string): Promise<void> {
     const parts = rest.split(/\s+/).filter((part) => part.length > 0)
-    const target = parts[0] ?? 'current'
-    const storage = parts[1] ?? ''
+    const storage = parts[0] ?? ''
+    const target = parts[1] ?? 'current'
 
     let sessionId = target
     if (sessionId === 'current' || sessionId.length === 0) {
@@ -2388,6 +2407,11 @@ function runInteractive(): void {
       if (values.length === 0) return
       const current = values.indexOf(settingValue(item))
       const next = values[(current + delta + values.length) % values.length] ?? values[0] ?? ''
+      if (item.key === 'suggestionLimit') {
+        saveSetting({ suggestionLimit: Number(next) })
+        settingsModal()
+        return
+      }
       await saveStored(item.key, next)
       settingsModal()
     }

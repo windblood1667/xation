@@ -196,3 +196,13 @@ test('config.suggestionWidth.long: 命令补全描述可以调长', () => {
   const { config } = parseTuiConfig({ suggestionWidth: 80 })
   assert.equal(config.suggestionWidth, 80)
 })
+
+test('config.suggestionLimit.short: 命令补全一次少显示几条', () => {
+  const { config } = parseTuiConfig({ suggestionLimit: 4 })
+  assert.equal(config.suggestionLimit, 4)
+})
+
+test('config.suggestionLimit.long: 命令补全一次多显示几条', () => {
+  const { config } = parseTuiConfig({ suggestionLimit: 16 })
+  assert.equal(config.suggestionLimit, 16)
+})

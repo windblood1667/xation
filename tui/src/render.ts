@@ -572,7 +572,8 @@ export function createRenderer(
     const lines: string[] = ['']
 
     const hasBusyLine = state.busy
-    const suggestionLimit = Math.max(0, height - 9)
+    const capacity = Math.max(0, height - 9)
+    const suggestionLimit = Math.min(layout.suggestionLimit, capacity)
     const suggestions =
       state.modal === null && state.ask === null && suggestionLimit > 0
         ? commandSuggestions(state.input)

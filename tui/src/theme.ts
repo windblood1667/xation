@@ -110,6 +110,7 @@ export interface LayoutOptions {
   readonly prompt: string
   readonly workingFormat: string
   readonly suggestionWidth: number
+  readonly suggestionLimit: number
   readonly mouse: boolean
 }
 
@@ -119,6 +120,7 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   prompt: '> ',
   workingFormat: 'Working… ({time} · {tokens} tok)',
   suggestionWidth: 36,
+  suggestionLimit: 8,
   mouse: true,
 }
 

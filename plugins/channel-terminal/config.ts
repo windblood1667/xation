@@ -19,6 +19,7 @@ export interface TuiConfig {
   readonly workingFormat: string
   readonly workedFormat: string
   readonly suggestionWidth: number
+  readonly suggestionLimit: number
   readonly notify: TuiNotify
   readonly themeFile: string
   readonly bindings: Readonly<Record<string, string>>
@@ -37,6 +38,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   workingFormat: 'Working… ({time} · {tokens} tok)',
   workedFormat: 'Worked for {duration}, took {tokens} tok.',
   suggestionWidth: 36,
+  suggestionLimit: 8,
   notify: 'off',
   themeFile: '',
   bindings: {},
@@ -101,14 +103,21 @@ function pickPositiveInt(
   raw: Record<string, unknown>,
   key: string,
   fallback: number,
+  minimum: number,
+  maximum: number,
   warnings: string[],
 ): number {
   const value = raw[key]
   if (value === undefined) return fallback
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 12 && value <= 120) {
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= minimum &&
+    value <= maximum
+  ) {
     return value
   }
-  warnings.push(`${key} 必须是 12–120 的整数，已用默认值 ${fallback}`)
+  warnings.push(`${key} 必须是 ${minimum}–${maximum} 的整数，已用默认值 ${fallback}`)
   return fallback
 }
 
@@ -150,6 +159,16 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       source,
       'suggestionWidth',
       DEFAULT_TUI_CONFIG.suggestionWidth,
+      12,
+      120,
+      warnings,
+    ),
+    suggestionLimit: pickPositiveInt(
+      source,
+      'suggestionLimit',
+      DEFAULT_TUI_CONFIG.suggestionLimit,
+      1,
+      20,
       warnings,
     ),
     notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings),

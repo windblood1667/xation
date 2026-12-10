@@ -70,7 +70,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/session` —— 当前会话 id、是否续接、已有多少条记录、用的哪种存储
 - `/sessions` —— 列出保存的会话和存储类型，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
 - `/storage` —— 查看可用的会话存储后端、默认后端和当前会话用的后端
-- `/convert [会话 id|current] <jsonl|tree|memory>` —— 在存储格式之间转换会话；树转线性只保留当前分支
+- `/convert <jsonl|tree|memory> [会话 id]` —— 在存储格式之间转换会话；不带会话 id 时转当前会话；树转线性只保留当前分支
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
 - `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点，以及插件注册的配置项；文本项用 ↑↓ 选中后直接输入，Enter 保存、Esc 取消；布尔/选项用 ←→ 切换；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
@@ -130,6 +130,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
   "workingFormat": "Working… ({time} · {tokens} tok)",
   "workedFormat": "Worked for {duration}, took {tokens} tok.",
   "suggestionWidth": 36,
+  "suggestionLimit": 8,
   "notify": "off",
   "themeFile": "",
   "bindings": { "ctrl-t": "/settings" }
@@ -142,6 +143,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `prompt`：输入行提示符
 - `workingFormat` / `workedFormat`：回答中与一轮结束后的文案模板
 - `suggestionWidth`：命令补全描述的最大列数，默认 36；调小可以避免把输入行挤掉
+- `suggestionLimit`：命令补全最多同时显示几条，默认 8；也可以在 `/config` 的“补全条数”里改
 - `notify`：一轮结束是否响铃
 - `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。模式颜色单独用 `muted`（manual）、`greencyan`（plan）、`purple`（acceptEdits）、`orange`（auto）
 - `bindings`：Ctrl 键到命令的映射，例如 `{ "ctrl-t": "/settings" }`
@@ -196,7 +198,7 @@ XATION_RESUME=latest /tmp/xation-kernel boot --runtime node --console channel-te
 node tools/build-plugin.mjs session-tree
 ```
 
-两个都装时，首次启动和 `/clear` 都会先问新会话用哪种存储（设了 `XATION_RESUME` 或 `XATION_SESSION_STORAGE` 时跳过）；`/storage` 查看可用后端和当前会话用的后端；`/convert [id|current] <jsonl|tree>` 在两种格式之间转换。树转线性只保留当前分支；转换成功后原树文件会删除，其他分支不会再保留。
+两个都装时，首次启动和 `/clear` 都会先问新会话用哪种存储（设了 `XATION_RESUME` 或 `XATION_SESSION_STORAGE` 时跳过）；`/storage` 查看可用后端和当前会话用的后端；`/convert <jsonl|tree> [会话 id]` 在两种格式之间转换。树转线性只保留当前分支；转换成功后原树文件会删除，其他分支不会再保留。
 
 树形数据在 `~/.xation/sessions-tree/`，`XATION_SESSION_TREE_DIR` 可改。项目还没发布，不做旧数据迁移；索引缺失时会从后端列表自动补全。`/tree` 分支导航界面和分支摘要还没做，见 `docs/design-session-tree.md`。
 
