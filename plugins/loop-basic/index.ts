@@ -84,6 +84,14 @@ const runtime = await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       return loop.sessionStatus()
     },
+    skills: () => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      return loop.skills()
+    },
+    hooks: () => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      return loop.hooks()
+    },
     setWorkspace: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       const input = (payload ?? {}) as { path?: unknown }

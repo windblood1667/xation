@@ -31,7 +31,7 @@ test('命令补全：候选列表与完整命令', () => {
   assert.equal(commandSuggestions('/nope').length, 0)
   assert.deepEqual(
     commandSuggestions('/h').map((command) => command.name),
-    ['/help', '/history'],
+    ['/help', '/hooks', '/history'],
   )
   assert.equal(isKnownCommand('/mode'), true)
   assert.equal(isKnownCommand('/nope'), false)

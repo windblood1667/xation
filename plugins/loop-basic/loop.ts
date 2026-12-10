@@ -910,6 +910,15 @@ export function createTurn(
     return { storage: typeof info?.storage === 'string' ? info.storage : null }
   }
 
+  function skills(): Array<{ readonly name: string; readonly description: string }> {
+    return loadSkills().map(({ name, description }) => ({ name, description }))
+  }
+
+  function hooks(): { readonly config: Record<string, readonly { readonly matcher?: string; readonly command: string }[]>; readonly warnings: readonly string[] } {
+    const loaded = loadHooks()
+    return { config: loaded.config, warnings: loaded.warnings }
+  }
+
   return {
     turn,
     info,
@@ -927,5 +936,7 @@ export function createTurn(
     sessionExists,
     sessionStatus,
     setWorkspace,
+    skills,
+    hooks,
   }
 }

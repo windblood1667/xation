@@ -5,6 +5,7 @@
 ### 新增
 
 - 终端动画：TUI kit 新增扫描流光 `animateScan`；`high` effort 在状态栏扫描高亮，`Working...` 行也有流光；只在全屏、有颜色且忙碌或高 effort 时按 200ms 刷新
+- 命令补齐：新增 `/model`、`/context`、`/copy`、`/export`、`/diff`、`/skills`、`/hooks` 和 `/tasks`；`/model` 无参数复用提供商选择器，`/tasks` 等价于 `/job list`
 - 模型自报 effort 档位：`chat-model` 的 `describe` 新增 `efforts`；`/effort` 选择器和状态栏循环按当前模型提供的档位生成，Anthropic 支持 `xhigh/max`，OpenAI 兼容保持 `low/medium/high`，旧模型插件回退到三档
 - 选择交互：`/mode` 与无参数 `/effort` 打开保留输入框的选择器；effort 为 `off` 也常驻状态栏，点击按当前模型的档位循环
 - 终端全屏：窗口大小变化时先清屏再按新尺寸重绘，并关闭自动换行，避免缩放后折行、错位和残影

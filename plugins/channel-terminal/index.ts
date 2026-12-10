@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { serve, xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import type { EffortLevel } from '../../contracts/chat-model/types.ts'
@@ -135,6 +135,26 @@ interface PluginStatus {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function copyText(text: string): void {
+  const candidates: Array<{ command: string; args: string[] }> =
+    process.platform === 'darwin'
+      ? [{ command: 'pbcopy', args: [] }]
+      : process.platform === 'win32'
+        ? [{ command: 'clip', args: [] }]
+        : [
+            { command: 'wl-copy', args: [] },
+            { command: 'xclip', args: ['-selection', 'clipboard'] },
+          ]
+
+  const failures: string[] = []
+  for (const candidate of candidates) {
+    const result = spawnSync(candidate.command, candidate.args, { input: text })
+    if (result.error === undefined && result.status === 0) return
+    failures.push(result.error?.message ?? `${candidate.command} 退出码 ${result.status ?? '?'}`)
+  }
+  throw new Error(`复制失败：${failures.join('；')}。下一步：检查系统剪贴板工具是否可用`)
 }
 
 function storageLabel(storage: string): string {
@@ -913,6 +933,121 @@ async function executeCommand(
       const entries = searchHistory(rest, 20)
       if (entries.length === 0) return '没有匹配的历史输入'
       return entries.map((entry) => `${new Date(entry.at).toISOString()}  ${entry.text}`).join('\n')
+    }
+
+    case '/skills': {
+      const list = (await loop.call('skills', {})) as Array<{
+        name?: unknown
+        description?: unknown
+      }>
+      if (!Array.isArray(list) || list.length === 0) {
+        return `没有可用技能。下一步：把 SKILL.md 放到 ${path.join(xationHome(), 'skills')}`
+      }
+      return [
+        '技能：',
+        ...list.map((entry) => `  ${String(entry.name ?? '')}  ${String(entry.description ?? '')}`),
+      ].join('\n')
+    }
+
+    case '/hooks': {
+      const info = (await loop.call('hooks', {})) as {
+        config?: unknown
+        warnings?: unknown
+      } | null
+      const config =
+        info !== null && typeof info.config === 'object' && info.config !== null
+          ? (info.config as Record<string, unknown>)
+          : {}
+      const lines: string[] = []
+      for (const [event, rules] of Object.entries(config)) {
+        if (!Array.isArray(rules)) continue
+        lines.push(`${event}：`)
+        for (const rule of rules) {
+          if (rule === null || typeof rule !== 'object') continue
+          const record = rule as { matcher?: unknown; command?: unknown }
+          const matcher = typeof record.matcher === 'string' ? ` [${record.matcher}]` : ''
+          lines.push(`  ${matcher}${String(record.command ?? '')}`)
+        }
+      }
+      const warnings = Array.isArray(info?.warnings)
+        ? info.warnings.filter((value): value is string => typeof value === 'string')
+        : []
+      if (warnings.length > 0) lines.push('', `警告：${warnings.join('；')}`)
+      return lines.length > 0 ? ['Hooks：', ...lines].join('\n') : '没有配置 hooks'
+    }
+
+    case '/tasks':
+      return executeCommand('/job list', ask, confirmDanger)
+
+    case '/copy': {
+      const text = lastAnswer.trim()
+      if (text.length === 0) return '没有可复制的回答。下一步：先让模型回答一轮'
+      try {
+        copyText(text)
+        return `已复制最近一次回答（${text.length} 字）`
+      } catch (error) {
+        return messageOf(error)
+      }
+    }
+
+    case '/export': {
+      const records = (await loop.call('history', {})) as SessionRecord[]
+      const target =
+        rest.length > 0
+          ? path.resolve(rest)
+          : path.join(
+              xationHome(),
+              'exports',
+              `session-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`,
+            )
+      const body = records
+        .map((record) => `[${record.role}]\n${record.content}`)
+        .join('\n\n')
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.writeFileSync(target, `${body}\n`, 'utf8')
+      return `已导出 ${records.length} 条记录到 ${target}`
+    }
+
+    case '/diff': {
+      const status = spawnSync('git', ['status', '--short'], {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+      })
+      if (status.error !== undefined) {
+        return `无法运行 git diff：${status.error.message}。下一步：确认这里是一个 git 工作区`
+      }
+      const stat = spawnSync('git', ['diff', '--stat'], {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+      })
+      const parts = [status.stdout.trim(), stat.stdout.trim()].filter((part) => part.length > 0)
+      return parts.length > 0 ? parts.join('\n\n') : '工作区没有改动'
+    }
+
+    case '/model': {
+      if (rest.length === 0) {
+        return `当前模型：${modelName}。下一步：/model <模型名>，或 /provider 选择提供商`
+      }
+      await settings.call('set', { key: 'model.model', value: rest })
+      modelName = rest
+      await refreshEffortLevels()
+      return `模型已设为 ${rest}`
+    }
+
+    case '/context': {
+      let window = 0
+      try {
+        const info = (await model.call('describe', {})) as { contextWindow?: unknown } | null
+        if (info !== null && typeof info.contextWindow === 'number') {
+          window = Math.max(0, Math.floor(info.contextWindow))
+        }
+      } catch {
+        // 旧模型插件没有 describe；只报累计用量
+      }
+      const total = sessionInput + sessionOutput
+      return window > 0
+        ? `会话累计：输入 ${sessionInput} tok · 输出 ${sessionOutput} tok · 合计 ${total} tok（窗口 ${window} tok）`
+        : `会话累计：输入 ${sessionInput} tok · 输出 ${sessionOutput} tok · 合计 ${total} tok`
     }
 
     case '/outline': {
@@ -2723,6 +2858,29 @@ function runInteractive(): void {
     }
   }
 
+  async function contextReport(): Promise<string> {
+    const window = await modelContextWindow()
+    const counts: Record<string, number> = {
+      user: 0,
+      assistant: 0,
+      thinking: 0,
+      tool: 0,
+      system: 0,
+    }
+    for (const message of state.messages) {
+      counts[message.role] = (counts[message.role] ?? 0) + estimateTokens(message.text)
+    }
+    const total = Object.values(counts).reduce((sum, value) => sum + value, 0)
+    const pct = state.contextPct
+    return [
+      `上下文占用：${pct === null ? '未知' : `${pct}%`}${window > 0 ? `（窗口 ${window} tok）` : ''}`,
+      `按消息估算：合计 ${total} tok`,
+      `  用户 ${counts['user'] ?? 0} · 助手 ${counts['assistant'] ?? 0} · 思考 ${counts['thinking'] ?? 0}`,
+      `  工具 ${counts['tool'] ?? 0} · 系统 ${counts['system'] ?? 0}`,
+      `会话累计：输入 ${sessionInput} tok · 输出 ${sessionOutput} tok`,
+    ].join('\n')
+  }
+
   async function handleAutocompact(arg: string): Promise<void> {
     const stored = (await settings.call('all', {})) as Record<string, string>
     const window = await modelContextWindow()
@@ -3098,6 +3256,32 @@ function runInteractive(): void {
 
     if (text === '/setup') {
       await beginSetup()
+      return
+    }
+
+    if (text === '/context') {
+      set({ type: 'system', text: await contextReport() })
+      return
+    }
+
+    if (text === '/model') {
+      await openProviderPicker()
+      return
+    }
+
+    if (text.startsWith('/model ')) {
+      const name = text.slice('/model'.length).trim()
+      if (name.length === 0) return
+      try {
+        await settings.call('set', { key: 'model.model', value: name })
+        modelName = name
+        set({ type: 'status', status: { model: modelName } })
+        await refreshEffortLevels()
+        set({ type: 'effort', effort })
+        set({ type: 'system', text: `模型已设为 ${name}` })
+      } catch (error) {
+        set({ type: 'system', text: `切换模型失败：${messageOf(error)}` })
+      }
       return
     }
 

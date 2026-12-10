@@ -923,7 +923,7 @@ test('list hit: 命令候选、设置和 setup 都能用鼠标点选', () => {
   }
   assert.deepEqual(
     suggestionHits.map((hit) => `${hit.area}:${hit.index}`),
-    ['suggestion:0', 'suggestion:1'],
+    ['suggestion:0', 'suggestion:1', 'suggestion:2'],
   )
 
   const modalTerminal = fakeTerminal(80, 18)
