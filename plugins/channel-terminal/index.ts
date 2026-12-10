@@ -152,6 +152,24 @@ function storageLabel(storage: string): string {
 
 const DEFAULT_MCP_FILES_LABEL = `${xationHome()}/mcp.json, mcp.json, .xation/mcp.json`
 
+function kernelVersion(): string {
+  try {
+    return fs.readFileSync(path.join(xationHome(), 'version'), 'utf8').trim() || 'dev'
+  } catch {
+    return 'dev'
+  }
+}
+
+function mcpSource(sources: unknown): { readonly info?: unknown } | undefined {
+  if (!Array.isArray(sources)) return undefined
+  return sources.find((item) => {
+    if (item === null || typeof item !== 'object') return false
+    const info = (item as { info?: unknown }).info
+    if (info === null || typeof info !== 'object') return false
+    return (info as { sourceKind?: unknown }).sourceKind === 'mcp'
+  }) as { readonly info?: unknown } | undefined
+}
+
 function expandHome(target: string): string {
   if (target === '~') return os.homedir()
   if (target.startsWith('~/') || target.startsWith('~\\')) {
@@ -491,6 +509,152 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
 
     case '/plugins':
       return (await pluginDetails()).join('\n')
+
+    case '/version': {
+      const plugins = await pluginStatus()
+      return [
+        `内核 ${kernelVersion()}`,
+        ...plugins.map((plugin) => `${plugin.name}@${plugin.version}（${plugin.state}）`),
+      ].join('\n')
+    }
+
+    case '/status': {
+      let plugins: PluginStatus[] = []
+      try {
+        plugins = await pluginStatus()
+      } catch {
+        // 插件状态不可用时，其余信息仍然值得显示
+      }
+      const active = plugins.filter((plugin) => plugin.state === 'active').length
+
+      let modelLabel = '未知'
+      try {
+        const info = (await model.call('describe', {})) as {
+          model?: unknown
+          contextWindow?: unknown
+        } | null
+        if (info !== null && typeof info.model === 'string') {
+          modelLabel = info.model
+          if (typeof info.contextWindow === 'number') {
+            modelLabel += `（上下文 ${info.contextWindow}）`
+          }
+        }
+      } catch {
+        // 模型插件可以不实现 describe
+      }
+
+      let sessionLine = '会话：未开始'
+      try {
+        const status = (await loop.call('sessionStatus', {})) as {
+          exists?: boolean
+          id?: unknown
+          messages?: unknown
+          tokens?: unknown
+          storage?: unknown
+        }
+        if (status.exists === true && typeof status.id === 'string') {
+          const storage =
+            typeof status.storage === 'string' ? storageLabel(status.storage) : '未知'
+          sessionLine = `会话：${status.id}（${Number(status.messages ?? 0)} 条，${storage}，${Number(status.tokens ?? 0)} tok）`
+        }
+      } catch {
+        sessionLine = '会话：状态不可用'
+      }
+
+      const workspace = process.env['XATION_WORKSPACE'] ?? process.cwd()
+      const lines = [
+        `版本：内核 ${kernelVersion()}，插件 ${active}/${plugins.length} 运行`,
+        `模型：${modelLabel}`,
+        `工作区：${workspace}`,
+        sessionLine,
+        `信任：${isTrusted(workspace) ? '已信任' : '未信任（下一步：/trust add）'}`,
+      ]
+
+      try {
+        const sources = (await tools.call('sources', {})) as Array<{
+          name?: unknown
+          info?: unknown
+        }>
+        const entry = mcpSource(sources)
+        if (entry === undefined) {
+          lines.push('MCP：插件未安装')
+        } else {
+          const info = (entry.info ?? {}) as {
+            configured?: unknown
+            connected?: unknown
+            warnings?: unknown
+          }
+          const configured = Array.isArray(info.configured) ? info.configured.length : 0
+          const connected = Array.isArray(info.connected) ? info.connected.length : 0
+          const warnings = Array.isArray(info.warnings) ? info.warnings.length : 0
+          lines.push(
+            `MCP：${connected}/${configured} 连上${warnings > 0 ? `，${warnings} 条警告` : ''}`,
+          )
+        }
+      } catch {
+        lines.push('MCP：状态不可用')
+      }
+
+      const failed = plugins.filter((plugin) => plugin.state !== 'active')
+      if (failed.length > 0) {
+        lines.push(
+          `插件异常：${failed.map((plugin) => `${plugin.name}(${plugin.state})`).join('、')}`,
+        )
+      }
+
+      return lines.join('\n')
+    }
+
+    case '/mcp': {
+      try {
+        const sources = (await tools.call('sources', {})) as Array<{
+          name?: unknown
+          info?: unknown
+        }>
+        const entry = mcpSource(sources)
+        if (entry === undefined) {
+          return 'MCP 插件没有安装。下一步：安装 tool-mcp'
+        }
+
+        const info = (entry.info ?? {}) as {
+          files?: unknown
+          configured?: unknown
+          connected?: unknown
+          tools?: unknown
+          warnings?: unknown
+        }
+        const files = Array.isArray(info.files)
+          ? info.files.filter((value): value is string => typeof value === 'string')
+          : []
+        const configured = Array.isArray(info.configured)
+          ? info.configured.filter((value): value is string => typeof value === 'string')
+          : []
+        const connected = Array.isArray(info.connected)
+          ? info.connected.filter((value): value is string => typeof value === 'string')
+          : []
+        const toolNames = Array.isArray(info.tools)
+          ? info.tools.filter((value): value is string => typeof value === 'string')
+          : []
+        const warnings = Array.isArray(info.warnings)
+          ? info.warnings.filter((value): value is string => typeof value === 'string')
+          : []
+
+        const lines = [`配置文件：${files.length} 个`]
+        for (const file of files) lines.push(`  ✓ ${file}`)
+        lines.push(`服务器：${connected.length}/${configured.length} 连上`)
+        for (const name of configured) {
+          const isConnected = connected.includes(name)
+          const count = toolNames.filter((tool) => tool.startsWith(`mcp__${name}__`)).length
+          lines.push(
+            `  ${isConnected ? '✓' : '✗'} ${name}${isConnected ? `（${count} 个工具）` : ''}`,
+          )
+        }
+        for (const warning of warnings) lines.push(`  ! ${warning}`)
+        return lines.join('\n')
+      } catch (error) {
+        return `读取 MCP 状态失败：${messageOf(error)}`
+      }
+    }
 
     case '/events': {
       const recent = (await diagnostics.call('recent', { limit: 10 })) as Array<{

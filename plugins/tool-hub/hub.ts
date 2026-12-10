@@ -5,12 +5,14 @@ export interface SourceClient {
   list(): Promise<readonly ToolDescriptor[]>
   call(name: string, args: Record<string, unknown>): Promise<string>
   setWorkspace?(path: string): Promise<{ workspace: string; warnings?: readonly string[] }>
+  describe?(): Promise<unknown>
 }
 
 export interface Hub {
   list(): Promise<readonly ToolDescriptor[]>
   call(call: ToolCall): Promise<string>
   setWorkspace(path: string): Promise<{ workspace: string; warnings: readonly string[] }>
+  sources(): Promise<readonly { readonly name: string; readonly info: unknown }[]>
   describe(): {
     readonly capability: string
     readonly version: string
@@ -105,6 +107,22 @@ export function createHub(sources: readonly SourceClient[]): Hub {
       }
 
       return { workspace: path, warnings }
+    },
+
+    async sources() {
+      return Promise.all(
+        sources.map(async (source) => {
+          if (source.describe === undefined) return { name: source.name, info: null }
+          try {
+            return { name: source.name, info: await source.describe() }
+          } catch (error) {
+            return {
+              name: source.name,
+              info: { error: error instanceof Error ? error.message : String(error) },
+            }
+          }
+        }),
+      )
     },
 
     describe() {

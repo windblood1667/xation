@@ -19,6 +19,9 @@ function clientSource(name: string, client: Client): SourceClient {
         warnings?: readonly string[]
       }
     },
+    async describe() {
+      return client.call('describe', {})
+    },
   }
 }
 
@@ -49,6 +52,7 @@ const runtime = await serve({
       const input = (payload ?? {}) as { path?: unknown }
       return (await ready).setWorkspace(String(input.path ?? ''))
     },
+    sources: async () => (await ready).sources(),
     describe: async () => (await ready).describe(),
   },
 })

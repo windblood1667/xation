@@ -14,5 +14,12 @@ await serve({
     setWorkspace: (payload) =>
       tool.setWorkspace(String((payload as { path?: unknown }).path ?? '')),
     currentWorkspace: () => ({ workspace: tool.currentWorkspace() }),
+    describe: () => ({
+      capability: 'tool-cmd',
+      sourceKind: 'cmd',
+      version: '1.1.0',
+      workspace: tool.currentWorkspace(),
+      tools: tool.list().map((entry) => entry.name),
+    }),
   },
 })

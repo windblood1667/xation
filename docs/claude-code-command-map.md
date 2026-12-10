@@ -26,12 +26,12 @@
 | `/compact` | `/compact` + 自动压缩 | 已有：模型总结较早对话，失败时降级为丢弃 |
 | `/usage`（`cost`/`stats`） | `/cost` | 部分：token 和成本有，套餐限额没有 |
 | `/context` | 状态栏 `ctx` | 部分：只有百分比，没有明细 |
-| `/status` | `/plugins`、`/session`、`/config` | 部分：信息分散，没有统一入口 |
+| `/status` | `/status` | 已有：一屏汇总版本、模型、工作区、会话、信任和 MCP |
+| `/mcp` | `/mcp` | 已有：列出配置文件、服务器连接状态和警告 |
 | `/tui` | `/tui` | 已有 |
 | `/plan` | `Shift+Tab` 的 plan 模式 | 部分：没有 `/plan` 命令 |
 | `/background`、`/tasks`、`/stop` | `/job start/list/logs/stop` | 部分：后台任务有，命名和会话绑定不同 |
 | `/plugin`、`/marketplace` | `/market` | 部分：安装/删除有，启停与热重载没有 |
-| `/mcp` | `mcp.json` | 部分：配置有，没有 `/mcp` 管理命令 |
 | `/hooks` | `hooks.json` | 部分：配置有，没有 `/hooks` 查看命令 |
 | `/memory` | `XATION.md`、`system.md` | 部分：机制有，没有 `/memory` 编辑命令 |
 | `/rewind`（`checkpoint`/`undo`） | `/rewind`、`/undo` | 部分：对话/文件/两者和分支摘要已有；没有会话内树导航 |
@@ -57,9 +57,10 @@
 
 | 命令 | 行为 | 说明 |
 |---|---|---|
-| `/status` | 版本、模型、会话、插件、MCP、配置告警一屏 | 把 `/plugins`、`/session`、`/config` 合成一个入口 |
+| `/status` | 版本、模型、会话、插件、MCP、配置告警一屏 | 已做：把 `/plugins`、`/session`、`/config` 合成一个入口 |
 | `/context` | 上下文明细：系统提示、记忆、工具、消息各占多少 | 状态栏只有百分比，排查长上下文时不够 |
-| `/version` | 打印内核、契约、插件版本 | 发行和排障都需要 |
+| `/version` | 打印内核、契约、插件版本 | 已做：并进 `/status`，也保留单独命令 |
+| `/mcp` | 配置文件、服务器连接、警告 | 已做：项目配置和工具聚合状态可见 |
 | `/diff` | 未提交变更和每轮 diff | 现在只能让模型跑 git；有只读命令工具可复用 |
 | `/export` | 导出当前会话为文件 | 会话 JSONL 已存在，缺用户可用的导出 |
 | `/rewind` | 回退对话和文件到某个检查点 | 已做：对话/文件/两者 + 分支摘要；对话回退创建新会话 |
@@ -108,6 +109,7 @@
 
 - 日常“能干活”的主干，xation 已经有一半：帮助、会话、恢复、模型、终端、权限、技能、后台任务。
 - 本轮已补 **`/init`、`/clear`、`/compact`、`/doctor`**，并新增 `/autocompact`（off / 上下文百分比 / 绝对 token）和 `/recap`（5 分钟空闲自动生成并持久化，恢复时显示已存回顾）。压缩已从“只丢弃”升级为“模型摘要，失败才降级”。
-- 下一步值得补的是 `/status`、`/context`、`/version`、`/diff`、`/export`、`/skills`。
+- 之后补了 `/status`、`/version`、`/mcp`：版本、模型、工作区、会话、信任和 MCP 状态都能一屏看到。
+- 下一步值得补的是 `/context`、`/diff`、`/export`、`/skills`。
 - Claude Code 的大量命令是账号、云、厂商集成和内部调试，不适合进入 xation 内核或基础插件；要么不做，要么由市场里的独立插件承担。
 - 插件和 skills 会动态增加斜杠命令；上面的清单只覆盖内置命令。

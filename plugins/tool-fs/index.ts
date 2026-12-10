@@ -26,5 +26,12 @@ await serve({
       return result
     },
     currentWorkspace: () => ({ workspace: tools.currentWorkspace() }),
+    describe: () => ({
+      capability: 'tool-fs',
+      sourceKind: 'fs',
+      version: '1.1.0',
+      workspace: tools.currentWorkspace(),
+      tools: tools.list().map((tool) => tool.name),
+    }),
   },
 })

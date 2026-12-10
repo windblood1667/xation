@@ -357,6 +357,34 @@ export function createTurn(
     return { exists: sessionId !== null }
   }
 
+  async function sessionStatus(): Promise<{
+    readonly exists: boolean
+    readonly id: string | null
+    readonly messages: number
+    readonly tokens: number
+    readonly storage: string | null
+  }> {
+    if (sessionId === null) {
+      return { exists: false, id: null, messages: 0, tokens: 0, storage: null }
+    }
+
+    let storage: string | null = null
+    if (await supports('storageOf')) {
+      const info = (await session.call('storageOf', { sessionId })) as {
+        storage?: unknown
+      } | null
+      storage = typeof info?.storage === 'string' ? info.storage : null
+    }
+
+    return {
+      exists: true,
+      id: sessionId,
+      messages: transcript.length,
+      tokens: sessionTokens,
+      storage,
+    }
+  }
+
   function setWorkspace(input: { readonly path: string }): { readonly workspace: string } {
     const target = path.resolve(input.path)
     if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
@@ -897,6 +925,7 @@ export function createTurn(
     convertSession,
     sessionStorage,
     sessionExists,
+    sessionStatus,
     setWorkspace,
   }
 }

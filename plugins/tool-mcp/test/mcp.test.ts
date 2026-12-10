@@ -65,6 +65,11 @@ process.stdin.on('data', (chunk) => {
         ['mcp__fake__echo'],
       )
       assert.equal(await bridge.call('mcp__fake__echo', { text: '你好' }), 'E:你好')
+      const info = bridge.describe()
+      assert.deepEqual(info.files, [config])
+      assert.deepEqual(info.configured, ['fake'])
+      assert.deepEqual(info.connected, ['fake'])
+      assert.deepEqual(info.tools, ['mcp__fake__echo'])
     } finally {
       bridge.close()
     }

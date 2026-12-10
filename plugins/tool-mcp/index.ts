@@ -62,7 +62,7 @@ const runtime = await serve({
     currentWorkspace: () => ({ workspace }),
     describe: async () => {
       const bridge = await ready
-      return { capability: 'tool-mcp', version: '1.0.0', ...bridge.describe() }
+      return { capability: 'tool-mcp', sourceKind: 'mcp', version: '1.0.0', ...bridge.describe() }
     },
   },
 })

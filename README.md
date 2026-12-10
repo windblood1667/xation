@@ -63,6 +63,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/autocompact off|80%|120000` —— 设置自动压缩：关闭、按上下文百分比或按绝对 token 数
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
+- `/status` —— 一屏查看内核与插件版本、模型、工作区、会话、信任和 MCP 状态
+- `/version` —— 内核与插件版本
+- `/mcp` —— MCP 配置文件、服务器连接状态和警告
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
 - `/session` —— 当前会话 id、是否续接、已有多少条记录、用的哪种存储
 - `/sessions` —— 列出保存的会话和存储类型，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭

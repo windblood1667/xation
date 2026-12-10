@@ -95,3 +95,26 @@ test('工具聚合：所有来源都切换失败时拒绝', async () => {
     /所有工具来源都切换失败/,
   )
 })
+
+test('工具聚合：sources 返回各来源状态', async () => {
+  const fsSource: SourceClient = {
+    ...source('tool-fs', [tool('read')]),
+    async describe() {
+      return { capability: 'tool-fs', tools: ['read'] }
+    },
+  }
+  const mcpSource: SourceClient = {
+    ...source('tool-mcp', []),
+    async describe() {
+      return { capability: 'tool-mcp', servers: ['fake'] }
+    },
+  }
+  const hub = createHub([fsSource, mcpSource])
+
+  const sources = await hub.sources()
+  assert.deepEqual(
+    sources.map((entry) => entry.name),
+    ['tool-fs', 'tool-mcp'],
+  )
+  assert.deepEqual(sources[1]?.info, { capability: 'tool-mcp', servers: ['fake'] })
+})

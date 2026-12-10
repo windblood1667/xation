@@ -267,7 +267,9 @@ export interface McpBridge {
   restart(options: McpOptions): Promise<void>
   describe(): {
     readonly files: readonly string[]
-    readonly servers: readonly string[]
+    readonly configured: readonly string[]
+    readonly connected: readonly string[]
+    readonly tools: readonly string[]
     readonly warnings: readonly string[]
   }
   close(): void
@@ -371,7 +373,13 @@ export async function createMcpBridge(options: McpOptions): Promise<McpBridge> {
       rebuildTools()
     },
     describe() {
-      return { files: loadedFiles, servers: serverNames, warnings }
+      return {
+        files: loadedFiles,
+        configured: serverNames,
+        connected: servers.map((server) => server.name),
+        tools: tools.map((tool) => tool.name),
+        warnings,
+      }
     },
     close() {
       for (const server of servers) server.close()
