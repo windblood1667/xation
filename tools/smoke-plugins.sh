@@ -6,9 +6,9 @@ BIN=$(mktemp -t xation-kernel.XXXXXX)
 SESSIONS=$(mktemp -d -t xation-smoke-sessions.XXXXXX)
 trap 'rm -f "$BIN"; rm -rf "$SESSIONS"' EXIT
 
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 
-OUTPUT=$(printf '/ls\n/plugins\n读 package.json\n你好\n' | XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
+OUTPUT=$(printf '/ls\n/plugins\n/market reload model-echo\n读 package.json\n你好\n' | XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
 printf '%s\n' "$OUTPUT"
 
 printf '%s' "$OUTPUT" | grep -q 'kernel/'
@@ -16,5 +16,6 @@ printf '%s' "$OUTPUT" | grep -q 'policy-basic@0.0.1 ✓'
 printf '%s' "$OUTPUT" | grep -q 'model-echo@0.0.1'
 printf '%s' "$OUTPUT" | grep -q '提供:'
 printf '%s' "$OUTPUT" | grep -q 'plugagent'
+printf '%s' "$OUTPUT" | grep -q '热重载 model-echo'
 printf '%s' "$OUTPUT" | grep -q '你说的是：你好。'
 printf '%s' "$OUTPUT" | grep -q '已全部退出'

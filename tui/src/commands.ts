@@ -30,7 +30,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: '/outline', description: '计划文件' },
   { name: '/permissions', description: '查看权限规则' },
   { name: '/trust', description: '查看目录信任' },
-  { name: '/market', description: '插件市场' },
+  { name: '/market', description: '安装、热重载、卸载插件' },
   { name: '/job', description: '后台任务' },
   { name: '/plugins', description: '插件状态' },
   { name: '/status', description: '版本、模型、会话、MCP 一屏' },

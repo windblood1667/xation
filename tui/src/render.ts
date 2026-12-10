@@ -36,6 +36,18 @@ const MOUSE_ON = '\x1b[?1000h\x1b[?1006h'
 const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l'
 const PREFIX_WIDTH = 2
 
+function paintModalLine(
+  modal: { readonly selected?: number; readonly dangerLines?: readonly number[] },
+  line: string,
+  index: number,
+  theme: Theme,
+): string {
+  const text = modal.selected === index ? `> ${line}` : `  ${line}`
+  const danger = modal.dangerLines?.includes(index) === true
+  if (danger) return modal.selected === index ? theme.red(theme.reversed(text)) : theme.red(text)
+  return modal.selected === index ? theme.reversed(text) : text
+}
+
 function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
   switch (role) {
     case 'user':
@@ -225,8 +237,7 @@ export function createRenderer(
       if (!atLineStart) terminal.write('\n')
       terminal.write(`${theme.accent(`— ${state.modal.title} —`)}\n`)
       state.modal.lines.forEach((line, index) => {
-        const selected = state.modal?.selected === index
-        terminal.write(`${selected ? theme.reversed(`> ${line}`) : `  ${line}`}\n`)
+        terminal.write(`${paintModalLine(state.modal as NonNullable<typeof state.modal>, line, index, theme)}\n`)
       })
       lastModalKey = modalKey
       atLineStart = true
@@ -614,7 +625,7 @@ export function createRenderer(
       state.modal.lines.forEach((line, index) => {
         const selected = state.modal?.selected === index
         const start = body.length
-        body.push(selected ? theme.reversed(`> ${line}`) : `  ${line}`)
+        body.push(paintModalLine(state.modal as NonNullable<typeof state.modal>, line, index, theme))
         if (index < selectCount) {
           modalSelectSpans.push({
             index: state.modal?.selectIndices?.[index] ?? index,

@@ -231,6 +231,23 @@ test('fullscreen: welcome box appears when there are no messages', () => {
   assert.ok(visible.includes('模型'))
 })
 
+test('modal: danger lines are painted red', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: 'danger',
+      lines: ['keep', 'Continue, I understand the risk'],
+      selected: 1,
+      dangerLines: [1],
+    },
+  })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[31m'))
+})
+
 test('fullscreen: accent color is emitted when color is enabled', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal, { color: true })

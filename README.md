@@ -112,7 +112,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
 - **MCP**：由独立插件 `tool-mcp` 提供，工具经 `tool-hub` 聚合。默认检测 `~/.xation/mcp.json`、`<工作区>/mcp.json`、`<工作区>/.xation/mcp.json`，后读到的同名服务器覆盖前面的；项目文件只在目录已信任时加载。`/settings` 的“MCP 配置检测”可以用逗号分隔的路径替换默认列表，支持 `~` 和相对工作区的路径；`XATION_MCP_FILE` 单文件覆盖、`XATION_MCP_FILES` 列表覆盖仍可用。改完重启或 `/cd` 生效。每个文件仍是 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
-- **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market remove <名字> --trust`；安装后重启生效，信任来源记录到 `~/.xation/plugin-trust.json`。
+- **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market reload <名字>`、`/market remove <名字> --trust [--force]`；安装和删除会先尝试热装载/热卸载，不重启应用，信任来源记录到 `~/.xation/plugin-trust.json`。卸载仍有消费者的插件会显示依赖和危险警告，需要连按 3 次 Enter 确认；管道模式必须显式加 `--force`。
 - **LSP**：`~/.xation/lsp.json` 写 `{ "servers": { "名字": { "command": "命令", "args": [], "extensions": [".ts"] } } }`；提供诊断、跳转定义、悬停、引用、重命名五个工具；重命名只应用工作目录内的编辑。
 - **自动压缩**：只有一条 token 路径。`/autocompact 80%` 按模型报告的上下文窗口百分比触发，`/autocompact 120000` 按绝对 token 数触发，`/autocompact off` 关闭。优先使用模型回报的真实输入 token；模型没有回报时，用当前消息估算 token。百分比模式要求模型插件报告上下文窗口；没有报告时命令会拒绝设置并提示改用 token 数。保留最近 `XATION_COMPACT_KEEP` 条（默认 12）。触发后让模型把较早消息总结成摘要，放在保留消息之前；摘要失败才降级为丢弃，并在界面说明。`/compact` 可手动触发同一套摘要。
 - **自动记忆**：`XATION_AUTO_MEMORY=1` 时，每轮把用户请求与回答摘要追加到 `~/.xation/memory.md`，下次作为上下文注入；默认关闭。
@@ -208,7 +208,7 @@ node tools/build-plugin.mjs session-tree
 同一个能力只允许一个实现：把 `plugins-official/model-openai` 放进 `plugins/`，移走 `plugins/model-echo`，然后：
 
 ```bash
-./tools/go.sh -C kernel build -o /tmp/xation-kernel .
+./tools/go.sh -C kernel build -o /tmp/xation-kernel ./cmd/xation
 
 XATION_BASE_URL=https://api.example.com/v1 \
 XATION_API_KEY=sk-... \

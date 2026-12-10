@@ -56,6 +56,7 @@ import { loadRecap, saveRecap } from './recap.ts'
 import { requestRecap } from './recap-model.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
+type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
 
 interface Verdict {
   readonly decision: 'allow' | 'deny' | 'ask'
@@ -128,6 +129,7 @@ interface PluginStatus {
   readonly state: string
   readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
+  readonly reason?: string
 }
 
 function messageOf(error: unknown): string {
@@ -280,6 +282,7 @@ async function pluginDetails(): Promise<string[]> {
     const parts = [`${plugin.name}@${plugin.version} ${state}`]
     if (provides.length > 0) parts.push(`提供: ${provides}`)
     if (requires.length > 0) parts.push(`需要: ${requires}`)
+    if ((plugin.reason ?? '').length > 0) parts.push(`原因: ${plugin.reason}`)
     return parts.join('  ')
   })
 }
@@ -478,7 +481,51 @@ async function switchWorkspace(target: string): Promise<WorkspaceSwitch> {
   }
 }
 
-async function executeCommand(text: string, ask: Ask): Promise<string | null> {
+interface DependentInfo {
+  readonly plugin: string
+  readonly capability: string
+  readonly optional: boolean
+}
+
+async function marketDependents(name: string): Promise<DependentInfo[]> {
+  try {
+    const info = (await host.call('dependents', { name })) as { dependents?: unknown }
+    if (!Array.isArray(info.dependents)) return []
+    return info.dependents.flatMap((entry) => {
+      if (entry === null || typeof entry !== 'object') return []
+      const record = entry as { plugin?: unknown; capability?: unknown; optional?: unknown }
+      if (typeof record.plugin !== 'string' || typeof record.capability !== 'string') return []
+      return [
+        {
+          plugin: record.plugin,
+          capability: record.capability,
+          optional: record.optional === true,
+        },
+      ]
+    })
+  } catch {
+    // 状态读不到时按“没有消费者”处理；真正卸载时内核还会再检查一次
+    return []
+  }
+}
+
+function dependentLines(dependents: readonly DependentInfo[]): string[] {
+  return dependents.map(
+    (entry) => `  ${entry.plugin} 依赖 ${entry.capability}${entry.optional ? '（可选）' : ''}`,
+  )
+}
+
+function describeDependents(dependents: readonly DependentInfo[]): string {
+  return dependents
+    .map((entry) => `${entry.plugin} 依赖 ${entry.capability}${entry.optional ? '（可选）' : ''}`)
+    .join('；')
+}
+
+async function executeCommand(
+  text: string,
+  ask: Ask,
+  confirmDanger?: DangerConfirm,
+): Promise<string | null> {
   if (!text.startsWith('/')) return null
 
   const command = text.split(' ')[0] ?? ''
@@ -909,19 +956,71 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
         const result = remote
           ? installGit(source, trust)
           : installLocal(source, trust)
-        return `已安装 ${result.name}。下一步：重启 xation 让插件生效`
+        try {
+          await host.call('load', { name: result.name })
+          return `已安装并热装载 ${result.name}`
+        } catch (error) {
+          return `已安装 ${result.name}，但热装载失败：${messageOf(error)}。下一步：修复后执行 /market reload ${result.name}，或重启 xation`
+        }
+      }
+
+      if (action === 'reload') {
+        const name = remainder.trim()
+        if (name.length === 0) return '用法：/market reload <名字>'
+        const dependents = await marketDependents(name)
+        try {
+          await host.call('reload', { name })
+          return dependents.length === 0
+            ? `已热重载 ${name}`
+            : `已热重载 ${name}；${dependents.length} 个消费者会在下一次调用时自动重连`
+        } catch (error) {
+          return `热重载 ${name} 失败：${messageOf(error)}。下一步：检查插件日志，或重启 xation`
+        }
       }
 
       if (action === 'remove') {
-        const trust = /\s--trust$/.test(remainder)
-        const name = remainder.replace(/\s--trust$/, '').trim()
-        if (name.length === 0) return '用法：/market remove <名字> --trust'
+        const force = /\s--force$/.test(remainder)
+        const stripped = remainder.replace(/\s--force$/, '')
+        const trust = /\s--trust$/.test(stripped)
+        const name = stripped.replace(/\s--trust$/, '').trim()
+        if (name.length === 0) return '用法：/market remove <名字> --trust [--force]'
+        if (!trust) {
+          return '删除插件需要显式信任。下一步：在命令末尾加 --trust'
+        }
+
+        const dependents = await marketDependents(name)
+        let confirmed = force
+        if (dependents.length > 0 && !force) {
+          if (confirmDanger === undefined) {
+            return `拒绝卸载 ${name}：${describeDependents(dependents)}。管道模式必须显式加 --force`
+          }
+          const lines = [
+            `${name} 正在被这些插件使用：`,
+            ...dependentLines(dependents),
+            '',
+            '现在卸载可能让正在进行的回答失败、工具消失、模型输出异常，甚至让程序崩溃。',
+            '',
+            'Continue, I fully understand what I am doing and am sure about this operation, I accept any loss what may happens.',
+          ]
+          confirmed = await confirmDanger('危险操作', lines, `卸载 ${name}`)
+          if (!confirmed) return '已取消卸载'
+        }
+
+        try {
+          await host.call('unload', { name, force: confirmed })
+        } catch (error) {
+          const message = messageOf(error)
+          if (!message.includes('没有在运行')) {
+            return `卸载 ${name} 失败：${message}。下一步：先 /plugins 查看状态`
+          }
+        }
+
         return removePlugin(name, trust)
-          ? `已删除 ${name}。下一步：重启 xation`
-          : `没有安装 ${name}`
+          ? `已卸载并删除 ${name}`
+          : `没有找到已安装的 ${name}，但运行中的实例已经卸载`
       }
 
-      return `未知市场操作：${action}。下一步：list / install / remove`
+      return `未知市场操作：${action}。下一步：list / install / reload / remove`
     }
 
     case '/job': {
@@ -1105,6 +1204,13 @@ function runInteractive(): void {
   let askPreviousMode: 'inline' | 'fullscreen' = 'fullscreen'
   let localAskResolve: ((value: string | null) => void) | null = null
   let recapTimer: ReturnType<typeof setTimeout> | null = null
+  let dangerApproval: {
+    readonly title: string
+    readonly lines: readonly string[]
+    readonly action: string
+    readonly resolve: (approved: boolean) => void
+    presses: number
+  } | null = null
 
   let retryText: string | null = null
   let setupPresets: Preset[] = []
@@ -2964,7 +3070,7 @@ function runInteractive(): void {
 
     if (text.startsWith('/')) {
       try {
-        const output = await executeCommand(text, askApproval)
+        const output = await executeCommand(text, askApproval, confirmDanger)
         if (output === null) {
           appendHistory(text)
           void runTurn(text)
@@ -3228,8 +3334,59 @@ function runInteractive(): void {
     }
   }
 
+  function dangerModal(): void {
+    if (dangerApproval === null) return
+    const index = dangerApproval.lines.length - 1
+    const remaining = Math.max(0, 3 - dangerApproval.presses)
+    const lines = [
+      ...dangerApproval.lines,
+      '',
+      `再按 ${remaining} 次 Enter 确认 ${dangerApproval.action} · Esc 取消`,
+    ]
+    set({
+      type: 'modal',
+      modal: {
+        title: dangerApproval.title,
+        lines,
+        selected: index,
+        dangerLines: [index],
+      },
+    })
+  }
+
+  function finishDanger(approved: boolean): void {
+    const pending = dangerApproval
+    dangerApproval = null
+    set({ type: 'modal', modal: null })
+    pending?.resolve(approved)
+  }
+
+  function confirmDanger(
+    title: string,
+    lines: readonly string[],
+    action: string,
+  ): Promise<boolean> {
+    return new Promise((resolve) => {
+      dangerApproval = { title, lines, action, resolve, presses: 0 }
+      dangerModal()
+    })
+  }
+
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
+
+    if (dangerApproval !== null) {
+      if (key.type === 'escape') {
+        finishDanger(false)
+        return
+      }
+      if (key.type === 'enter') {
+        dangerApproval.presses += 1
+        if (dangerApproval.presses >= 3) finishDanger(true)
+        else dangerModal()
+      }
+      return
+    }
 
     if (askData !== null) {
       if (key.type === 'mouse') {
