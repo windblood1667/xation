@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { renderMarkdown } from '../src/markdown.ts'
 import { createTheme } from '../src/theme.ts'
 
+process.env['COLORTERM'] = 'truecolor'
+
 const theme = createTheme(true)
 
 test('markdown: 标题、列表、粗体与行内代码', () => {

@@ -3372,10 +3372,109 @@ function runInteractive(): void {
     })
   }
 
+  function inputFocused(): boolean {
+    if (dangerApproval !== null) return true
+    if (settingsEdit !== null) return true
+    if (state.setup !== null && state.setup.phase === 'credentials') return true
+    if (askData !== null && askData.allowInput && askIndex === askData.options.length) return true
+    return false
+  }
+
+  function hoverCard(id: string): void {
+    const index = state.messages.findIndex((message) => message.id === id)
+    if (index >= 0 && state.focusCard !== index) set({ type: 'focus.card', index })
+  }
+
+  function hoverList(hit: ListHit): void {
+    if (hit.index < 0) return
+
+    if (hit.area === 'suggestion') {
+      if (hit.index < currentSuggestions().length && state.completionIndex !== hit.index) {
+        set({ type: 'completion.index', index: hit.index })
+      }
+      return
+    }
+
+    if (hit.area === 'ask') {
+      if (askData !== null && hit.index < askData.options.length && askIndex !== hit.index) {
+        askIndex = hit.index
+        syncAsk()
+      }
+      return
+    }
+
+    if (hit.area === 'setup') {
+      if (setupPresetIndex !== hit.index) {
+        setupPresetIndex = hit.index
+        publishSetup()
+      }
+      return
+    }
+
+    if (hit.area !== 'modal') return
+
+    if (statusOpen) {
+      if (hit.index < 3 && statusIndex !== hit.index) {
+        statusIndex = hit.index
+        statusModal()
+      }
+      return
+    }
+    if (storageOpen) {
+      if (hit.index < storageChoices.length && storageIndex !== hit.index) {
+        storageIndex = hit.index
+        storageModal()
+      }
+      return
+    }
+    if (rewindOpen) {
+      if (hit.index < rewindChoices.length && rewindIndex !== hit.index) {
+        rewindIndex = hit.index
+        rewindModal()
+      }
+      return
+    }
+    if (rewindActionOpen) {
+      if (hit.index < REWIND_ACTIONS.length && rewindActionIndex !== hit.index) {
+        rewindActionIndex = hit.index
+        rewindActionModal()
+      }
+      return
+    }
+    if (providerOpen) {
+      if (hit.index < providerPresets.length && providerIndex !== hit.index) {
+        providerIndex = hit.index
+        providerModal()
+      }
+      return
+    }
+    if (sessionsOpen) {
+      if (hit.index < sessionChoices.length && sessionIndex !== hit.index) {
+        sessionIndex = hit.index
+        sessionsModal()
+      }
+      return
+    }
+    if (settingsOpen) {
+      if (hit.index < settingItems().length && settingsIndex !== hit.index) {
+        settingsIndex = hit.index
+        settingsModal()
+      }
+    }
+  }
+
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
 
     if (key.type === 'move') {
+      if (inputFocused()) {
+        renderer.clearHover()
+        return
+      }
+      const listHit = renderer.hitList(key.x, key.y)
+      const card = renderer.hitCard(key.x, key.y)
+      if (listHit !== null) hoverList(listHit)
+      else if (card !== null) hoverCard(card)
       renderer.hover(key.x, key.y)
       return
     }

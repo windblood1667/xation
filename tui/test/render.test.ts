@@ -6,6 +6,8 @@ import { CLAUDE_COLORS, MONO_COLORS } from '../src/theme.ts'
 import { applyEvent, initialState } from '../src/store.ts'
 import { wrap } from '../src/wrap.ts'
 
+process.env['COLORTERM'] = 'truecolor'
+
 function fakeTerminal(columns = 40, rows = 10): {
   write: (text: string) => void
   output: () => string

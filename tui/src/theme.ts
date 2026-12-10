@@ -75,30 +75,84 @@ export const MONO_COLORS: ThemeColors = {
   reversed: '7',
 }
 
+function supportsTruecolor(): boolean {
+  const colorterm = (process.env['COLORTERM'] ?? '').toLowerCase()
+  if (colorterm.includes('truecolor') || colorterm.includes('24bit')) return true
+  return (process.env['TERM'] ?? '').toLowerCase().includes('truecolor')
+}
+
+// xterm 256-color approximation, matching Pi's fallback for terminals that
+// advertise xterm-256color but ignore 24-bit SGR sequences (macOS Terminal.app).
+const CUBE = [0, 95, 135, 175, 215, 255]
+
+function nearest256(red: number, green: number, blue: number): number {
+  let best = 0
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (let index = 0; index < 256; index += 1) {
+    const [cr, cg, cb] =
+      index < 16
+        ? [index === 0 ? 0 : 128, index === 0 ? 0 : 128, index === 0 ? 0 : 128]
+        : index < 232
+          ? [
+              CUBE[Math.floor((index - 16) / 36)] ?? 0,
+              CUBE[Math.floor(((index - 16) % 36) / 6)] ?? 0,
+              CUBE[(index - 16) % 6] ?? 0,
+            ]
+          : [8 + (index - 232) * 10, 8 + (index - 232) * 10, 8 + (index - 232) * 10]
+    const distance = (cr - red) ** 2 + (cg - green) ** 2 + (cb - blue) ** 2
+    if (distance < bestDistance) {
+      bestDistance = distance
+      best = index
+    }
+  }
+  return best
+}
+
+function downgrade(code: string): string {
+  const match = /^(38|48);2;(\d+);(\d+);(\d+)$/.exec(code)
+  if (match === null) return code
+  const color = nearest256(Number(match[2]), Number(match[3]), Number(match[4]))
+  return `${match[1]};5;${color}`
+}
+
+function normalizeColors(colors: ThemeColors, truecolor: boolean): ThemeColors {
+  if (truecolor) return colors
+  const output: Record<keyof ThemeColors, string> = { ...colors }
+  for (const key of Object.keys(output) as Array<keyof ThemeColors>) {
+    output[key] = downgrade(output[key])
+  }
+  return output
+}
+
 function wrap(enabled: boolean, code: string, text: string): string {
   if (!enabled || text.length === 0) return text
   return `\x1b[${code}m${text}\x1b[0m`
 }
 
-export function createTheme(enabled: boolean, colors: ThemeColors = CLAUDE_COLORS): Theme {
+export function createTheme(
+  enabled: boolean,
+  colors: ThemeColors = CLAUDE_COLORS,
+  truecolor: boolean = supportsTruecolor(),
+): Theme {
+  const palette = normalizeColors(colors, truecolor)
   return {
     enabled,
-    accent: (text) => wrap(enabled, colors.accent, text),
-    dim: (text) => wrap(enabled, colors.dim, text),
-    bold: (text) => wrap(enabled, colors.bold, text),
-    cyan: (text) => wrap(enabled, colors.cyan, text),
-    green: (text) => wrap(enabled, colors.green, text),
-    yellow: (text) => wrap(enabled, colors.yellow, text),
-    blue: (text) => wrap(enabled, colors.blue, text),
-    magenta: (text) => wrap(enabled, colors.magenta, text),
-    red: (text) => wrap(enabled, colors.red, text),
-    gray: (text) => wrap(enabled, colors.gray, text),
-    orange: (text) => wrap(enabled, colors.orange, text),
-    greencyan: (text) => wrap(enabled, colors.greencyan, text),
-    purple: (text) => wrap(enabled, colors.purple, text),
-    sky: (text) => wrap(enabled, colors.sky, text),
-    muted: (text) => wrap(enabled, colors.muted, text),
-    reversed: (text) => wrap(enabled, colors.reversed, text),
+    accent: (text) => wrap(enabled, palette.accent, text),
+    dim: (text) => wrap(enabled, palette.dim, text),
+    bold: (text) => wrap(enabled, palette.bold, text),
+    cyan: (text) => wrap(enabled, palette.cyan, text),
+    green: (text) => wrap(enabled, palette.green, text),
+    yellow: (text) => wrap(enabled, palette.yellow, text),
+    blue: (text) => wrap(enabled, palette.blue, text),
+    magenta: (text) => wrap(enabled, palette.magenta, text),
+    red: (text) => wrap(enabled, palette.red, text),
+    gray: (text) => wrap(enabled, palette.gray, text),
+    orange: (text) => wrap(enabled, palette.orange, text),
+    greencyan: (text) => wrap(enabled, palette.greencyan, text),
+    purple: (text) => wrap(enabled, palette.purple, text),
+    sky: (text) => wrap(enabled, palette.sky, text),
+    muted: (text) => wrap(enabled, palette.muted, text),
+    reversed: (text) => wrap(enabled, palette.reversed, text),
   }
 }
 
