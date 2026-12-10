@@ -2646,19 +2646,35 @@ function runInteractive(): void {
     const next = modes[(index + 1) % modes.length] ?? mode
 
     try {
-      mode = String(await policy.call('setMode', { mode: next }))
-      set({ type: 'status', status: { mode } })
+      await applyMode(next)
     } catch (error) {
       set({ type: 'system', text: messageOf(error) })
     }
   }
 
-  async function saveEffort(value: 'low' | 'medium' | 'high' | null): Promise<void> {
+  async function applyMode(next: string): Promise<void> {
+    mode = String(await policy.call('setMode', { mode: next }))
+    set({ type: 'status', status: { mode } })
+  }
+
+  async function cycleEffort(): Promise<void> {
+    const order = ['low', 'medium', 'high'] as const
+    const index = effort === null ? -1 : order.indexOf(effort as (typeof order)[number])
+    const next = order[(index + 1) % order.length] ?? 'low'
+    await saveEffort(next, false)
+  }
+
+  async function saveEffort(
+    value: 'low' | 'medium' | 'high' | null,
+    announce = true,
+  ): Promise<void> {
     try {
       await settings.call('set', { key: 'model.effort', value: value ?? '' })
       effort = value
       set({ type: 'effort', effort })
-      set({ type: 'system', text: value === null ? 'effort 已关闭' : `effort 已设为 ${value}` })
+      if (announce) {
+        set({ type: 'system', text: value === null ? 'effort 已关闭' : `effort 已设为 ${value}` })
+      }
     } catch (error) {
       set({ type: 'system', text: `保存失败：${messageOf(error)}` })
     }
@@ -3054,10 +3070,28 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/mode') {
+      const choice = await chooseOption(`当前模式：${mode}。选择权限模式`, modes)
+      if (choice === null) return
+      try {
+        await applyMode(choice)
+      } catch (error) {
+        set({ type: 'system', text: messageOf(error) })
+      }
+      return
+    }
+
     if (text === '/effort' || text.startsWith('/effort ')) {
       const arg = text.slice('/effort'.length).trim()
       if (arg.length === 0) {
-        set({ type: 'system', text: `当前 effort：${effort ?? 'off'}。用 /effort low|medium|high|off` })
+        const choice = await chooseOption(`当前 effort：${effort ?? 'off'}。选择思考强度`, [
+          'low',
+          'medium',
+          'high',
+          'off',
+        ])
+        if (choice === null) return
+        await saveEffort(choice === 'off' ? null : (choice as 'low' | 'medium' | 'high'))
         return
       }
       if (arg !== 'off' && arg !== 'low' && arg !== 'medium' && arg !== 'high') {
@@ -3277,6 +3311,16 @@ function runInteractive(): void {
         secret,
         initial,
       })
+    })
+  }
+
+  function chooseOption(
+    question: string,
+    options: readonly string[],
+  ): Promise<string | null> {
+    return new Promise((resolve) => {
+      localAskResolve = resolve
+      openAsk({ id: '', question, options, allowInput: false })
     })
   }
 
@@ -3536,6 +3580,7 @@ function runInteractive(): void {
       }
       if (target === 'mode') void cycleMode()
       if (target === 'model') void openSettings()
+      if (target === 'effort') void cycleEffort()
       return
     }
 

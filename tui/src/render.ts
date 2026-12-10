@@ -26,7 +26,7 @@ export interface Renderer {
   update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
   hover(x: number, y: number): void
   clearHover(): void
-  hit(x: number, y: number): 'mode' | 'model' | 'bottom' | null
+  hit(x: number, y: number): 'mode' | 'model' | 'effort' | 'bottom' | null
   hitLink(x: number, y: number): string | null
   hitCard(x: number, y: number): string | null
   hitList(x: number, y: number): ListHit | null
@@ -152,7 +152,8 @@ export function createRenderer(
     readonly row: number
     readonly mode: { start: number; end: number }
     readonly model: { start: number; end: number } | null
-  } = { row: 0, mode: { start: 0, end: 0 }, model: null }
+    readonly effort: { start: number; end: number } | null
+  } = { row: 0, mode: { start: 0, end: 0 }, model: null, effort: null }
   let linkHits: LinkHit[] = []
   let cardHits: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
   let listHits: Array<{ readonly area: ListHit['area']; readonly index: number; readonly row: number }> = []
@@ -383,6 +384,7 @@ export function createRenderer(
     line: string
     mode: { start: number; end: number }
     model: { start: number; end: number } | null
+    effort: { start: number; end: number } | null
   } {
     const modeText = state.status.mode
     const paintedMode = modeColor(theme, modeText)
@@ -410,7 +412,11 @@ export function createRenderer(
               highlight: (value) => theme.bold(theme.highlight(value)),
             })
           : effortTone(state.effort)(text)
-      candidates.push({ key: 'effort', text: painted, width: textWidth(text) })
+      candidates.push({
+        key: 'effort',
+        text: hoverKey === 'effort' ? theme.bold(painted) : painted,
+        width: textWidth(text),
+      })
     }
 
     if (state.sessionTokens > 0) {
@@ -448,9 +454,11 @@ export function createRenderer(
 
     let cursor = leftWidth + gap
     let model: { start: number; end: number } | null = null
+    let effort: { start: number; end: number } | null = null
     included.forEach((item, index) => {
       if (index > 0) cursor += 3
       if (item.key === 'model') model = { start: cursor, end: cursor + item.width }
+      if (item.key === 'effort') effort = { start: cursor, end: cursor + item.width }
       cursor += item.width
     })
 
@@ -458,6 +466,7 @@ export function createRenderer(
       line: `${left}${' '.repeat(gap)}${right}`,
       mode: { start: 1, end: 1 + textWidth(modeText) },
       model,
+      effort,
     }
   }
 
@@ -849,7 +858,7 @@ export function createRenderer(
     const status = buildStatus(state, width)
     lines.push(status.line)
     const statusRow = lines.length
-    statusHits = { row: statusRow, mode: status.mode, model: status.model }
+    statusHits = { row: statusRow, mode: status.mode, model: status.model, effort: status.effort }
 
     lines.push(shortcutLine(state, width))
 
@@ -914,6 +923,13 @@ export function createRenderer(
         column < statusHits.model.end
       ) {
         return 'model'
+      }
+      if (
+        statusHits.effort !== null &&
+        column >= statusHits.effort.start &&
+        column < statusHits.effort.end
+      ) {
+        return 'effort'
       }
     }
 
@@ -1032,6 +1048,13 @@ export function createRenderer(
         column < statusHits.model.end
       ) {
         return 'model'
+      }
+      if (
+        statusHits.effort !== null &&
+        column >= statusHits.effort.start &&
+        column < statusHits.effort.end
+      ) {
+        return 'effort'
       }
       return null
     },

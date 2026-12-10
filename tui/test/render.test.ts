@@ -392,6 +392,24 @@ test('fullscreen: Working 行有流光高亮', () => {
   assert.ok(output.includes('\x1b[38;2;255;193;107m'))
 })
 
+test('statusline: effort 是独立热区', () => {
+  const terminal = resizableTerminal(120, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'effort', effort: 'medium' })
+  renderer.render(state)
+
+  const row = terminal.rows - 1
+  let found = false
+  for (let x = 1; x <= 120; x += 1) {
+    if (renderer.hit(x, row) === 'effort') {
+      found = true
+      break
+    }
+  }
+  assert.ok(found)
+})
+
 test('fullscreen: welcome box appears when there are no messages', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)
