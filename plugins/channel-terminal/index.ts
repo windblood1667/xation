@@ -1280,6 +1280,15 @@ function runInteractive(): void {
     renderer.render(state)
   }
 
+  let animationFrame = 0
+  setInterval(() => {
+    if (state.mode !== 'fullscreen' || state.setup !== null) return
+    if (active === null && effort !== 'high') return
+    if (!colorEnabled()) return
+    animationFrame = (animationFrame + 1) % 100_000
+    set({ type: 'animation.frame', frame: animationFrame })
+  }, 200)
+
   async function refreshPlugins(): Promise<void> {
     try {
       set({ type: 'plugins', plugins: await pluginLines() })

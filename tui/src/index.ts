@@ -13,6 +13,8 @@ export type {
   ViewModal,
 } from './store.ts'
 export { applyEvent, initialState } from './store.ts'
+export { animateScan } from './animation.ts'
+export type { ScanAnimation } from './animation.ts'
 export type { ListHit, Renderer, Terminal } from './render.ts'
 export { createRenderer } from './render.ts'
 export type { RendererOptions, Theme } from './theme.ts'

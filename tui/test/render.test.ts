@@ -362,6 +362,36 @@ test('statusline: hover 模式时变亮', () => {
   assert.ok(terminal.output().includes('\x1b[1m'))
 })
 
+test('statusline: high effort 的扫描高亮随帧移动', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'effort', effort: 'high' })
+  renderer.render(state)
+
+  terminal.reset()
+  state = applyEvent(state, { type: 'animation.frame', frame: 1 })
+  renderer.render(state)
+  const output = terminal.output()
+  assert.ok(output.includes('\x1b[38;2;229;123;32m'))
+  assert.ok(output.includes('\x1b[38;2;255;193;107m'))
+})
+
+test('fullscreen: Working 行有流光高亮', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'busy', busy: true })
+  renderer.render(state)
+
+  terminal.reset()
+  state = applyEvent(state, { type: 'animation.frame', frame: 2 })
+  renderer.render(state)
+  const output = terminal.output()
+  assert.ok(stripControl(output).includes('Working'))
+  assert.ok(output.includes('\x1b[38;2;255;193;107m'))
+})
+
 test('fullscreen: welcome box appears when there are no messages', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)

@@ -14,6 +14,7 @@ export interface Theme {
   greencyan(text: string): string
   purple(text: string): string
   sky(text: string): string
+  highlight(text: string): string
   muted(text: string): string
   reversed(text: string): string
 }
@@ -33,6 +34,7 @@ export interface ThemeColors {
   readonly greencyan: string
   readonly purple: string
   readonly sky: string
+  readonly highlight: string
   readonly muted: string
   readonly reversed: string
 }
@@ -52,6 +54,7 @@ export const CLAUDE_COLORS: ThemeColors = {
   greencyan: '38;2;126;198;153',
   purple: '38;2;198;120;221',
   sky: '38;2;158;203;255',
+  highlight: '38;2;255;193;107',
   muted: '38;2;160;160;160',
   reversed: '7',
 }
@@ -71,6 +74,7 @@ export const MONO_COLORS: ThemeColors = {
   greencyan: '37',
   purple: '37',
   sky: '37',
+  highlight: '97',
   muted: '90',
   reversed: '7',
 }
@@ -151,6 +155,7 @@ export function createTheme(
     greencyan: (text) => wrap(enabled, palette.greencyan, text),
     purple: (text) => wrap(enabled, palette.purple, text),
     sky: (text) => wrap(enabled, palette.sky, text),
+    highlight: (text) => wrap(enabled, palette.highlight, text),
     muted: (text) => wrap(enabled, palette.muted, text),
     reversed: (text) => wrap(enabled, palette.reversed, text),
   }

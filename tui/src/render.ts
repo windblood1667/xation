@@ -5,6 +5,7 @@ import type { LayoutOptions } from './theme.ts'
 import { formatDuration, formatTokens } from './format.ts'
 import { renderMarkdown } from './markdown.ts'
 import { commandSuggestions, isKnownCommand } from './commands.ts'
+import { animateScan } from './animation.ts'
 import { clampSelect, selectRows } from './select.ts'
 import { textWidth, truncate, wrap } from './wrap.ts'
 
@@ -402,7 +403,14 @@ export function createRenderer(
 
     if (state.effort !== null) {
       const text = state.effort
-      candidates.push({ key: 'effort', text: effortTone(state.effort)(text), width: textWidth(text) })
+      const painted =
+        state.effort === 'high' && theme.enabled
+          ? animateScan(text, state.animationFrame, {
+              base: theme.orange,
+              highlight: (value) => theme.bold(theme.highlight(value)),
+            })
+          : effortTone(state.effort)(text)
+      candidates.push({ key: 'effort', text: painted, width: textWidth(text) })
     }
 
     if (state.sessionTokens > 0) {
@@ -786,14 +794,18 @@ export function createRenderer(
     if (hasBusyLine) {
       const frames = ['-', '\\', '|', '/']
       const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
-      lines.push(
-        `  ${theme.accent(frame)} ${theme.accent(
-          fillFormat(layout.workingFormat, {
-            time: formatDuration(state.status.elapsedMs),
-            tokens: formatTokens(state.status.tokens),
-          }),
-        )}`,
-      )
+      const working = fillFormat(layout.workingFormat, {
+        time: formatDuration(state.status.elapsedMs),
+        tokens: formatTokens(state.status.tokens),
+      })
+      const painted = theme.enabled
+        ? animateScan(working, state.animationFrame, {
+            base: theme.accent,
+            highlight: (value) => theme.bold(theme.highlight(value)),
+            band: 3,
+          })
+        : working
+      lines.push(`  ${theme.accent(frame)} ${painted}`)
     }
 
     if (scrolled) {

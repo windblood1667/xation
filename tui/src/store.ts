@@ -80,6 +80,7 @@ export interface ViewState {
   readonly focusCard: number
   readonly expandedCards: readonly string[]
   readonly completionIndex: number
+  readonly animationFrame: number
   readonly ask: ViewAsk | null
 }
 
@@ -116,6 +117,7 @@ export type ViewEvent =
   | { readonly type: 'focus.card'; readonly index: number }
   | { readonly type: 'card.toggle'; readonly id: string }
   | { readonly type: 'completion.index'; readonly index: number }
+  | { readonly type: 'animation.frame'; readonly frame: number }
   | { readonly type: 'history'; readonly messages: readonly ViewMessage[] }
   | { readonly type: 'ask'; readonly ask: ViewAsk | null }
 
@@ -142,6 +144,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     focusCard: -1,
     expandedCards: [],
     completionIndex: 0,
+    animationFrame: 0,
     ask: null,
   }
 }
@@ -274,6 +277,8 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       }
     case 'completion.index':
       return { ...state, completionIndex: Math.max(0, event.index) }
+    case 'animation.frame':
+      return { ...state, animationFrame: Math.max(0, event.frame) }
     case 'ask':
       return { ...state, ask: event.ask }
     case 'history':

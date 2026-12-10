@@ -224,6 +224,7 @@ const COLOR_KEYS: readonly (keyof ThemeColors)[] = [
   'greencyan',
   'purple',
   'sky',
+  'highlight',
   'muted',
   'reversed',
 ]
