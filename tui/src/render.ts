@@ -383,6 +383,10 @@ export function createRenderer(
         return theme.yellow
       case 'high':
         return theme.orange
+      case 'xhigh':
+        return theme.purple
+      case 'max':
+        return theme.red
       default:
         return theme.muted
     }
@@ -415,13 +419,16 @@ export function createRenderer(
     }
 
     const effortLabel = state.effort ?? 'off'
+    const effortBase = effortTone(effortLabel)
+    const animatedEffort =
+      state.effort === 'high' || state.effort === 'xhigh' || state.effort === 'max'
     const paintedEffort =
-      state.effort === 'high' && theme.enabled
+      animatedEffort && theme.enabled
         ? animateScan(effortLabel, state.animationFrame, {
-            base: theme.orange,
+            base: effortBase,
             highlight: (value) => theme.bold(theme.highlight(value)),
           })
-        : effortTone(effortLabel)(effortLabel)
+        : effortBase(effortLabel)
     candidates.push({
       key: 'effort',
       text: hoverKey === 'effort' ? theme.bold(paintedEffort) : paintedEffort,

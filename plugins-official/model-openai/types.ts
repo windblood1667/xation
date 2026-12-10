@@ -1,6 +1,7 @@
 export type {
   ChatMessage,
   ChatModel,
+  EffortLevel,
   ModelChunk,
   ModelRequest,
   ToolCall,

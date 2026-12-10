@@ -23,7 +23,7 @@ const model = createModel({
 await serve({
   name: 'model-anthropic',
   version: '0.0.1',
-  provides: { 'chat-model': '1.2.0' },
+  provides: { 'chat-model': '1.3.0' },
   methods: {
     stream: (payload, context) => model.stream(payload as ModelRequest, { signal: context.signal }),
     describe: () => model.describe?.() ?? { model: '' },

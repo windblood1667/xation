@@ -18,7 +18,7 @@ export interface ChatMessage {
   readonly toolName?: string
 }
 
-export type EffortLevel = 'low' | 'medium' | 'high'
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export interface ModelRequest {
   readonly messages: readonly ChatMessage[]
@@ -40,5 +40,9 @@ export type ModelChunk =
 
 export interface ChatModel {
   stream(request: ModelRequest, options: { signal: AbortSignal }): AsyncIterable<ModelChunk>
-  describe?(): { readonly model: string; readonly contextWindow?: number }
+  describe?(): {
+    readonly model: string
+    readonly contextWindow?: number
+    readonly efforts?: readonly EffortLevel[]
+  }
 }

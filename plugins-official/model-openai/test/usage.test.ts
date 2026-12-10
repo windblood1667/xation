@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
 import { usageOf } from '../../../contracts/chat-model/testkit.ts'
-import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
+import type { EffortLevel, ModelChunk } from '../../../contracts/chat-model/types.ts'
 
 function streamOf(text: string): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
@@ -17,7 +17,7 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
 
 async function collect(
   model: ReturnType<typeof createModel>,
-  effort?: 'low' | 'medium' | 'high',
+  effort?: EffortLevel,
 ): Promise<ModelChunk[]> {
   const chunks: ModelChunk[] = []
   for await (const chunk of model.stream(
@@ -121,5 +121,27 @@ test('effort: 映射为 reasoning_effort，未设置时不出现', async () => {
   await collect(model)
 
   assert.equal(JSON.parse(bodies[0] ?? '{}').reasoning_effort, 'high')
+  assert.equal(JSON.parse(bodies[1] ?? '{}').reasoning_effort, undefined)
+})
+
+test('effort: 不支持的 xhigh/max 被忽略', async () => {
+  const bodies: string[] = []
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: async (_url, init) => {
+      bodies.push(String(init?.body ?? ''))
+      return new Response(
+        streamOf(`${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\n`),
+        { status: 200 },
+      )
+    },
+  })
+
+  await collect(model, 'xhigh')
+  await collect(model, 'max')
+
+  assert.equal(JSON.parse(bodies[0] ?? '{}').reasoning_effort, undefined)
   assert.equal(JSON.parse(bodies[1] ?? '{}').reasoning_effort, undefined)
 })

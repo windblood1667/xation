@@ -45,7 +45,7 @@ async function currentOptions(): Promise<{
 const runtime = await serve({
   name: 'model-openai',
   version: '0.0.1',
-  provides: { 'chat-model': '1.2.0' },
+  provides: { 'chat-model': '1.3.0' },
   requires: { settings: '^1.0.0' },
   methods: {
     stream: async function* (payload, context) {
@@ -54,7 +54,11 @@ const runtime = await serve({
     },
     describe: async () => {
       const options = await currentOptions()
-      return { model: options.model, contextWindow: options.contextWindow }
+      return {
+        model: options.model,
+        contextWindow: options.contextWindow,
+        efforts: ['low', 'medium', 'high'] as const,
+      }
     },
   },
 })

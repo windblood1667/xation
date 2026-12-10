@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
 import { usageOf } from '../../../contracts/chat-model/testkit.ts'
-import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
+import type { EffortLevel, ModelChunk } from '../../../contracts/chat-model/types.ts'
 
 function sse(events: readonly unknown[]): Response {
   const body = events.map((event) => `event: message\ndata: ${JSON.stringify(event)}\n\n`).join('')
@@ -12,7 +12,7 @@ function sse(events: readonly unknown[]): Response {
 
 async function collect(
   model: ReturnType<typeof createModel>,
-  effort?: 'low' | 'medium' | 'high',
+  effort?: EffortLevel,
 ): Promise<ModelChunk[]> {
   const chunks: ModelChunk[] = []
   for await (const chunk of model.stream(
@@ -110,4 +110,28 @@ test('effort: 映射为 thinking 预算，未设置时不出现', async () => {
   assert.deepEqual(withEffort.thinking, { type: 'enabled', budget_tokens: 3072 })
   assert.ok((withEffort.max_tokens ?? 0) > 3072)
   assert.equal(JSON.parse(bodies[1] ?? '{}').thinking, undefined)
+})
+
+test('effort: xhigh/max 映射到更高的 thinking 预算', async () => {
+  const bodies: string[] = []
+  const model = createModel({
+    apiKey: 'k',
+    model: 'claude-test',
+    fetchImpl: async (_url, init) => {
+      bodies.push(String(init?.body ?? ''))
+      return sse([{ type: 'message_stop' }])
+    },
+  })
+
+  await collect(model, 'xhigh')
+  await collect(model, 'max')
+
+  assert.deepEqual(JSON.parse(bodies[0] ?? '{}').thinking, {
+    type: 'enabled',
+    budget_tokens: 4096,
+  })
+  assert.deepEqual(JSON.parse(bodies[1] ?? '{}').thinking, {
+    type: 'enabled',
+    budget_tokens: 8192,
+  })
 })

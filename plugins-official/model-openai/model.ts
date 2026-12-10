@@ -1,5 +1,5 @@
 import { parseSseEvents } from './sse.ts'
-import type { ChatMessage, ChatModel, ModelChunk, ModelRequest, ToolCall } from './types.ts'
+import type { ChatMessage, ChatModel, EffortLevel, ModelChunk, ModelRequest, ToolCall } from './types.ts'
 
 export interface ModelOptions {
   readonly baseUrl: string
@@ -211,17 +211,22 @@ function wireMessages(
   })
 }
 
+function openAiEffort(effort: EffortLevel | undefined): string | undefined {
+  return effort === 'low' || effort === 'medium' || effort === 'high' ? effort : undefined
+}
+
 function requestBody(
   request: ModelRequest,
   model: string,
   reasoning: string | null,
 ): string {
+  const effort = openAiEffort(request.effort)
   return JSON.stringify({
     model,
     messages: wireMessages(request.messages, reasoning),
     stream: true,
     stream_options: { include_usage: true },
-    ...(request.effort === undefined ? {} : { reasoning_effort: request.effort }),
+    ...(effort === undefined ? {} : { reasoning_effort: effort }),
     ...(request.tools === undefined || request.tools.length === 0
       ? {}
       : {
@@ -453,6 +458,7 @@ export function createModel(options: ModelOptions): ChatModel {
     describe: () => ({
       model: options.model,
       ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+      efforts: ['low', 'medium', 'high'] as const,
     }),
   }
 }

@@ -362,6 +362,21 @@ test('statusline: hover 模式时变亮', () => {
   assert.ok(terminal.output().includes('\x1b[1m'))
 })
 
+test('statusline: xhigh 与 max effort 使用独立颜色', () => {
+  const cases: Array<[string, string]> = [
+    ['xhigh', '\x1b[38;2;198;120;221m'],
+    ['max', '\x1b[38;2;224;108;117m'],
+  ]
+  for (const [effort, code] of cases) {
+    const terminal = fakeTerminal(80, 18)
+    const renderer = createRenderer(terminal, { color: true })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, { type: 'effort', effort })
+    renderer.render(state)
+    assert.ok(terminal.output().includes(code), `${effort} 缺少 ${code}`)
+  }
+})
+
 test('statusline: high effort 的扫描高亮随帧移动', () => {
   const terminal = resizableTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: true })

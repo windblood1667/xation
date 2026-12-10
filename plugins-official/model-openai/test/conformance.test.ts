@@ -81,5 +81,9 @@ test('契约一致性：describe 返回当前模型名', () => {
     model: 'test-model',
     contextWindow: 12345,
   })
-  assert.deepEqual(model.describe?.(), { model: 'test-model', contextWindow: 12345 })
+  assert.deepEqual(model.describe?.(), {
+    model: 'test-model',
+    contextWindow: 12345,
+    efforts: ['low', 'medium', 'high'],
+  })
 })

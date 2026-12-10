@@ -6,6 +6,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { serve, xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
+import type { EffortLevel } from '../../contracts/chat-model/types.ts'
 import {
   applyEvent,
   applyKey,
@@ -189,8 +190,30 @@ function needsConfig(error: string): boolean {
   return /未配置模型|XATION_BASE_URL|XATION_API_KEY|XATION_MODEL/.test(error)
 }
 
-function parseEffort(value: string | undefined): 'low' | 'medium' | 'high' | null {
-  return value === 'low' || value === 'medium' || value === 'high' ? value : null
+const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
+const DEFAULT_EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high']
+
+function isEffortLevel(value: unknown): value is EffortLevel {
+  return typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
+}
+
+function parseEffort(value: string | undefined): EffortLevel | null {
+  return isEffortLevel(value) ? value : null
+}
+
+async function refreshEffortLevels(): Promise<void> {
+  try {
+    const info = (await model.call('describe', {})) as { efforts?: unknown } | null
+    if (Array.isArray(info?.efforts)) {
+      effortLevels = [...new Set(info.efforts.filter(isEffortLevel))]
+    } else {
+      effortLevels = [...DEFAULT_EFFORT_LEVELS]
+    }
+  } catch {
+    // 旧模型插件没有 describe；按原来的三档处理
+    effortLevels = [...DEFAULT_EFFORT_LEVELS]
+  }
+  if (effort !== null && !effortLevels.includes(effort)) effort = null
 }
 
 interface UsageEvent {
@@ -212,7 +235,8 @@ let model: Client
 let jobs: Client
 let mode = 'unknown'
 let modes: string[] = []
-let effort: 'low' | 'medium' | 'high' | null = null
+let effort: EffortLevel | null = null
+let effortLevels: EffortLevel[] = [...DEFAULT_EFFORT_LEVELS]
 let lastAnswer = ''
 let sessionInput = 0
 let sessionOutput = 0
@@ -253,6 +277,7 @@ try {
 }
 const storedSettings = (await settings.call('all', {})) as Record<string, string>
 effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
+await refreshEffortLevels()
 let modelName = process.env['XATION_MODEL'] ?? storedSettings['model.model'] ?? ''
 let prices = pricesFrom(process.env, storedSettings)
 const startPlugins = await pluginLines()
@@ -332,7 +357,7 @@ function previewDiff(previous: string | null, next: string): string[] {
 
 async function turn(
   text: string,
-  effort: 'low' | 'medium' | 'high' | null,
+  effort: EffortLevel | null,
   onText: (chunk: string) => void,
   onThinking: (chunk: string) => void,
   onUsage: (usage: UsageEvent) => void,
@@ -2445,6 +2470,8 @@ function runInteractive(): void {
       await settings.call('set', { key: 'model.verified', value: 'false' })
       modelName = preset.model
       set({ type: 'status', status: { model: modelName } })
+      await refreshEffortLevels()
+      set({ type: 'effort', effort })
       set({
         type: 'system',
         text: `已选择提供商 ${preset.label}。下一步：/connect 设置密钥并测试连接`,
@@ -2480,6 +2507,8 @@ function runInteractive(): void {
       await settings.call('set', { key: 'model.model', value: modelValue.trim() })
       modelName = modelValue.trim()
       set({ type: 'status', status: { model: modelName } })
+      await refreshEffortLevels()
+      set({ type: 'effort', effort })
       await testConnection(model)
       await settings.call('set', { key: 'model.verified', value: 'true' })
       prices = pricesFrom(process.env, (await settings.call('all', {})) as Record<string, string>)
@@ -2659,15 +2688,15 @@ function runInteractive(): void {
   }
 
   async function cycleEffort(): Promise<void> {
-    const order = ['off', 'low', 'medium', 'high'] as const
-    const current = effort ?? 'off'
-    const index = order.indexOf(current as (typeof order)[number])
+    const order: Array<EffortLevel | 'off'> = ['off', ...effortLevels]
+    const current: EffortLevel | 'off' = effort ?? 'off'
+    const index = order.indexOf(current)
     const next = order[(index + 1) % order.length] ?? 'off'
     await saveEffort(next === 'off' ? null : next, false)
   }
 
   async function saveEffort(
-    value: 'low' | 'medium' | 'high' | null,
+    value: EffortLevel | null,
     announce = true,
   ): Promise<void> {
     try {
@@ -3087,19 +3116,30 @@ function runInteractive(): void {
       const arg = text.slice('/effort'.length).trim()
       if (arg.length === 0) {
         const choice = await chooseOption(
-          `当前 effort：${effort ?? 'off'}。选择思考强度`,
-          ['low', 'medium', 'high', 'off'],
+          `当前 effort：${effort ?? 'off'}。当前模型支持：${effortLevels.join(' / ') || '无'}`,
+          ['off', ...effortLevels],
           text,
         )
         if (choice === null) return
-        await saveEffort(choice === 'off' ? null : (choice as 'low' | 'medium' | 'high'))
+        await saveEffort(choice === 'off' ? null : (choice as EffortLevel))
         return
       }
-      if (arg !== 'off' && arg !== 'low' && arg !== 'medium' && arg !== 'high') {
-        set({ type: 'system', text: `未知 effort：${arg}。下一步：/effort low|medium|high|off` })
+      if (arg === 'off') {
+        await saveEffort(null)
         return
       }
-      await saveEffort(arg === 'off' ? null : arg)
+      if (!isEffortLevel(arg)) {
+        set({ type: 'system', text: `未知 effort：${arg}。下一步：/effort off|${EFFORT_LEVELS.join('|')}` })
+        return
+      }
+      if (!effortLevels.includes(arg)) {
+        set({
+          type: 'system',
+          text: `当前模型不支持 ${arg}。可选：off / ${effortLevels.join(' / ') || '无'}`,
+        })
+        return
+      }
+      await saveEffort(arg)
       return
     }
 

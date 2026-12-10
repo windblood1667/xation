@@ -21,6 +21,8 @@ const EFFORT_BUDGET: Record<EffortLevel, number> = {
   low: 1024,
   medium: 2048,
   high: 3072,
+  xhigh: 4096,
+  max: 8192,
 }
 
 export class ModelError extends Error {
@@ -361,6 +363,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
     describe: () => ({
       model: options.model,
       ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'] as const,
     }),
   }
 }
