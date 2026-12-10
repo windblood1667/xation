@@ -1,13 +1,37 @@
-package main
+package kernel
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func loadTestPlugins(t *testing.T, root string) []*Plugin {
+	t.Helper()
+	manifests, err := filepath.Glob(filepath.Join(root, "*", "manifest.json"))
+	if err != nil {
+		t.Fatalf("glob: %v", err)
+	}
+	plugins := make([]*Plugin, 0, len(manifests))
+	for _, path := range manifests {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		var manifest Manifest
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		plugins = append(plugins, &Plugin{Dir: filepath.Dir(path), Manifest: &manifest})
+	}
+	return plugins
+}
 
 type safeBuffer struct {
 	mu  sync.Mutex
@@ -36,9 +60,9 @@ func TestPeerRoutingBetweenNodePlugins(t *testing.T) {
 	supervisor := NewSupervisor(DefaultLauncher(node), 5*time.Second, log)
 	defer supervisor.Shutdown()
 
-	plugins, err := LoadPlugins("testdata/node-plugins")
-	if err != nil {
-		t.Fatalf("load: %v", err)
+	plugins := loadTestPlugins(t, "testdata/node-plugins")
+	if len(plugins) == 0 {
+		t.Fatalf("load: no plugins found")
 	}
 
 	if err := supervisor.Boot(plugins); err != nil {

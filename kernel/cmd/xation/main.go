@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	kernel "xation/kernel"
 )
 
 func main() {
@@ -96,12 +98,12 @@ func runPlan(root string) {
 	}
 }
 
-func loadOrder(root string) ([]*Plugin, []*Plugin, error) {
-	plugins, err := LoadPlugins(root)
+func loadOrder(root string) ([]*kernel.Plugin, []*kernel.Plugin, error) {
+	plugins, err := loadPlugins(root)
 	if err != nil {
 		return nil, nil, err
 	}
-	order, err := PlanOrder(plugins, builtinCapabilities())
+	order, err := kernel.PlanOrder(plugins, kernel.BuiltinCapabilities())
 	return plugins, order, err
 }
 
@@ -116,6 +118,7 @@ func runBoot(runtime, console, root string) {
 	if root == "" {
 		root = defaultPluginsDir()
 	}
+	_ = os.Setenv("XATION_PLUGINS_DIR", root)
 
 	plugins, order, err := loadOrder(root)
 	if err != nil {
@@ -126,8 +129,10 @@ func runBoot(runtime, console, root string) {
 		console = defaultConsole(plugins)
 	}
 
-	supervisor := NewSupervisor(DefaultLauncher(runtime), 5*time.Second, os.Stderr)
+	supervisor := kernel.NewSupervisor(kernel.DefaultLauncher(runtime), 5*time.Second, os.Stderr)
 	supervisor.SetConsole(console)
+	supervisor.SetPluginsRoot(root)
+	supervisor.SetLoader(loadPluginDirectory)
 	if err := supervisor.Boot(plugins); err != nil {
 		supervisor.Shutdown()
 		fail(err)
@@ -141,7 +146,7 @@ func runBoot(runtime, console, root string) {
 		for _, plugin := range order {
 			state := supervisor.StateOf(plugin.Manifest.Name)
 			mark := "✗"
-			if state == StateActive {
+			if state == kernel.StateActive {
 				mark = "✓"
 			}
 			fmt.Printf("%s %s@%s（%s）\n", mark, plugin.Manifest.Name, plugin.Manifest.Version, state)
@@ -247,7 +252,7 @@ func defaultPluginsDir() string {
 	return "plugins"
 }
 
-func defaultConsole(plugins []*Plugin) string {
+func defaultConsole(plugins []*kernel.Plugin) string {
 	found := ""
 	for _, plugin := range plugins {
 		if _, ok := plugin.Manifest.Provides["channel"]; ok {
@@ -258,33 +263,6 @@ func defaultConsole(plugins []*Plugin) string {
 		}
 	}
 	return found
-}
-
-func LoadPlugins(root string) ([]*Plugin, error) {
-	manifests, err := filepath.Glob(filepath.Join(root, "*", "manifest.json"))
-	if err != nil {
-		return nil, err
-	}
-	if len(manifests) == 0 {
-		return nil, fmt.Errorf("插件目录里没有找到任何 manifest.json。下一步：确认路径 %s 下有插件子目录", root)
-	}
-
-	plugins := make([]*Plugin, 0, len(manifests))
-	for _, path := range manifests {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("读取 %s 失败：%v。下一步：检查文件权限", path, err)
-		}
-
-		manifest, err := ParseManifest(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s：%v", path, err)
-		}
-
-		plugins = append(plugins, &Plugin{Dir: filepath.Dir(path), Manifest: manifest})
-	}
-
-	return plugins, nil
 }
 
 func fail(err error) {

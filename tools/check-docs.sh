@@ -13,7 +13,7 @@ esac
 
 trap 'rm -rf "$WS"' EXIT
 
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 
 mkdir -p "$PLUGINS"
 

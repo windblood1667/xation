@@ -6,7 +6,7 @@ BIN=$(mktemp -t xation-session.XXXXXX)
 DIR=$(mktemp -d -t xation-sessions.XXXXXX)
 trap 'rm -f "$BIN"; rm -rf "$DIR"' EXIT
 
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 
 OUT1=$(printf '你好\n' | XATION_SESSION_DIR="$DIR" "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
 printf '%s' "$OUT1" | grep -q '你说的是：你好。'

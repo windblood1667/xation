@@ -61,6 +61,7 @@ export function createReader(stream: Readable): Reader {
 
   stream.on('error', () => {
     ended = true
+    while (waiters.length > 0) waiters.shift()?.(null)
   })
 
   return {

@@ -35,7 +35,7 @@ esac
 
 OUT="$OUT_ROOT/xation"
 prepare "$OUT"
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$HOST_BINARY" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$HOST_BINARY" ./cmd/xation
 cp "$(command -v node)" "$OUT/.xation/runtime/$HOST_RUNTIME"
 chmod +x "$OUT/.xation/runtime/$HOST_RUNTIME" 2>/dev/null || true
 
@@ -48,14 +48,14 @@ printf '已生成 %s\n' "$OUT"
 # Windows
 OUT="$OUT_ROOT/xation-win"
 prepare "$OUT"
-GOOS=windows GOARCH=amd64 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation.exe" .
+GOOS=windows GOARCH=amd64 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation.exe" ./cmd/xation
 cp "$CACHE/win/node.exe" "$OUT/.xation/runtime/node.exe"
 printf '已生成 %s\n' "$OUT"
 
 # Linux
 OUT="$OUT_ROOT/xation-linux"
 prepare "$OUT"
-GOOS=linux GOARCH=amd64 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation" .
+GOOS=linux GOARCH=amd64 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/xation" ./cmd/xation
 cp "$CACHE/linux/bin/node" "$OUT/.xation/runtime/node"
 chmod +x "$OUT/.xation/runtime/node"
 printf '已生成 %s\n' "$OUT"

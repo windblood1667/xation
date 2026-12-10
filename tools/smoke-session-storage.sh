@@ -14,7 +14,7 @@ cp -R "$ROOT/sdk" "$TMP/sdk"
 cp -R "$ROOT/tui" "$TMP/tui"
 cp -R "$ROOT/contracts" "$TMP/contracts"
 
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 for d in "$ROOT"/plugins/*; do
   ln -s "$d" "$ASSEMBLY/$(basename "$d")"
 done

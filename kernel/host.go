@@ -1,4 +1,4 @@
-package main
+package kernel
 
 import (
 	"encoding/json"
@@ -66,12 +66,47 @@ func (h *hostService) handle(conn net.Conn) {
 
 		switch message.Method {
 		case "status":
-			payload, err := json.Marshal(h.supervisor.Status())
+			h.respond(conn, message.ID, h.supervisor.Status())
+		case "dependents":
+			var input struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(message.Payload, &input)
+			h.respond(conn, message.ID, map[string]any{"dependents": h.supervisor.Dependents(input.Name)})
+		case "reload":
+			var input struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(message.Payload, &input)
+			dependents, err := h.supervisor.Reload(input.Name)
 			if err != nil {
-				_ = WriteMessage(conn, Message{Type: "error", ID: message.ID, Reason: "状态无法编码"})
+				h.fail(conn, message.ID, err)
 				continue
 			}
-			_ = WriteMessage(conn, Message{Type: "response", ID: message.ID, Payload: payload})
+			h.respond(conn, message.ID, map[string]any{"dependents": dependents})
+		case "load":
+			var input struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(message.Payload, &input)
+			status, err := h.supervisor.Load(input.Name)
+			if err != nil {
+				h.fail(conn, message.ID, err)
+				continue
+			}
+			h.respond(conn, message.ID, map[string]any{"plugin": status})
+		case "unload":
+			var input struct {
+				Name  string `json:"name"`
+				Force bool   `json:"force"`
+			}
+			_ = json.Unmarshal(message.Payload, &input)
+			dependents, err := h.supervisor.Unload(input.Name, input.Force)
+			if err != nil {
+				h.fail(conn, message.ID, err)
+				continue
+			}
+			h.respond(conn, message.ID, map[string]any{"dependents": dependents})
 		default:
 			_ = WriteMessage(conn, Message{
 				Type:   "error",
@@ -80,6 +115,19 @@ func (h *hostService) handle(conn net.Conn) {
 			})
 		}
 	}
+}
+
+func (h *hostService) respond(conn net.Conn, id string, value any) {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		_ = WriteMessage(conn, Message{Type: "error", ID: id, Reason: "响应无法编码"})
+		return
+	}
+	_ = WriteMessage(conn, Message{Type: "response", ID: id, Payload: payload})
+}
+
+func (h *hostService) fail(conn net.Conn, id string, err error) {
+	_ = WriteMessage(conn, Message{Type: "error", ID: id, Reason: err.Error()})
 }
 
 func (h *hostService) Close() {

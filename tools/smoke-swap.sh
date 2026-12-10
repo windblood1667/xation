@@ -24,7 +24,7 @@ cleanup() {
 trap cleanup EXIT
 
 BEFORE=$(git -C "$ROOT" status --porcelain -- kernel)
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 
 assemble() {
   target=$1

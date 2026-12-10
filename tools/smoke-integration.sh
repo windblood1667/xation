@@ -6,7 +6,7 @@ BIN=$(mktemp -t xation-integration.XXXXXX)
 WS=$(mktemp -d -t xation-ws.XXXXXX)
 trap 'rm -f "$BIN"; rm -rf "$WS"' EXIT
 
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 mkdir -p "$WS/sub"
 
 OUTPUT=$(printf '/mode acceptEdits\n/write hello.txt 你好\n/cd sub\n/write hello.txt 世界\n/read hello.txt\n你好\n' |

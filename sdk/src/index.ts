@@ -52,8 +52,8 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 }
 
 export async function serve(definition: PluginDefinition): Promise<Runtime> {
-  const address = localAddress(definition.name)
-  const token = { current: '' }
+  const address = process.env['XATION_LISTEN'] ?? localAddress(definition.name)
+  const token = { current: process.env['XATION_TOKEN'] ?? '' }
 
   const server = net.createServer((socket) => {
     const reader = createReader(socket)
@@ -200,9 +200,24 @@ function createClient(binding: Binding): Client {
   async function ensure(): Promise<void> {
     if (socket !== null) return
 
-    socket = await dial(binding.address)
-    reader = createReader(socket)
-    writeFrame(socket, { type: 'connect', token: binding.token })
+    const active = await dial(binding.address)
+    socket = active
+    reader = createReader(active)
+    writeFrame(active, { type: 'connect', token: binding.token })
+
+    const disconnect = (): void => {
+      if (socket !== active) return
+      socket = null
+      reader = null
+      const entries = [...pending.values()]
+      pending.clear()
+      for (const entry of entries) {
+        entry.reject(new Error('与插件的连接已断开。下一步：稍后重试；如果插件正在重载，请等它完成'))
+      }
+    }
+
+    active.on('error', disconnect)
+    active.on('close', disconnect)
 
     void (async () => {
       for (;;) {

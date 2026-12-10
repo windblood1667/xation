@@ -21,7 +21,7 @@ fi
 rm -rf "$OUT"
 mkdir -p "$OUT/.xation/runtime"
 
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$BINARY" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$BINARY" ./cmd/xation
 
 NODE=$(command -v node || true)
 if [ -z "$NODE" ]; then

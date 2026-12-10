@@ -14,7 +14,7 @@ cp -R "$ROOT/sdk" "$WORK/sdk"
 cp -R "$ROOT/tui" "$WORK/tui"
 cp -R "$ROOT/contracts" "$WORK/contracts"
 
-"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" .
+"$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 
 cat > "$WORK/mcp-server.mjs" <<'JS'
 import { createServer } from 'node:http'

@@ -1,4 +1,4 @@
-package main
+package kernel
 
 import (
 	"fmt"
@@ -44,6 +44,7 @@ type Endpoint interface {
 
 type runningProcess struct {
 	mu       sync.Mutex
+	dir      string
 	manifest *Manifest
 	cmd      *exec.Cmd
 	conn     net.Conn
@@ -52,6 +53,7 @@ type runningProcess struct {
 	state    PluginState
 	exitErr  error
 	exited   chan struct{}
+	revokes  []func()
 }
 
 func (p *runningProcess) Binding() (string, string, bool) {
@@ -83,7 +85,7 @@ func (p *runningProcess) wait() {
 	close(p.exited)
 }
 
-func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console bool, log io.Writer) (*exec.Cmd, error) {
+func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console bool, log io.Writer, extra ...string) (*exec.Cmd, error) {
 	cmd, err := launcher(plugin)
 	if err != nil {
 		return nil, err
@@ -93,6 +95,7 @@ func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, "XATION_CONTROL="+controlPath)
+	cmd.Env = append(cmd.Env, extra...)
 
 	if console {
 		cmd.Stdin = os.Stdin
