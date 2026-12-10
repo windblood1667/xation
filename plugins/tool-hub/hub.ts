@@ -6,6 +6,7 @@ export interface SourceClient {
   call(name: string, args: Record<string, unknown>): Promise<string>
   setWorkspace?(path: string): Promise<{ workspace: string; warnings?: readonly string[] }>
   describe?(): Promise<unknown>
+  reload?(): Promise<unknown>
 }
 
 export interface Hub {
@@ -13,6 +14,7 @@ export interface Hub {
   call(call: ToolCall): Promise<string>
   setWorkspace(path: string): Promise<{ workspace: string; warnings: readonly string[] }>
   sources(): Promise<readonly { readonly name: string; readonly info: unknown }[]>
+  reloadSource(name: string): Promise<unknown>
   describe(): {
     readonly capability: string
     readonly version: string
@@ -123,6 +125,18 @@ export function createHub(sources: readonly SourceClient[]): Hub {
           }
         }),
       )
+    },
+
+    async reloadSource(name) {
+      const source = sources.find((entry) => entry.name === name)
+      if (source === undefined) {
+        throw new Error(`没有这个工具来源：${name}。下一步：先查看工具来源列表`)
+      }
+      if (source.reload === undefined) {
+        throw new Error(`工具来源 ${name} 不支持重新加载。下一步：重启应用`)
+      }
+      cached = null
+      return source.reload()
     },
 
     describe() {

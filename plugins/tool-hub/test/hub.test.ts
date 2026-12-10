@@ -118,3 +118,19 @@ test('工具聚合：sources 返回各来源状态', async () => {
   )
   assert.deepEqual(sources[1]?.info, { capability: 'tool-mcp', servers: ['fake'] })
 })
+
+test('工具聚合：reloadSource 调用来源的 reload', async () => {
+  let reloads = 0
+  const mcpSource: SourceClient = {
+    ...source('tool-mcp', []),
+    async reload() {
+      reloads += 1
+      return { ok: true }
+    },
+  }
+  const hub = createHub([mcpSource])
+
+  assert.deepEqual(await hub.reloadSource('tool-mcp'), { ok: true })
+  assert.equal(reloads, 1)
+  await assert.rejects(() => hub.reloadSource('missing'), /没有这个工具来源/)
+})

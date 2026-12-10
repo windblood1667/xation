@@ -22,6 +22,9 @@ function clientSource(name: string, client: Client): SourceClient {
     async describe() {
       return client.call('describe', {})
     },
+    async reload() {
+      return client.call('reload', {})
+    },
   }
 }
 
@@ -53,6 +56,10 @@ const runtime = await serve({
       return (await ready).setWorkspace(String(input.path ?? ''))
     },
     sources: async () => (await ready).sources(),
+    reloadSource: async (payload) => {
+      const input = (payload ?? {}) as { name?: unknown }
+      return (await ready).reloadSource(String(input.name ?? ''))
+    },
     describe: async () => (await ready).describe(),
   },
 })

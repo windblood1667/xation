@@ -149,14 +149,16 @@ function kernelVersion(): string {
   }
 }
 
-function mcpSource(sources: unknown): { readonly info?: unknown } | undefined {
+function mcpSource(
+  sources: unknown,
+): { readonly name?: unknown; readonly info?: unknown } | undefined {
   if (!Array.isArray(sources)) return undefined
   return sources.find((item) => {
     if (item === null || typeof item !== 'object') return false
     const info = (item as { info?: unknown }).info
     if (info === null || typeof info !== 'object') return false
     return (info as { sourceKind?: unknown }).sourceKind === 'mcp'
-  }) as { readonly info?: unknown } | undefined
+  }) as { readonly name?: unknown; readonly info?: unknown } | undefined
 }
 
 function expandHome(target: string): string {
@@ -595,6 +597,30 @@ async function executeCommand(text: string, ask: Ask): Promise<string | null> {
     }
 
     case '/mcp': {
+      if (rest.trim() === 'reload') {
+        try {
+          const sources = (await tools.call('sources', {})) as Array<{
+            name?: unknown
+            info?: unknown
+          }>
+          const entry = mcpSource(sources)
+          if (entry === undefined) {
+            return 'MCP 插件没有安装。下一步：安装 tool-mcp'
+          }
+          const name = typeof entry.name === 'string' ? entry.name : ''
+          if (name.length === 0) return '找不到 MCP 工具来源。下一步：/mcp 查看状态'
+          const info = (await tools.call('reloadSource', { name })) as {
+            warnings?: unknown
+          }
+          const warnings = Array.isArray(info.warnings)
+            ? info.warnings.filter((value): value is string => typeof value === 'string')
+            : []
+          return `MCP 已重新加载${warnings.length > 0 ? `\n${warnings.join('\n')}` : ''}`
+        } catch (error) {
+          return `MCP 重新加载失败：${messageOf(error)}`
+        }
+      }
+
       try {
         const sources = (await tools.call('sources', {})) as Array<{
           name?: unknown

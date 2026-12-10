@@ -64,6 +64,11 @@ const runtime = await serve({
       const bridge = await ready
       return { capability: 'tool-mcp', sourceKind: 'mcp', version: '1.0.0', ...bridge.describe() }
     },
+    reload: async () => {
+      const bridge = await ready
+      await bridge.restart(await mcpOptions())
+      return { capability: 'tool-mcp', sourceKind: 'mcp', version: '1.0.0', ...bridge.describe() }
+    },
   },
 })
 

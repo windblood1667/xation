@@ -66,6 +66,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/status` —— 可切换“概览 / 插件 / MCP”标签的状态面板，←→/↑↓ 切换、Enter 刷新、Esc 关闭
 - `/version` —— 内核与插件版本
 - `/mcp` —— 打开状态面板的 MCP 标签，查看配置文件、服务器连接和警告
+- `/mcp reload` —— 重新读取 MCP 配置文件并重连服务器，不重启应用
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
 - `/session` —— 当前会话 id、是否续接、已有多少条记录、用的哪种存储
 - `/sessions` —— 列出保存的会话和存储类型，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭

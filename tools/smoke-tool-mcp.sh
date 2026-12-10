@@ -85,7 +85,7 @@ for plugin in policy-basic session-jsonl session-router settings-file intro even
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 
-OUT=$(printf '/mcp\n/status\n调用MCP\n' |
+OUT=$(printf '/mcp\n/mcp reload\n/status\n调用MCP\n' |
   XATION_MODE=auto XATION_AUTO_PROVIDER=allow-all \
   XATION_WORKSPACE="$WORK" XATION_SESSION_DIR="$WORK/sessions" XATION_MCP_FILE="$WORK/mcp.json" \
   "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
@@ -93,6 +93,7 @@ printf '%s\n' "$OUT"
 
 printf '%s' "$OUT" | grep -q 'fake'
 printf '%s' "$OUT" | grep -q '1/1 连上'
+printf '%s' "$OUT" | grep -q 'MCP 已重新加载'
 printf '%s' "$OUT" | grep -q '模型：fake-tool'
 printf '%s' "$OUT" | grep -q 'MCP返回：E:hello'
 printf '工具聚合：MCP 工具经 hub 被模型调用并返回\n'
