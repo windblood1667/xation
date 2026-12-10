@@ -45,6 +45,16 @@ test('config.banner.off: empty conversation hides the banner', () => {
   assert.equal(config.banner, 'off')
 })
 
+test('config.scrollOnSend.on: 发送后回到底部', () => {
+  const { config } = parseTuiConfig({ scrollOnSend: 'on' })
+  assert.equal(config.scrollOnSend, 'on')
+})
+
+test('config.scrollOnSend.off: 保留当前滚动位置', () => {
+  const { config } = parseTuiConfig({ scrollOnSend: 'off' })
+  assert.equal(config.scrollOnSend, 'off')
+})
+
 test('config.prompt.custom: accepts a custom prompt', () => {
   const { config } = parseTuiConfig({ prompt: 'λ ' })
   assert.equal(config.prompt, 'λ ')

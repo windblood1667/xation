@@ -5,6 +5,8 @@
 ### 新增
 
 - 终端动画：TUI kit 新增扫描流光 `animateScan`；`high` effort 在状态栏扫描高亮，`Working...` 行也有流光；只在全屏、有颜色且忙碌或高 effort 时按 200ms 刷新
+- 终端面板：所有弹窗统一走全屏面板并从顶部开始显示；`/status` 使用横向标签栏，`/plugins` 打开同一个面板的插件标签，`/mcp` 打开 MCP 标签
+- 终端滚动：新增 `scrollOnSend` 配置（默认 `on`），发送新消息时回到底部；关掉后保留当前滚动位置
 - 命令补齐：新增 `/model`、`/context`、`/copy`、`/export`、`/diff`、`/skills`、`/hooks` 和 `/tasks`；`/model` 无参数复用提供商选择器，`/tasks` 等价于 `/job list`
 - 模型自报 effort 档位：`chat-model` 的 `describe` 新增 `efforts`；`/effort` 选择器和状态栏循环按当前模型提供的档位生成，Anthropic 支持 `xhigh/max`，OpenAI 兼容保持 `low/medium/high`，旧模型插件回退到三档
 - 选择交互：`/mode` 与无参数 `/effort` 打开保留输入框的选择器；effort 为 `off` 也常驻状态栏，点击按当前模型的档位循环

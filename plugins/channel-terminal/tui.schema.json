@@ -47,6 +47,10 @@
       "enum": ["on", "off"],
       "description": "一轮结束后是否响铃提醒"
     },
+    "scrollOnSend": {
+      "enum": ["on", "off"],
+      "description": "发送新消息时是否自动回到底部；关掉后保留当前滚动位置"
+    },
     "themeFile": {
       "type": "string",
       "description": "自定义主题 JSON 的路径；空字符串使用内置配色"

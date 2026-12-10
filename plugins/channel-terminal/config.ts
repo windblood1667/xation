@@ -21,6 +21,7 @@ export interface TuiConfig {
   readonly suggestionWidth: number
   readonly suggestionLimit: number
   readonly notify: TuiNotify
+  readonly scrollOnSend: TuiNotify
   readonly themeFile: string
   readonly bindings: Readonly<Record<string, string>>
 }
@@ -40,6 +41,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   suggestionWidth: 36,
   suggestionLimit: 8,
   notify: 'off',
+  scrollOnSend: 'on',
   themeFile: '',
   bindings: {},
 }
@@ -172,6 +174,13 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       warnings,
     ),
     notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings),
+    scrollOnSend: pickEnum(
+      source,
+      'scrollOnSend',
+      NOTIFY,
+      DEFAULT_TUI_CONFIG.scrollOnSend,
+      warnings,
+    ),
     themeFile: pickOptionalText(source, 'themeFile', DEFAULT_TUI_CONFIG.themeFile, warnings),
     bindings: pickBindings(source, warnings),
   }

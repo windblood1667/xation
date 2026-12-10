@@ -425,6 +425,70 @@ test('statusline: effort 是独立热区', () => {
   assert.ok(found)
 })
 
+test('tabs: 状态面板显示标签栏并返回点击热区', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '状态',
+      lines: ['内容'],
+      tabs: ['概览', '插件', 'MCP'],
+      tabIndex: 1,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('概览'))
+  assert.ok(visible.includes('插件'))
+  assert.ok(visible.includes('MCP'))
+  assert.ok(visible.includes('内容'))
+
+  let hit: number | null = null
+  for (let y = 1; y <= 18 && hit === null; y += 1) {
+    for (let x = 1; x <= 80; x += 1) {
+      const value = renderer.hitTab(x, y)
+      if (value !== null) {
+        hit = value
+        break
+      }
+    }
+  }
+  assert.notEqual(hit, null)
+})
+
+test('modal: 行内打开弹窗也使用全屏面板', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+  renderer.render(initialState())
+  let state = applyEvent(initialState(), {
+    type: 'modal',
+    modal: { title: '设置', lines: ['A'] },
+  })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[?1049h'))
+})
+
+test('modal: 长内容从顶部开始显示', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: Array.from({ length: 40 }, (_, index) => `line-${index}`),
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('line-0'))
+  assert.ok(!visible.includes('line-39'))
+})
+
 test('fullscreen: welcome box appears when there are no messages', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)

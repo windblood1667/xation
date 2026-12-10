@@ -7,6 +7,7 @@
   "workingFormat": "Working… ({time} · {tokens} tok)",
   "workedFormat": "Worked for {duration}, took {tokens} tok.",
   "notify": "off",
+  "scrollOnSend": "on",
   "themeFile": "",
   "bindings": {}
 }

@@ -133,6 +133,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
   "suggestionWidth": 36,
   "suggestionLimit": 8,
   "notify": "off",
+  "scrollOnSend": "on",
   "themeFile": "",
   "bindings": { "ctrl-t": "/settings" }
 }
@@ -146,7 +147,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `suggestionWidth`：命令补全描述的最大列数，默认 36；调小可以避免把输入行挤掉
 - `suggestionLimit`：命令补全最多同时显示几条，默认 8；也可以在 `/config` 的“补全条数”里改
 - `notify`：一轮结束是否响铃
-- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。模式颜色单独用 `muted`（manual）、`greencyan`（plan）、`purple`（acceptEdits）、`orange`（auto）
+- `scrollOnSend`：发送新消息时是否自动回到底部，默认 `on`；关掉后保留当前滚动位置
+- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。模式颜色用 `muted`（manual）、`blue`（plan）、`purple`（acceptEdits）、`accent`（auto）；effort 用 `sky`（low）、`yellow`（medium）、`orange`（high）、`purple`（xhigh）、`red`（max）
 - `bindings`：Ctrl 键到命令的映射，例如 `{ "ctrl-t": "/settings" }`
 
 配置写错不会让界面起不来：对应的键回退默认值，并作为系统消息说明原因。token 数目前按流式文本估算；等模型插件回报真实用量后会替换。

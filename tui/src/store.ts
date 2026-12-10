@@ -34,6 +34,8 @@ export interface ViewModal {
   readonly selectCount?: number
   readonly selectIndices?: readonly number[]
   readonly dangerLines?: readonly number[]
+  readonly tabs?: readonly string[]
+  readonly tabIndex?: number
 }
 
 export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed'

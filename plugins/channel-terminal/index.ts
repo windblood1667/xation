@@ -1490,8 +1490,8 @@ function runInteractive(): void {
     let failed = false
     let answerText = ''
 
-    set({ type: 'scroll', scroll: 0 })
     set({ type: 'user', text })
+    if (tuiConfig.scrollOnSend === 'on') set({ type: 'scroll', scroll: 0 })
     set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
     set({ type: 'busy', busy: true })
 
@@ -1741,6 +1741,7 @@ function runInteractive(): void {
     const provider = settingsValues['approver.provider'] ?? 'current'
     return [
       { key: 'notify', label: '响铃', kind: 'boolean' },
+      { key: 'scrollOnSend', label: '发送后回到底部', kind: 'boolean' },
       {
         key: 'suggestionLimit',
         label: '补全条数',
@@ -1780,6 +1781,7 @@ function runInteractive(): void {
 
   function settingValue(item: SettingItem): string {
     if (item.key === 'notify') return tuiConfig.notify
+    if (item.key === 'scrollOnSend') return tuiConfig.scrollOnSend
     if (item.key === 'suggestionLimit') return String(tuiConfig.suggestionLimit)
     if (item.key === 'recap.enabled') return settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return settingsValues['recap.provider'] ?? 'current'
@@ -1916,21 +1918,15 @@ function runInteractive(): void {
     const tabs = ['概览', '插件', 'MCP']
     statusIndex = clampSelect(statusIndex, tabs.length)
     const detail = statusTexts[statusIndex] ?? '没有内容'
-    const lines = [
-      ...tabs,
-      '',
-      ...detail.split('\n'),
-      '',
-      '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标',
-    ]
+    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
     set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
       modal: {
         title: '状态',
         lines,
-        selected: statusIndex,
-        selectCount: tabs.length,
+        tabs,
+        tabIndex: statusIndex,
       },
     })
     statusOpen = true
@@ -2701,6 +2697,8 @@ function runInteractive(): void {
     if (item.kind === 'boolean') {
       if (item.key === 'notify') {
         saveSetting({ notify: tuiConfig.notify === 'on' ? 'off' : 'on' })
+      } else if (item.key === 'scrollOnSend') {
+        saveSetting({ scrollOnSend: tuiConfig.scrollOnSend === 'on' ? 'off' : 'on' })
       } else {
         await saveStored(item.key, settingValue(item) === 'on' ? 'off' : 'on')
       }
@@ -3328,11 +3326,7 @@ function runInteractive(): void {
     }
 
     if (text === '/plugins') {
-      const lines = await pluginDetails()
-      lines.push('', '按任意键关闭')
-      set({ type: 'scroll', scroll: 0 })
-      set({ type: 'modal', modal: { title: '插件', lines } })
-      modalClose = true
+      await openStatus(1)
       return
     }
 
@@ -3796,6 +3790,12 @@ function runInteractive(): void {
     }
 
     if (key.type === 'mouse') {
+      const tab = renderer.hitTab(key.x, key.y)
+      if (tab !== null && statusOpen) {
+        statusIndex = tab
+        statusModal()
+        return
+      }
       const listHit = renderer.hitList(key.x, key.y)
       if (listHit !== null) {
         handleListClick(listHit)

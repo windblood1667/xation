@@ -30,6 +30,7 @@ export interface Renderer {
   hitLink(x: number, y: number): string | null
   hitCard(x: number, y: number): string | null
   hitList(x: number, y: number): ListHit | null
+  hitTab(x: number, y: number): number | null
   close(): void
 }
 
@@ -158,6 +159,7 @@ export function createRenderer(
   let cardHits: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
   let listHits: Array<{ readonly area: ListHit['area']; readonly index: number; readonly row: number }> = []
   let modalSelectSpans: Array<{ readonly index: number; readonly start: number; readonly end: number }> = []
+  let tabHits: Array<{ readonly index: number; readonly start: number; readonly end: number; readonly row: number }> = []
   let bottomRow = 0
   let hoverKey: string | null = null
 
@@ -650,7 +652,14 @@ export function createRenderer(
     cardHits = []
     listHits = []
     modalSelectSpans = []
+    tabHits = []
     bottomRow = 0
+    const tabSpans: Array<{
+      readonly index: number
+      readonly start: number
+      readonly begin: number
+      readonly end: number
+    }> = []
     if (state.setup !== null) return setupLines(state, width, height)
     if (state.transcript) return transcriptLines(state, width, height)
     const lines: string[] = ['']
@@ -697,6 +706,27 @@ export function createRenderer(
 
     if (state.modal !== null) {
       body.push(theme.accent(`— ${state.modal.title} —`))
+      const tabs = state.modal.tabs
+      if (tabs !== undefined && tabs.length > 0) {
+        const active = Math.max(0, Math.min(state.modal.tabIndex ?? 0, tabs.length - 1))
+        const start = body.length
+        let cursor = 1
+        const parts: string[] = []
+        tabs.forEach((label, index) => {
+          const width = textWidth(label) + 2
+          parts.push(
+            index === active
+              ? theme.reversed(` ${label} `)
+              : hoverKey === `tab:${index}`
+                ? theme.bold(theme.dim(` ${label} `))
+                : theme.dim(` ${label} `),
+          )
+          tabSpans.push({ index, start, begin: cursor, end: cursor + width })
+          cursor += width + 1
+        })
+        body.push(` ${parts.join(' ')}`)
+        body.push('')
+      }
       const selectCount = state.modal.selectCount ?? 0
       const modalHover = hoverIndex('modal')
       state.modal.lines.forEach((line, index) => {
@@ -786,13 +816,16 @@ export function createRenderer(
       })
     }
 
+    const modal = state.modal !== null
     const previewMax = Math.max(0, body.length - baseHeight)
-    const scrolled = Math.min(state.scroll, previewMax) > 0
+    const scrolled = !modal && Math.min(state.scroll, previewMax) > 0
     const bodyHeight = Math.max(1, baseHeight - (scrolled ? 1 : 0))
     const maxScroll = Math.max(0, body.length - bodyHeight)
     const offset = Math.min(state.scroll, maxScroll)
-    const end = body.length - offset
-    const startIndex = Math.max(0, end - bodyHeight)
+    const startIndex = modal
+      ? offset
+      : Math.max(0, body.length - offset - bodyHeight)
+    const end = modal ? Math.min(body.length, startIndex + bodyHeight) : body.length - offset
     const visible = body.slice(startIndex, end)
     while (visible.length < bodyHeight) visible.push('')
     lines.push(...visible)
@@ -809,6 +842,16 @@ export function createRenderer(
         },
       ]
     })
+
+    for (const tab of tabSpans) {
+      if (tab.start < startIndex || tab.start >= startIndex + bodyHeight) continue
+      tabHits.push({
+        index: tab.index,
+        start: tab.begin,
+        end: tab.end,
+        row: 2 + (tab.start - startIndex),
+      })
+    }
 
     for (const span of modalSelectSpans) {
       const from = Math.max(span.start, startIndex)
@@ -922,6 +965,10 @@ export function createRenderer(
       if (hit.row === y) return `${hit.area}:${hit.index}`
     }
 
+    for (const tab of tabHits) {
+      if (tab.row === y && x - 1 >= tab.start && x - 1 < tab.end) return `tab:${tab.index}`
+    }
+
     const column = x - 1
     for (const hit of linkHits) {
       if (hit.row === y && column >= hit.start && column < hit.end) return `link:${hit.url}`
@@ -957,7 +1004,11 @@ export function createRenderer(
   return {
     render(state) {
       lastState = state
-      const wantsFullscreen = state.mode === 'fullscreen' || state.setup !== null || state.transcript
+      const wantsFullscreen =
+        state.mode === 'fullscreen' ||
+        state.setup !== null ||
+        state.transcript ||
+        state.modal !== null
 
       if (wantsFullscreen) {
         if (mode !== 'fullscreen') {
@@ -1000,7 +1051,12 @@ export function createRenderer(
 
       if (lastState === null) return
 
-      if (lastState.mode === 'fullscreen' || lastState.setup !== null || lastState.transcript) {
+      if (
+        lastState.mode === 'fullscreen' ||
+        lastState.setup !== null ||
+        lastState.transcript ||
+        lastState.modal !== null
+      ) {
         renderFull(lastState)
         return
       }
@@ -1100,6 +1156,15 @@ export function createRenderer(
       if (x < 1) return null
       for (const hit of listHits) {
         if (hit.row === y) return { area: hit.area, index: hit.index }
+      }
+      return null
+    },
+
+    hitTab(x, y) {
+      if (mode !== 'fullscreen') return null
+      if (x < 1) return null
+      for (const tab of tabHits) {
+        if (tab.row === y && x - 1 >= tab.start && x - 1 < tab.end) return tab.index
       }
       return null
     },
