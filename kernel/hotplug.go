@@ -104,6 +104,10 @@ func (s *Supervisor) Reload(name string) ([]Dependent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if name == s.console {
+		return nil, fmt.Errorf("不能热重载当前控制台插件 %s。下一步：换一个控制台或重启后再操作", name)
+	}
+
 	process, found := s.byName[name]
 	if !found {
 		return nil, fmt.Errorf("插件 %s 没有在运行。下一步：先安装或装载它", name)
@@ -128,6 +132,10 @@ func (s *Supervisor) Reload(name string) ([]Dependent, error) {
 func (s *Supervisor) Unload(name string, force bool) ([]Dependent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if name == s.console {
+		return nil, fmt.Errorf("不能卸载当前控制台插件 %s。下一步：换一个控制台或重启后再操作", name)
+	}
 
 	process, found := s.byName[name]
 	if !found {

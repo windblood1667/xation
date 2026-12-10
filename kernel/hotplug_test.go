@@ -101,6 +101,24 @@ func TestUnloadRefusesDependentsUnlessForced(t *testing.T) {
 	}
 }
 
+func TestUnloadRefusesConsolePlugin(t *testing.T) {
+	supervisor := testSupervisor("normal")
+	defer supervisor.Shutdown()
+	supervisor.SetConsole("channel")
+
+	channel := plugin("channel", map[string]string{"channel": "1.0.0"}, map[string]string{"host": "^1.0.0"})
+	if err := supervisor.Boot([]*Plugin{channel}); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+
+	if _, err := supervisor.Unload("channel", true); err == nil {
+		t.Fatal("unload should refuse the active console plugin")
+	}
+	if _, err := supervisor.Reload("channel"); err == nil {
+		t.Fatal("reload should refuse the active console plugin")
+	}
+}
+
 func TestLoadStartsAnInstalledPlugin(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "extra"), 0o755); err != nil {
