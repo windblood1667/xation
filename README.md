@@ -63,9 +63,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/autocompact off|80%|120000` —— 设置自动压缩：关闭、按上下文百分比或按绝对 token 数
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
-- `/status` —— 一屏查看内核与插件版本、模型、工作区、会话、信任和 MCP 状态
+- `/status` —— 可切换“概览 / 插件 / MCP”标签的状态面板，←→/↑↓ 切换、Enter 刷新、Esc 关闭
 - `/version` —— 内核与插件版本
-- `/mcp` —— MCP 配置文件、服务器连接状态和警告
+- `/mcp` —— 打开状态面板的 MCP 标签，查看配置文件、服务器连接和警告
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
 - `/session` —— 当前会话 id、是否续接、已有多少条记录、用的哪种存储
 - `/sessions` —— 列出保存的会话和存储类型，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
@@ -73,7 +73,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/convert [会话 id|current] <jsonl|tree|memory>` —— 在存储格式之间转换会话；树转线性只保留当前分支
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
-- `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点；←→ 切换，Enter 编辑/切换，Esc 关闭；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
+- `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点；文本项用 ↑↓ 选中后直接输入，Enter 保存、Esc 取消；布尔/选项用 ←→ 切换；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
 - `/provider` —— 从 `providers.json` 选择模型提供商；选中后设置地址和模型
 - `/connect` —— 用内联输入框填写地址、密钥、模型，保存并测试连接
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面

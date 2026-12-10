@@ -70,6 +70,17 @@ for await (const chunk of model.stream('stream', { messages: [...] })) {
 
 方法的第二个参数带着 `signal`。长任务里检查它，或者把它传给下游的 `stream` 调用。
 
+## 行内编辑（TUI kit）
+
+插件自己画列表或设置页时，不要为文本项另开一个输入框。用 TUI kit 的标准行内编辑：
+
+- `createInlineInput(value, cursor, mask)`：一行文本 + 光标；`mask` 用于密钥。
+- `inlineInputKey(input, key)`：返回新的输入状态，以及 `submit` / `cancel`；打字直接改，Enter 提交，Esc 取消。
+- `selectRows` 的 `input` + `inputIndex`：把输入行放到当前选中项的位置；`prefix` 放标签。
+- `renderInlineInput(input, theme)`：组件自己画行时复用同一套光标和掩码。
+
+原则：用户把光标移到那一行，就应该能在原地打字；不要让用户先跳到一个单独的表单再回来。
+
 ## 装上
 
 把目录放进 `plugins/`，重启内核。用 `xation plugins plugins` 看它是否被识别；用 `xation plan plugins` 看启动顺序。

@@ -51,3 +51,21 @@ test('select: 输入行排在选项之后，聚焦时显示光标', () => {
   assert.equal(rows[2]?.index, 2)
   assert.match(rows[2]?.text ?? '', /^> _/)
 })
+
+test('select: 输入行可以替换指定选项并带前缀', () => {
+  const rows = selectRows(
+    {
+      options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+      index: 1,
+      inputIndex: 1,
+      input: { value: 'value', cursor: 5, placeholder: '', prefix: 'B ' },
+    },
+    theme,
+  )
+
+  assert.equal(rows.length, 3)
+  assert.equal(rows[1]?.index, 1)
+  assert.match(rows[1]?.text ?? '', /^> B value/)
+  assert.equal(rows[0]?.text, '  A')
+  assert.equal(rows[2]?.text, '  C')
+})

@@ -9,6 +9,7 @@ export interface SelectInput {
   readonly value: string
   readonly cursor: number
   readonly placeholder: string
+  readonly prefix?: string
 }
 
 export interface SelectView {
@@ -16,6 +17,7 @@ export interface SelectView {
   readonly index: number
   readonly height?: number
   readonly input?: SelectInput
+  readonly inputIndex?: number
 }
 
 export interface SelectRow {
@@ -44,8 +46,15 @@ export function selectWindow(
 }
 
 export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
-  const inputIndex = view.options.length
-  const count = view.options.length + (view.input === undefined ? 0 : 1)
+  const inputIndex = Math.min(
+    view.inputIndex ?? view.options.length,
+    view.options.length,
+  )
+  const replacesOption =
+    view.input !== undefined &&
+    view.inputIndex !== undefined &&
+    view.inputIndex < view.options.length
+  const count = view.options.length + (view.input === undefined || replacesOption ? 0 : 1)
   if (count === 0) return []
 
   const index = clampSelect(view.index, count)
@@ -58,7 +67,7 @@ export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
     if (cursor === inputIndex && view.input !== undefined) {
       const input = view.input
       const text = input.value.length > 0 ? input.value : input.placeholder
-      const prefix = selected ? theme.accent('> ') : '  '
+      const prefix = `${selected ? theme.accent('> ') : '  '}${input.prefix ?? ''}`
       if (!selected) {
         rows.push({
           index: cursor,

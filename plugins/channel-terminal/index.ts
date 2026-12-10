@@ -16,12 +16,14 @@ import {
   COMMANDS,
   completeCommand,
   createEditor,
+  createInlineInput,
   createRenderer,
   createTheme,
   estimateTokens,
   formatDuration,
   formatTokens,
   initialState,
+  inlineInputKey,
   MONO_COLORS,
   moveSelect,
   parseKeys,
@@ -30,6 +32,7 @@ import {
   writeMode,
 } from '../../tui/src/index.ts'
 import type {
+  InlineInput,
   Key,
   ListHit,
   Renderer,
@@ -1057,6 +1060,10 @@ function runInteractive(): void {
   let settingsOpen = false
   let settingsIndex = 0
   let settingsValues: Record<string, string> = {}
+  let settingsEdit: { readonly key: SettingKey; readonly input: InlineInput } | null = null
+  let statusOpen = false
+  let statusIndex = 0
+  let statusTexts: string[] = []
   let sessionsOpen = false
   let sessionIndex = 0
   let sessionChoices: SessionSummary[] = []
@@ -1080,7 +1087,7 @@ function runInteractive(): void {
     readonly allowInput: boolean
     readonly secret: boolean
   } | null = null
-  let askEditor = createEditor()
+  let askEditor = createInlineInput()
   let askIndex = 0
   let askPreviousMode: 'inline' | 'fullscreen' = 'fullscreen'
   let localAskResolve: ((value: string | null) => void) | null = null
@@ -1497,20 +1504,38 @@ function runInteractive(): void {
     const items = settingItems()
     settingsIndex = clampSelect(settingsIndex, items.length)
     const theme = createTheme(colorEnabled(), colors())
+    const editing = settingsEdit
+    const input =
+      editing === null
+        ? undefined
+        : {
+            value:
+              editing.input.mask === true
+                ? '*'.repeat(editing.input.value.length)
+                : editing.input.value,
+            cursor: editing.input.cursor,
+            placeholder: '',
+            prefix: `${items[settingsIndex]?.label.padEnd(8) ?? ''} `,
+          }
     const rows = selectRows(
       {
         options: items.map((item) => ({
           label: `${item.label.padEnd(8, ' ')} ${settingDisplay(item)}`,
         })),
         index: settingsIndex,
+        ...(input === undefined ? {} : { input, inputIndex: settingsIndex }),
       },
       theme,
     )
     const lines = [
       ...rows.map((row) => row.text),
       '',
-      '外观、主题与自定义文案请编辑 ~/.xation/tui.json',
-      '←→ 切换 · Enter 编辑/切换 · ↑↓ 选择 · Esc 关闭 · 可用鼠标',
+      editing === null
+        ? '外观、主题与自定义文案请编辑 ~/.xation/tui.json'
+        : 'Enter 保存 · Esc 取消 · ←→ 移动光标',
+      editing === null
+        ? '←→ 切换 · Enter 编辑/切换 · ↑↓ 选择 · Esc 关闭 · 可用鼠标'
+        : '直接输入 · Enter 保存 · Esc 取消',
     ]
     set({ type: 'scroll', scroll: 0 })
     set({
@@ -1529,13 +1554,83 @@ function runInteractive(): void {
     }
     providerOpen = false
     sessionsOpen = false
+    settingsEdit = null
     settingsIndex = startIndex
     settingsModal()
   }
 
   function closeSettings(): void {
+    settingsEdit = null
     settingsOpen = false
     set({ type: 'modal', modal: null })
+  }
+
+  function statusModal(): void {
+    const tabs = ['概览', '插件', 'MCP']
+    statusIndex = clampSelect(statusIndex, tabs.length)
+    const detail = statusTexts[statusIndex] ?? '没有内容'
+    const lines = [
+      ...tabs,
+      '',
+      ...detail.split('\n'),
+      '',
+      '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标',
+    ]
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: {
+        title: '状态',
+        lines,
+        selected: statusIndex,
+        selectCount: tabs.length,
+      },
+    })
+    statusOpen = true
+  }
+
+  async function openStatus(startIndex = 0): Promise<void> {
+    statusOpen = true
+    statusIndex = startIndex
+    statusTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: '状态', lines: ['读取状态…'] } })
+
+    try {
+      const [overview, plugins, mcp] = await Promise.all([
+        executeCommand('/status', async () => true),
+        executeCommand('/plugins', async () => true),
+        executeCommand('/mcp', async () => true),
+      ])
+      statusTexts = [
+        overview ?? '状态不可用',
+        plugins ?? '插件状态不可用',
+        mcp ?? 'MCP 状态不可用',
+      ]
+      if (statusOpen) statusModal()
+    } catch (error) {
+      statusTexts = [`读取状态失败：${messageOf(error)}`]
+      if (statusOpen) statusModal()
+    }
+  }
+
+  function handleStatusKey(key: Key): void {
+    if (key.type === 'escape') {
+      statusOpen = false
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'left') {
+      statusIndex = (statusIndex + 2) % 3
+      statusModal()
+      return
+    }
+    if (key.type === 'down' || key.type === 'right') {
+      statusIndex = (statusIndex + 1) % 3
+      statusModal()
+      return
+    }
+    if (key.type === 'enter') void openStatus(statusIndex)
   }
 
   function historyMessages(records: readonly SessionRecord[]): ViewMessage[] {
@@ -2281,19 +2376,35 @@ function runInteractive(): void {
       return
     }
 
-    const restore = settingsIndex
-    settingsOpen = false
-    set({ type: 'modal', modal: null })
-    const value = await promptText(item.label, settingValue(item), item.kind === 'secret')
-    if (value === null) {
-      await openSettings(restore)
-      return
+    const value = settingValue(item)
+    settingsEdit = {
+      key: item.key,
+      input: createInlineInput(value, value.length, item.kind === 'secret'),
     }
-    await saveStored(item.key, value.trim())
-    await openSettings(restore)
+    settingsModal()
   }
 
   function handleSettingsKey(key: Key): void {
+    if (settingsEdit !== null) {
+      const edit = settingsEdit
+      const result = inlineInputKey(edit.input, key)
+      if (result.cancel === true) {
+        settingsEdit = null
+        settingsModal()
+        return
+      }
+      if (result.submit !== undefined) {
+        settingsEdit = null
+        void saveStored(edit.key, result.submit).then(() => {
+          if (settingsOpen) settingsModal()
+        })
+        return
+      }
+      settingsEdit = { key: edit.key, input: result.input }
+      settingsModal()
+      return
+    }
+
     if (key.type === 'escape') {
       closeSettings()
       return
@@ -2314,6 +2425,27 @@ function runInteractive(): void {
 
     const item = items[settingsIndex]
     if (item === undefined) return
+
+    if (item.kind === 'text' || item.kind === 'secret') {
+      const value = settingValue(item)
+      const mask = item.kind === 'secret'
+      if (key.type === 'text') {
+        const started = createInlineInput('', 0, mask)
+        const result = inlineInputKey(started, key)
+        settingsEdit = { key: item.key, input: result.input }
+        settingsModal()
+        return
+      }
+      if (key.type === 'enter' || key.type === 'right' || key.type === 'left') {
+        settingsEdit = {
+          key: item.key,
+          input: createInlineInput(value, key.type === 'left' ? 0 : value.length, mask),
+        }
+        settingsModal()
+      }
+      return
+    }
+
     if (key.type === 'left') void cycleSetting(item, -1)
     if (key.type === 'right' || key.type === 'enter') void activateSetting()
   }
@@ -2606,6 +2738,16 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/status') {
+      await openStatus(0)
+      return
+    }
+
+    if (text === '/mcp') {
+      await openStatus(2)
+      return
+    }
+
     if (text === '/clear' || text.startsWith('/clear ')) {
       if (active !== null) {
         set({ type: 'system', text: '正在回答，等这一轮结束再开新会话' })
@@ -2827,7 +2969,14 @@ function runInteractive(): void {
       return
     }
 
+    if (hit.area === 'modal' && statusOpen && hit.index < 3) {
+      statusIndex = hit.index
+      statusModal()
+      return
+    }
+
     if (hit.area === 'modal' && settingsOpen) {
+      settingsEdit = null
       settingsIndex = clampSelect(hit.index, settingItems().length)
       void activateSetting()
       return
@@ -2862,7 +3011,7 @@ function runInteractive(): void {
         options: askData.options,
         allowInput: askData.allowInput,
         secret: askData.secret,
-        value: askEditor.text,
+        value: askEditor.value,
         cursor: askEditor.cursor,
         index: askIndex,
       },
@@ -2871,7 +3020,7 @@ function runInteractive(): void {
 
   function closeAsk(): void {
     askData = null
-    askEditor = createEditor()
+    askEditor = createInlineInput()
     askIndex = 0
     set({ type: 'ask', ask: null })
     if (askPreviousMode === 'inline' && state.mode === 'fullscreen') {
@@ -2922,7 +3071,7 @@ function runInteractive(): void {
       secret: ask.secret === true,
     }
     const initial = ask.initial ?? ''
-    askEditor = { ...createEditor(), text: initial, cursor: initial.length }
+    askEditor = createInlineInput(initial, initial.length, ask.secret === true)
     askIndex = 0
     syncAsk()
   }
@@ -2975,7 +3124,7 @@ function runInteractive(): void {
 
     if (key.type === 'enter') {
       if (askData.allowInput && askIndex === askData.options.length) {
-        const value = askEditor.text.trim()
+        const value = askEditor.value.trim()
         if (value.length > 0) submitAsk(value)
         return
       }
@@ -2990,8 +3139,16 @@ function runInteractive(): void {
     }
 
     if (askData.allowInput && askIndex === askData.options.length) {
-      const result = applyKey(askEditor, key)
-      askEditor = result.editor
+      const result = inlineInputKey(askEditor, key)
+      if (result.cancel === true) {
+        cancelAsk()
+        return
+      }
+      if (result.submit !== undefined) {
+        if (result.submit.length > 0) submitAsk(result.submit)
+        return
+      }
+      askEditor = result.input
       syncAsk()
     }
   }
@@ -3033,6 +3190,11 @@ function runInteractive(): void {
       }
       if (target === 'mode') void cycleMode()
       if (target === 'model') void openSettings()
+      return
+    }
+
+    if (statusOpen) {
+      handleStatusKey(key)
       return
     }
 
