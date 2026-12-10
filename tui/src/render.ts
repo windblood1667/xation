@@ -697,19 +697,14 @@ export function createRenderer(
           )
     const keepInput = ask?.keepInput === true
     const bottomHeight = ask === null ? 3 : (1 + askRows.length) + (keepInput ? 3 : 0)
-    const baseHeight = Math.max(
-      1,
-      height - 3 - bottomHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions,
-    )
-    let body: string[] = []
-    const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
-
-    if (state.modal !== null) {
-      body.push(theme.accent(`— ${state.modal.title} —`))
-      const tabs = state.modal.tabs
+    const modal = state.modal
+    const panelLines: string[] = []
+    if (modal !== null) {
+      panelLines.push(theme.accent(`— ${modal.title} —`))
+      const tabs = modal.tabs
       if (tabs !== undefined && tabs.length > 0) {
-        const active = Math.max(0, Math.min(state.modal.tabIndex ?? 0, tabs.length - 1))
-        const start = body.length
+        const active = Math.max(0, Math.min(modal.tabIndex ?? 0, tabs.length - 1))
+        const start = panelLines.length
         let cursor = 1
         const parts: string[] = []
         tabs.forEach((label, index) => {
@@ -724,18 +719,16 @@ export function createRenderer(
           tabSpans.push({ index, start, begin: cursor, end: cursor + width })
           cursor += width + 1
         })
-        body.push(` ${parts.join(' ')}`)
-        body.push('')
+        panelLines.push(` ${parts.join(' ')}`, '')
       }
-      const selectCount = state.modal.selectCount ?? 0
+      const selectCount = modal.selectCount ?? 0
       const modalHover = hoverIndex('modal')
-      state.modal.lines.forEach((line, index) => {
-        const selected = state.modal?.selected === index
-        const mapped = state.modal?.selectIndices?.[index] ?? index
-        const start = body.length
-        body.push(
+      modal.lines.forEach((line, index) => {
+        const mapped = modal.selectIndices?.[index] ?? index
+        const start = panelLines.length
+        panelLines.push(
           paintModalLine(
-            state.modal as NonNullable<typeof state.modal>,
+            modal,
             line,
             index,
             theme,
@@ -743,14 +736,20 @@ export function createRenderer(
           ),
         )
         if (index < selectCount) {
-          modalSelectSpans.push({
-            index: state.modal?.selectIndices?.[index] ?? index,
-            start,
-            end: body.length,
-          })
+          modalSelectSpans.push({ index: mapped, start, end: panelLines.length })
         }
       })
-    } else if (state.messages.length === 0 && layout.banner) {
+    }
+    const panelHeight =
+      modal === null ? 0 : Math.min(panelLines.length, Math.max(4, Math.floor(height / 2)))
+    const baseHeight = Math.max(
+      1,
+      height - 3 - bottomHeight - panelHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions,
+    )
+    let body: string[] = []
+    const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
+
+    if (state.messages.length === 0 && layout.banner) {
       body = welcome(state, width)
     } else {
       state.messages.forEach((message, index) => {
@@ -816,19 +815,40 @@ export function createRenderer(
       })
     }
 
-    const modal = state.modal !== null
     const previewMax = Math.max(0, body.length - baseHeight)
-    const scrolled = !modal && Math.min(state.scroll, previewMax) > 0
+    const scrolled = modal === null && Math.min(state.scroll, previewMax) > 0
     const bodyHeight = Math.max(1, baseHeight - (scrolled ? 1 : 0))
     const maxScroll = Math.max(0, body.length - bodyHeight)
-    const offset = Math.min(state.scroll, maxScroll)
-    const startIndex = modal
-      ? offset
-      : Math.max(0, body.length - offset - bodyHeight)
-    const end = modal ? Math.min(body.length, startIndex + bodyHeight) : body.length - offset
+    const offset = modal === null ? Math.min(state.scroll, maxScroll) : 0
+    const startIndex = Math.max(0, body.length - offset - bodyHeight)
+    const end = body.length - offset
     const visible = body.slice(startIndex, end)
     while (visible.length < bodyHeight) visible.push('')
     lines.push(...visible)
+
+    if (modal !== null) {
+      const panelMaxScroll = Math.max(0, panelLines.length - panelHeight)
+      const panelOffset = Math.min(state.scroll, panelMaxScroll)
+      const panelStartRow = lines.length + 1
+      for (let index = 0; index < panelHeight; index += 1) {
+        lines.push(panelLines[panelOffset + index] ?? '')
+      }
+      for (const tab of tabSpans) {
+        const local = tab.start - panelOffset
+        if (local < 0 || local >= panelHeight) continue
+        tabHits.push({
+          index: tab.index,
+          start: tab.begin,
+          end: tab.end,
+          row: panelStartRow + local,
+        })
+      }
+      for (const span of modalSelectSpans) {
+        const local = span.start - panelOffset
+        if (local < 0 || local >= panelHeight) continue
+        listHits.push({ area: 'modal', index: span.index, row: panelStartRow + local })
+      }
+    }
 
     cardHits = spans.flatMap(({ id, start, end: spanEnd }) => {
       const from = Math.max(start, startIndex)
@@ -842,23 +862,6 @@ export function createRenderer(
         },
       ]
     })
-
-    for (const tab of tabSpans) {
-      if (tab.start < startIndex || tab.start >= startIndex + bodyHeight) continue
-      tabHits.push({
-        index: tab.index,
-        start: tab.begin,
-        end: tab.end,
-        row: 2 + (tab.start - startIndex),
-      })
-    }
-
-    for (const span of modalSelectSpans) {
-      const from = Math.max(span.start, startIndex)
-      const to = Math.min(span.end, startIndex + bodyHeight)
-      if (to <= from) continue
-      listHits.push({ area: 'modal', index: span.index, row: 2 + (from - startIndex) })
-    }
 
     if (hasBusyLine) {
       const frames = ['-', '\\', '|', '/']

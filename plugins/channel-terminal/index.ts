@@ -1336,6 +1336,16 @@ function runInteractive(): void {
   let statusOpen = false
   let statusIndex = 0
   let statusTexts: string[] = []
+  let pluginsOpen = false
+  let pluginsIndex = 0
+  let pluginsTexts: string[] = []
+  let mcpOpen = false
+  let mcpIndex = 0
+  let mcpTexts: string[] = []
+  let contextOpen = false
+  let contextIndex = 0
+  let contextTexts: string[] = []
+  let settingsTab = 0
   let sessionsOpen = false
   let sessionIndex = 0
   let sessionChoices: SessionSummary[] = []
@@ -1779,6 +1789,25 @@ function runInteractive(): void {
     ]
   }
 
+  function settingsTabs(): readonly string[] {
+    return ['通用', '回顾', '审批', '插件']
+  }
+
+  function settingsItemsForTab(): SettingItem[] {
+    const all = settingItems()
+    if (settingsTab === 0) {
+      return all.filter((item) => ['notify', 'scrollOnSend', 'suggestionLimit'].includes(item.key))
+    }
+    if (settingsTab === 1) return all.filter((item) => item.key.startsWith('recap.'))
+    if (settingsTab === 2) return all.filter((item) => item.key.startsWith('approver.'))
+    return all.filter(
+      (item) =>
+        !['notify', 'scrollOnSend', 'suggestionLimit'].includes(item.key) &&
+        !item.key.startsWith('recap.') &&
+        !item.key.startsWith('approver.'),
+    )
+  }
+
   function settingValue(item: SettingItem): string {
     if (item.key === 'notify') return tuiConfig.notify
     if (item.key === 'scrollOnSend') return tuiConfig.scrollOnSend
@@ -1798,7 +1827,7 @@ function runInteractive(): void {
   }
 
   function settingsModal(): void {
-    const items = settingItems()
+    const items = settingsItemsForTab()
     settingsIndex = clampSelect(settingsIndex, items.length)
     const theme = createTheme(colorEnabled(), colors())
     const editing = settingsEdit
@@ -1831,13 +1860,19 @@ function runInteractive(): void {
         ? '外观、主题与自定义文案请编辑 ~/.xation/tui.json'
         : 'Enter 保存 · Esc 取消 · ←→ 移动光标',
       editing === null
-        ? '←→ 切换 · Enter 编辑/切换 · ↑↓ 选择 · Esc 关闭 · 可用鼠标'
+        ? 'Shift+Tab 切标签 · ←→ 切换 · Enter 编辑/切换 · ↑↓ 选择 · Esc 关闭 · 可用鼠标'
         : '直接输入 · Enter 保存 · Esc 取消',
     ]
     set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
-      modal: { title: '设置', lines, selectCount: items.length },
+      modal: {
+        title: '设置',
+        lines,
+        selectCount: items.length,
+        tabs: settingsTabs(),
+        tabIndex: settingsTab,
+      },
     })
     settingsOpen = true
   }
@@ -1904,6 +1939,7 @@ function runInteractive(): void {
     providerOpen = false
     sessionsOpen = false
     settingsEdit = null
+    settingsTab = 0
     settingsIndex = startIndex
     settingsModal()
   }
@@ -1915,7 +1951,7 @@ function runInteractive(): void {
   }
 
   function statusModal(): void {
-    const tabs = ['概览', '插件', 'MCP']
+    const tabs = ['概览', '版本']
     statusIndex = clampSelect(statusIndex, tabs.length)
     const detail = statusTexts[statusIndex] ?? '没有内容'
     const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
@@ -1940,16 +1976,11 @@ function runInteractive(): void {
     set({ type: 'modal', modal: { title: '状态', lines: ['读取状态…'] } })
 
     try {
-      const [overview, plugins, mcp] = await Promise.all([
+      const [overview, version] = await Promise.all([
         executeCommand('/status', async () => true),
-        executeCommand('/plugins', async () => true),
-        executeCommand('/mcp', async () => true),
+        executeCommand('/version', async () => true),
       ])
-      statusTexts = [
-        overview ?? '状态不可用',
-        plugins ?? '插件状态不可用',
-        mcp ?? 'MCP 状态不可用',
-      ]
+      statusTexts = [overview ?? '状态不可用', version ?? '版本不可用']
       if (statusOpen) statusModal()
     } catch (error) {
       statusTexts = [`读取状态失败：${messageOf(error)}`]
@@ -1964,16 +1995,245 @@ function runInteractive(): void {
       return
     }
     if (key.type === 'up' || key.type === 'left') {
-      statusIndex = (statusIndex + 2) % 3
+      statusIndex = (statusIndex + 1) % 2
       statusModal()
       return
     }
     if (key.type === 'down' || key.type === 'right') {
-      statusIndex = (statusIndex + 1) % 3
+      statusIndex = (statusIndex + 1) % 2
       statusModal()
       return
     }
     if (key.type === 'enter') void openStatus(statusIndex)
+  }
+
+  function pluginsModal(): void {
+    const tabs = ['已安装', '运行', '错误']
+    pluginsIndex = clampSelect(pluginsIndex, tabs.length)
+    const detail = pluginsTexts[pluginsIndex] ?? '没有内容'
+    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: { title: '插件', lines, tabs, tabIndex: pluginsIndex },
+    })
+    pluginsOpen = true
+  }
+
+  async function openPlugins(): Promise<void> {
+    pluginsOpen = true
+    pluginsIndex = 0
+    pluginsTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: '插件', lines: ['读取插件…'] } })
+
+    try {
+      const installed = listInstalled()
+      const status = await pluginStatus()
+      const details = await pluginDetails()
+      const failed = status.filter((plugin) => plugin.state !== 'active')
+      pluginsTexts = [
+        installed.length > 0
+          ? installed.map((plugin) => `${plugin.name}@${plugin.version}`).join('\n')
+          : '没有安装插件',
+        details.length > 0 ? details.join('\n') : '没有运行中的插件',
+        failed.length > 0
+          ? failed
+              .map(
+                (plugin) =>
+                  `${plugin.name} ${plugin.state}${(plugin.reason ?? '').length > 0 ? `\n  ${plugin.reason}` : ''}`,
+              )
+              .join('\n')
+          : '没有异常插件',
+      ]
+      if (pluginsOpen) pluginsModal()
+    } catch (error) {
+      pluginsTexts = [`读取插件失败：${messageOf(error)}`]
+      if (pluginsOpen) pluginsModal()
+    }
+  }
+
+  function handlePluginsKey(key: Key): void {
+    if (key.type === 'escape') {
+      pluginsOpen = false
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'left' || key.type === 'down' || key.type === 'right') {
+      const step = key.type === 'up' || key.type === 'left' ? 3 : 1
+      pluginsIndex = (pluginsIndex + step) % 3
+      pluginsModal()
+      return
+    }
+    if (key.type === 'enter') void openPlugins()
+  }
+
+  function mcpModal(): void {
+    const tabs = ['服务器', '工具', '配置', '警告']
+    mcpIndex = clampSelect(mcpIndex, tabs.length)
+    const detail = mcpTexts[mcpIndex] ?? '没有内容'
+    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: { title: 'MCP', lines, tabs, tabIndex: mcpIndex },
+    })
+    mcpOpen = true
+  }
+
+  async function openMcp(): Promise<void> {
+    mcpOpen = true
+    mcpIndex = 0
+    mcpTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: 'MCP', lines: ['读取 MCP…'] } })
+
+    try {
+      const sources = (await tools.call('sources', {})) as unknown
+      const entry = mcpSource(sources)
+      if (entry === undefined) {
+        mcpTexts = [
+          'MCP 插件没有安装。下一步：安装 tool-mcp',
+          '没有 MCP 工具',
+          '没有配置文件',
+          '没有警告',
+        ]
+      } else {
+        const info = (entry.info ?? {}) as {
+          files?: unknown
+          configured?: unknown
+          connected?: unknown
+          tools?: unknown
+          warnings?: unknown
+        }
+        const strings = (value: unknown): string[] =>
+          Array.isArray(value)
+            ? value.filter((item): item is string => typeof item === 'string')
+            : []
+        const configured = strings(info.configured)
+        const connected = new Set(strings(info.connected))
+        const toolsList = strings(info.tools)
+        const files = strings(info.files)
+        const warnings = strings(info.warnings)
+        mcpTexts = [
+          configured.length > 0
+            ? configured
+                .map((name) => `${connected.has(name) ? '✓' : '✗'} ${name}`)
+                .join('\n')
+            : '没有配置服务器',
+          toolsList.length > 0 ? toolsList.join('\n') : '没有 MCP 工具',
+          files.length > 0 ? files.join('\n') : '没有配置文件',
+          warnings.length > 0 ? warnings.join('\n') : '没有警告',
+        ]
+      }
+      if (mcpOpen) mcpModal()
+    } catch (error) {
+      mcpTexts = [`读取 MCP 失败：${messageOf(error)}`]
+      if (mcpOpen) mcpModal()
+    }
+  }
+
+  function handleMcpKey(key: Key): void {
+    if (key.type === 'escape') {
+      mcpOpen = false
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'left' || key.type === 'down' || key.type === 'right') {
+      const step = key.type === 'up' || key.type === 'left' ? 3 : 1
+      mcpIndex = (mcpIndex + step) % 4
+      mcpModal()
+      return
+    }
+    if (key.type === 'enter') void openMcp()
+  }
+
+  function contextModal(): void {
+    const tabs = ['占用', '明细']
+    contextIndex = clampSelect(contextIndex, tabs.length)
+    const detail = contextTexts[contextIndex] ?? '没有内容'
+    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
+    set({ type: 'scroll', scroll: 0 })
+    set({
+      type: 'modal',
+      modal: { title: '上下文', lines, tabs, tabIndex: contextIndex },
+    })
+    contextOpen = true
+  }
+
+  async function openContext(): Promise<void> {
+    contextOpen = true
+    contextIndex = 0
+    contextTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: '上下文', lines: ['读取上下文…'] } })
+
+    try {
+      const window = await modelContextWindow()
+      const pct = state.contextPct
+      const barWidth = 36
+      const filled = pct === null ? 0 : Math.max(0, Math.min(barWidth, Math.round((pct / 100) * barWidth)))
+      const bar = `${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)}`
+      contextTexts = [
+        [
+          `${bar} ${pct === null ? '未知' : `${pct}%`}`,
+          window > 0 ? `窗口：${window} tok` : '窗口：模型没有报告',
+          pct !== null && window > 0
+            ? `已用：约 ${Math.round((window * pct) / 100)} tok`
+            : '已用：最近没有用量数据',
+        ].join('\n'),
+        await contextReport(),
+      ]
+      if (contextOpen) contextModal()
+    } catch (error) {
+      contextTexts = [`读取上下文失败：${messageOf(error)}`]
+      if (contextOpen) contextModal()
+    }
+  }
+
+  function handleContextKey(key: Key): void {
+    if (key.type === 'escape') {
+      contextOpen = false
+      set({ type: 'modal', modal: null })
+      return
+    }
+    if (key.type === 'up' || key.type === 'left' || key.type === 'down' || key.type === 'right') {
+      const step = key.type === 'up' || key.type === 'left' ? 1 : 1
+      contextIndex = (contextIndex + step) % 2
+      contextModal()
+      return
+    }
+    if (key.type === 'enter') void openContext()
+  }
+
+  function selectPanelTab(index: number): boolean {
+    if (statusOpen) {
+      statusIndex = clampSelect(index, 2)
+      statusModal()
+      return true
+    }
+    if (pluginsOpen) {
+      pluginsIndex = clampSelect(index, 3)
+      pluginsModal()
+      return true
+    }
+    if (mcpOpen) {
+      mcpIndex = clampSelect(index, 4)
+      mcpModal()
+      return true
+    }
+    if (contextOpen) {
+      contextIndex = clampSelect(index, 2)
+      contextModal()
+      return true
+    }
+    if (settingsOpen) {
+      settingsTab = clampSelect(index, settingsTabs().length)
+      settingsIndex = 0
+      settingsModal()
+      return true
+    }
+    return false
   }
 
   function historyMessages(records: readonly SessionRecord[]): ViewMessage[] {
@@ -2722,7 +2982,7 @@ function runInteractive(): void {
   }
 
   async function activateSetting(): Promise<void> {
-    const item = settingItems()[settingsIndex]
+    const item = settingsItemsForTab()[settingsIndex]
     if (item === undefined) return
 
     if (item.kind === 'boolean' || item.kind === 'choice') {
@@ -2764,7 +3024,14 @@ function runInteractive(): void {
       return
     }
 
-    const items = settingItems()
+    if (key.type === 'shift-tab') {
+      settingsTab = (settingsTab + 1) % settingsTabs().length
+      settingsIndex = 0
+      settingsModal()
+      return
+    }
+
+    const items = settingsItemsForTab()
     if (key.type === 'up') {
       settingsIndex = clampSelect(settingsIndex - 1, items.length)
       settingsModal()
@@ -3138,7 +3405,7 @@ function runInteractive(): void {
     }
 
     if (text === '/mcp') {
-      await openStatus(2)
+      await openMcp()
       return
     }
 
@@ -3258,7 +3525,7 @@ function runInteractive(): void {
     }
 
     if (text === '/context') {
-      set({ type: 'system', text: await contextReport() })
+      await openContext()
       return
     }
 
@@ -3326,7 +3593,7 @@ function runInteractive(): void {
     }
 
     if (text === '/plugins') {
-      await openStatus(1)
+      await openPlugins()
       return
     }
 
@@ -3421,7 +3688,7 @@ function runInteractive(): void {
 
     if (hit.area === 'modal' && settingsOpen) {
       settingsEdit = null
-      settingsIndex = clampSelect(hit.index, settingItems().length)
+      settingsIndex = clampSelect(hit.index, settingsItemsForTab().length)
       void activateSetting()
       return
     }
@@ -3742,7 +4009,7 @@ function runInteractive(): void {
       return
     }
     if (settingsOpen) {
-      if (hit.index < settingItems().length && settingsIndex !== hit.index) {
+      if (hit.index < settingsItemsForTab().length && settingsIndex !== hit.index) {
         settingsIndex = hit.index
         settingsModal()
       }
@@ -3791,11 +4058,7 @@ function runInteractive(): void {
 
     if (key.type === 'mouse') {
       const tab = renderer.hitTab(key.x, key.y)
-      if (tab !== null && statusOpen) {
-        statusIndex = tab
-        statusModal()
-        return
-      }
+      if (tab !== null && selectPanelTab(tab)) return
       const listHit = renderer.hitList(key.x, key.y)
       if (listHit !== null) {
         handleListClick(listHit)
@@ -3825,6 +4088,21 @@ function runInteractive(): void {
 
     if (statusOpen) {
       handleStatusKey(key)
+      return
+    }
+
+    if (pluginsOpen) {
+      handlePluginsKey(key)
+      return
+    }
+
+    if (mcpOpen) {
+      handleMcpKey(key)
+      return
+    }
+
+    if (contextOpen) {
+      handleContextKey(key)
       return
     }
 

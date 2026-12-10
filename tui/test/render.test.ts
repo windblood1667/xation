@@ -489,6 +489,26 @@ test('modal: 长内容从顶部开始显示', () => {
   assert.ok(!visible.includes('line-39'))
 })
 
+test('panel: 消息在上、标签面板在中、输入框在下', () => {
+  const terminal = fakeTerminal(80, 24)
+  const renderer = createRenderer(terminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '上面的消息' })
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: '插件', lines: ['面板内容'], tabs: ['已安装', '运行'], tabIndex: 0 },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  const message = visible.indexOf('上面的消息')
+  const panel = visible.indexOf('面板内容')
+  const input = visible.indexOf('╭')
+  assert.ok(message >= 0)
+  assert.ok(panel > message)
+  assert.ok(input > panel)
+})
+
 test('fullscreen: welcome box appears when there are no messages', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)
