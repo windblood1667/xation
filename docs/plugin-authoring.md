@@ -81,6 +81,23 @@ for await (const chunk of model.stream('stream', { messages: [...] })) {
 
 原则：用户把光标移到那一行，就应该能在原地打字；不要让用户先跳到一个单独的表单再回来。
 
+## 注册配置项
+
+插件自己需要用户在 `/config` 里改的值，不要塞进频道插件的硬编码列表。声明 `settings` 依赖，启动时注册：
+
+```ts
+const settings = runtime.client('settings')
+await settings.call('register', {
+  plugin: 'my-plugin',
+  items: [
+    { key: 'my-plugin.mode', label: '模式', kind: 'choice', values: ['auto', 'manual'], default: 'auto' },
+    { key: 'my-plugin.path', label: '路径', kind: 'text', default: '' },
+  ],
+})
+```
+
+`kind` 支持 `boolean` / `choice` / `text` / `secret`。频道插件会把注册项拼进 `/config`，值仍然通过 `settings.get` / `settings.all` 读取；没有注册的键不会出现在界面里。
+
 ## 装上
 
 把目录放进 `plugins/`，重启内核。用 `xation plugins plugins` 看它是否被识别；用 `xation plan plugins` 看启动顺序。

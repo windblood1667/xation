@@ -18,6 +18,7 @@ export interface TuiConfig {
   readonly prompt: string
   readonly workingFormat: string
   readonly workedFormat: string
+  readonly suggestionWidth: number
   readonly notify: TuiNotify
   readonly themeFile: string
   readonly bindings: Readonly<Record<string, string>>
@@ -35,6 +36,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   prompt: '> ',
   workingFormat: 'Working… ({time} · {tokens} tok)',
   workedFormat: 'Worked for {duration}, took {tokens} tok.',
+  suggestionWidth: 36,
   notify: 'off',
   themeFile: '',
   bindings: {},
@@ -95,6 +97,21 @@ function pickOptionalText(
   return fallback
 }
 
+function pickPositiveInt(
+  raw: Record<string, unknown>,
+  key: string,
+  fallback: number,
+  warnings: string[],
+): number {
+  const value = raw[key]
+  if (value === undefined) return fallback
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 12 && value <= 120) {
+    return value
+  }
+  warnings.push(`${key} 必须是 12–120 的整数，已用默认值 ${fallback}`)
+  return fallback
+}
+
 function pickBindings(
   raw: Record<string, unknown>,
   warnings: string[],
@@ -129,6 +146,12 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
     prompt: pickText(source, 'prompt', DEFAULT_TUI_CONFIG.prompt, warnings),
     workingFormat: pickText(source, 'workingFormat', DEFAULT_TUI_CONFIG.workingFormat, warnings),
     workedFormat: pickText(source, 'workedFormat', DEFAULT_TUI_CONFIG.workedFormat, warnings),
+    suggestionWidth: pickPositiveInt(
+      source,
+      'suggestionWidth',
+      DEFAULT_TUI_CONFIG.suggestionWidth,
+      warnings,
+    ),
     notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings),
     themeFile: pickOptionalText(source, 'themeFile', DEFAULT_TUI_CONFIG.themeFile, warnings),
     bindings: pickBindings(source, warnings),

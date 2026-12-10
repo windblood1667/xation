@@ -125,6 +125,8 @@ export function createRenderer(
   let promptVisible = false
   let atLineStart = true
   let lastModalKey = ''
+  let inlineAskLines = 0
+  let inlineAskKey = ''
   let mouseOn = false
   let statusHits: {
     readonly row: number
@@ -140,6 +142,48 @@ export function createRenderer(
   function clearPrompt(): void {
     if (!promptVisible) return
     terminal.write('\r\x1b[K')
+    promptVisible = false
+    atLineStart = true
+  }
+
+  function clearInlineAsk(): void {
+    if (inlineAskLines === 0) return
+    terminal.write(`\r\x1b[${inlineAskLines}A`)
+    for (let index = 0; index < inlineAskLines; index += 1) {
+      terminal.write('\x1b[2K\n')
+    }
+    terminal.write(`\x1b[${inlineAskLines}A`)
+    inlineAskLines = 0
+    inlineAskKey = ''
+    promptVisible = false
+    atLineStart = true
+  }
+
+  function printInlineAsk(ask: NonNullable<ViewState['ask']>): void {
+    const rows = selectRows(
+      {
+        options: ask.options.map((label) => ({ label })),
+        index: ask.index,
+        ...(ask.allowInput
+          ? {
+              input: {
+                value: ask.secret ? '*'.repeat(ask.value.length) : ask.value,
+                cursor: ask.cursor,
+                placeholder: '_Write your answer here...',
+              },
+            }
+          : {}),
+        height: Math.max(1, terminal.rows - 8),
+      },
+      theme,
+    )
+
+    if (!atLineStart) terminal.write('\n')
+    const question = ask.question.split('\n')
+    for (const line of question) terminal.write(`  ${theme.bold(line)}\n`)
+    for (const row of rows) terminal.write(`  ${row.text}\n`)
+    inlineAskLines = question.length + rows.length
+    inlineAskKey = JSON.stringify(ask)
     promptVisible = false
     atLineStart = true
   }
@@ -188,6 +232,17 @@ export function createRenderer(
       atLineStart = true
     }
     if (state.modal === null) lastModalKey = ''
+
+    const ask = state.ask
+    if (ask !== null) {
+      const askKey = JSON.stringify(ask)
+      if (askKey !== inlineAskKey) {
+        clearInlineAsk()
+        printInlineAsk(ask)
+      }
+      return
+    }
+    if (inlineAskLines > 0) clearInlineAsk()
 
     const streaming = state.messages.some((message) => !message.done)
 
@@ -687,7 +742,7 @@ export function createRenderer(
       {
         options: suggestions.map((command) => ({
           label: command.name,
-          description: command.description,
+          description: truncate(command.description, layout.suggestionWidth),
         })),
         index: state.completionIndex,
         height: suggestionLimit,
@@ -795,9 +850,13 @@ export function createRenderer(
       ended.clear()
       promptVisible = false
       atLineStart = true
+      inlineAskLines = 0
+      inlineAskKey = ''
       reprintAll(lastState)
 
-      if (!lastState.busy) {
+      if (lastState.ask !== null) {
+        printInlineAsk(lastState.ask)
+      } else if (!lastState.busy) {
         terminal.write(inlinePrompt(lastState, terminal.columns))
         promptVisible = true
         atLineStart = false

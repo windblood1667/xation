@@ -109,6 +109,7 @@ export interface LayoutOptions {
   readonly banner: boolean
   readonly prompt: string
   readonly workingFormat: string
+  readonly suggestionWidth: number
   readonly mouse: boolean
 }
 
@@ -117,6 +118,7 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   banner: true,
   prompt: '> ',
   workingFormat: 'Working… ({time} · {tokens} tok)',
+  suggestionWidth: 36,
   mouse: true,
 }
 

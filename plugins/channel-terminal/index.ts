@@ -114,24 +114,12 @@ const REWIND_ACTIONS: ReadonlyArray<{ readonly label: string; readonly mode: Rew
   { label: '对话 + 文件，并总结被放弃部分', mode: 'summary' },
 ]
 
-type SettingKey =
-  | 'notify'
-  | 'recap.enabled'
-  | 'recap.provider'
-  | 'recap.baseUrl'
-  | 'recap.model'
-  | 'recap.apiKey'
-  | 'mcp.files'
-  | 'approver.provider'
-  | 'approver.baseUrl'
-  | 'approver.model'
-  | 'approver.apiKey'
-
 interface SettingItem {
-  readonly key: SettingKey
+  readonly key: string
   readonly label: string
   readonly kind: 'boolean' | 'choice' | 'text' | 'secret'
   readonly values?: readonly string[]
+  readonly defaultValue?: string
 }
 
 interface PluginStatus {
@@ -152,8 +140,6 @@ function storageLabel(storage: string): string {
   if (storage === 'memory') return '内存'
   return storage.length > 0 ? storage : '未知'
 }
-
-const DEFAULT_MCP_FILES_LABEL = `${xationHome()}/mcp.json, mcp.json, .xation/mcp.json`
 
 function kernelVersion(): string {
   try {
@@ -1060,7 +1046,8 @@ function runInteractive(): void {
   let settingsOpen = false
   let settingsIndex = 0
   let settingsValues: Record<string, string> = {}
-  let settingsEdit: { readonly key: SettingKey; readonly input: InlineInput } | null = null
+  let settingsSchema: SettingItem[] = []
+  let settingsEdit: { readonly key: string; readonly input: InlineInput } | null = null
   let statusOpen = false
   let statusIndex = 0
   let statusTexts: string[] = []
@@ -1123,6 +1110,7 @@ function runInteractive(): void {
       banner: tuiConfig.banner === 'on',
       prompt: tuiConfig.prompt,
       workingFormat: tuiConfig.workingFormat,
+      suggestionWidth: tuiConfig.suggestionWidth,
       mouse: true,
     },
   })
@@ -1464,7 +1452,6 @@ function runInteractive(): void {
             { key: 'recap.apiKey' as const, label: '回顾密钥', kind: 'secret' as const },
           ]
         : []),
-      { key: 'mcp.files', label: 'MCP 配置检测', kind: 'text' },
       {
         key: 'approver.provider',
         label: '审批器',
@@ -1478,6 +1465,7 @@ function runInteractive(): void {
             { key: 'approver.apiKey' as const, label: '审批器密钥', kind: 'secret' as const },
           ]
         : []),
+      ...settingsSchema,
     ]
   }
 
@@ -1485,13 +1473,10 @@ function runInteractive(): void {
     if (item.key === 'notify') return tuiConfig.notify
     if (item.key === 'recap.enabled') return settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return settingsValues['recap.provider'] ?? 'current'
-    if (item.key === 'mcp.files') {
-      return settingsValues['mcp.files'] ?? DEFAULT_MCP_FILES_LABEL
-    }
     if (item.key === 'approver.provider') {
       return settingsValues['approver.provider'] ?? 'current'
     }
-    return settingsValues[item.key] ?? ''
+    return settingsValues[item.key] ?? item.defaultValue ?? ''
   }
 
   function settingDisplay(item: SettingItem): string {
@@ -1552,6 +1537,47 @@ function runInteractive(): void {
       settingsValues = {}
       set({ type: 'system', text: `读取设置失败：${messageOf(error)}` })
     }
+
+    settingsSchema = []
+    try {
+      const groups = (await settings.call('schema', {})) as Array<{
+        plugin?: unknown
+        items?: unknown
+      }>
+      for (const group of Array.isArray(groups) ? groups : []) {
+        if (group === null || typeof group !== 'object') continue
+        const plugin = (group as { plugin?: unknown }).plugin
+        const items = (group as { items?: unknown }).items
+        if (typeof plugin !== 'string' || !Array.isArray(items)) continue
+
+        for (const raw of items) {
+          if (raw === null || typeof raw !== 'object') continue
+          const item = raw as Record<string, unknown>
+          const key = item['key']
+          const label = item['label']
+          const kind = item['kind']
+          if (typeof key !== 'string' || typeof label !== 'string') continue
+          if (kind !== 'boolean' && kind !== 'choice' && kind !== 'text' && kind !== 'secret') {
+            continue
+          }
+          const values = Array.isArray(item['values'])
+            ? item['values'].filter((value): value is string => typeof value === 'string')
+            : undefined
+          if (kind === 'choice' && (values === undefined || values.length === 0)) continue
+          const defaultValue = typeof item['default'] === 'string' ? item['default'] : undefined
+          settingsSchema.push({
+            key,
+            label: `[${plugin}] ${label}`,
+            kind,
+            ...(values === undefined ? {} : { values }),
+            ...(defaultValue === undefined ? {} : { defaultValue }),
+          })
+        }
+      }
+    } catch (error) {
+      set({ type: 'system', text: `读取插件配置失败：${messageOf(error)}` })
+    }
+
     providerOpen = false
     sessionsOpen = false
     settingsEdit = null
@@ -3062,7 +3088,6 @@ function runInteractive(): void {
     readonly initial?: string
   }): void {
     askPreviousMode = state.mode === 'inline' ? 'inline' : 'fullscreen'
-    if (askPreviousMode === 'inline') set({ type: 'mode', mode: 'fullscreen' })
     askData = {
       id: ask.id,
       question: ask.question,

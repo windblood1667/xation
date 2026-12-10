@@ -186,3 +186,13 @@ test('saveTuiConfig writes the patch and keeps unknown keys', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('config.suggestionWidth.short: 命令补全描述可以调短', () => {
+  const { config } = parseTuiConfig({ suggestionWidth: 20 })
+  assert.equal(config.suggestionWidth, 20)
+})
+
+test('config.suggestionWidth.long: 命令补全描述可以调长', () => {
+  const { config } = parseTuiConfig({ suggestionWidth: 80 })
+  assert.equal(config.suggestionWidth, 80)
+})

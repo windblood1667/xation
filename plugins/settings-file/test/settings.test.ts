@@ -36,3 +36,89 @@ test('重复写入覆盖旧值', () => {
   settings.set({ key: 'k', value: '新' })
   assert.equal(settings.get({ key: 'k' }), '新')
 })
+
+test('插件注册配置项并持久化 schema', () => {
+  const target = file()
+  const settings = createSettings(target)
+  settings.register({
+    plugin: 'tool-mcp',
+    items: [
+      { key: 'mcp.files', label: 'MCP 配置检测', kind: 'text', default: 'mcp.json' },
+      {
+        key: 'mcp.mode',
+        label: 'MCP 模式',
+        kind: 'choice',
+        values: ['auto', 'manual'],
+        default: 'auto',
+      },
+    ],
+  })
+
+  const readBack = createSettings(target)
+  assert.deepEqual(readBack.schema(), [
+    {
+      plugin: 'tool-mcp',
+      items: [
+        { key: 'mcp.files', label: 'MCP 配置检测', kind: 'text', default: 'mcp.json' },
+        {
+          key: 'mcp.mode',
+          label: 'MCP 模式',
+          kind: 'choice',
+          values: ['auto', 'manual'],
+          default: 'auto',
+        },
+      ],
+    },
+  ])
+})
+
+test('同一插件重复注册会替换旧配置', () => {
+  const settings = createSettings(file())
+  settings.register({
+    plugin: 'demo',
+    items: [{ key: 'demo.a', label: 'A', kind: 'text' }],
+  })
+  settings.register({
+    plugin: 'demo',
+    items: [{ key: 'demo.b', label: 'B', kind: 'boolean' }],
+  })
+
+  assert.deepEqual(settings.schema(), [
+    { plugin: 'demo', items: [{ key: 'demo.b', label: 'B', kind: 'boolean' }] },
+  ])
+})
+
+test('不合法或重复的配置项被拒绝', () => {
+  const settings = createSettings(file())
+  assert.throws(
+    () => settings.register({ plugin: 'bad key', items: [] }),
+    /插件名/,
+  )
+  assert.throws(
+    () =>
+      settings.register({
+        plugin: 'demo',
+        items: [{ key: 'bad key', label: 'A', kind: 'text' }],
+      }),
+    /配置项不合法/,
+  )
+  assert.throws(
+    () =>
+      settings.register({
+        plugin: 'demo',
+        items: [{ key: 'demo.choice', label: 'C', kind: 'choice' }],
+      }),
+    /配置项不合法/,
+  )
+  assert.throws(
+    () =>
+      settings.register({
+        plugin: 'demo',
+        items: [
+          { key: 'demo.a', label: 'A', kind: 'text' },
+          { key: 'demo.a', label: 'B', kind: 'text' },
+        ],
+      }),
+    /配置键重复/,
+  )
+})

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import type { ToolCall } from '../../contracts/tool/types.ts'
-import { resolveConfigFiles } from './files.ts'
+import { DEFAULT_MCP_FILES_LABEL, resolveConfigFiles } from './files.ts'
 import { createMcpBridge } from './mcp.ts'
 import type { McpBridge, McpConfigFile, McpOptions } from './mcp.ts'
 import { isTrusted } from './trust.ts'
@@ -68,6 +68,23 @@ const runtime = await serve({
 })
 
 settings = runtime.has('settings') ? runtime.client('settings') : undefined
+if (settings !== undefined) {
+  try {
+    await settings.call('register', {
+      plugin: 'tool-mcp',
+      items: [
+        {
+          key: 'mcp.files',
+          label: 'MCP 配置检测',
+          kind: 'text',
+          default: DEFAULT_MCP_FILES_LABEL,
+        },
+      ],
+    })
+  } catch {
+    // 设置插件不可用时仍然使用默认检测列表；/config 里也不会出现这一项
+  }
+}
 const bridge = await createMcpBridge(await mcpOptions())
 resolveBridge(bridge)
 process.on('exit', () => bridge.close())

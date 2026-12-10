@@ -4,6 +4,8 @@ import path from 'node:path'
 import { xationHome } from '../../sdk/src/index.ts'
 import type { McpConfigFile } from './mcp.ts'
 
+export const DEFAULT_MCP_FILES_LABEL = `${xationHome()}/mcp.json, mcp.json, .xation/mcp.json`
+
 function expandHome(value: string): string {
   if (value === '~') return os.homedir()
   if (value.startsWith('~/') || value.startsWith('~\\')) {

@@ -73,7 +73,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/convert [会话 id|current] <jsonl|tree|memory>` —— 在存储格式之间转换会话；树转线性只保留当前分支
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
-- `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点；文本项用 ↑↓ 选中后直接输入，Enter 保存、Esc 取消；布尔/选项用 ←→ 切换；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
+- `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点，以及插件注册的配置项；文本项用 ↑↓ 选中后直接输入，Enter 保存、Esc 取消；布尔/选项用 ←→ 切换；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
 - `/provider` —— 从 `providers.json` 选择模型提供商；选中后设置地址和模型
 - `/connect` —— 用内联输入框填写地址、密钥、模型，保存并测试连接
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
@@ -129,6 +129,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
   "prompt": "> ",
   "workingFormat": "Working… ({time} · {tokens} tok)",
   "workedFormat": "Worked for {duration}, took {tokens} tok.",
+  "suggestionWidth": 36,
   "notify": "off",
   "themeFile": "",
   "bindings": { "ctrl-t": "/settings" }
@@ -140,6 +141,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `banner`：空会话是否显示启动横幅
 - `prompt`：输入行提示符
 - `workingFormat` / `workedFormat`：回答中与一轮结束后的文案模板
+- `suggestionWidth`：命令补全描述的最大列数，默认 36；调小可以避免把输入行挤掉
 - `notify`：一轮结束是否响铃
 - `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。模式颜色单独用 `muted`（manual）、`greencyan`（plan）、`purple`（acceptEdits）、`orange`（auto）
 - `bindings`：Ctrl 键到命令的映射，例如 `{ "ctrl-t": "/settings" }`

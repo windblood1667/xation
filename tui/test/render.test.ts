@@ -53,6 +53,42 @@ test('中文按两列宽换行', () => {
   assert.deepEqual(wrap('abcdef', 4), ['abcd', 'ef'])
 })
 
+test('行内询问显示在输入行位置，原输入内容保留', () => {
+  const terminal = fakeTerminal(40, 12)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState()
+  state = applyEvent(state, { type: 'input', text: 'draft' })
+  state = applyEvent(state, { type: 'cursor', cursor: 5 })
+  renderer.render(state)
+  const before = stripControl(terminal.output())
+  assert.ok(before.includes('> draft'))
+
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '选哪个？',
+      options: ['甲', '乙'],
+      allowInput: true,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+    },
+  })
+  renderer.render(state)
+  const during = stripControl(terminal.output())
+  const delta = during.slice(before.length)
+  assert.ok(delta.includes('选哪个？'))
+  assert.ok(delta.includes('甲'))
+  assert.ok(!delta.includes('> draft'))
+
+  state = applyEvent(state, { type: 'ask', ask: null })
+  renderer.render(state)
+  const after = stripControl(terminal.output()).slice(during.length)
+  assert.ok(after.includes('> draft'))
+})
+
 test('切到全屏会进备用屏幕并画出状态与输入行', () => {
   const terminal = fakeTerminal(40, 10)
   const renderer = createRenderer(terminal)

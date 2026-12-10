@@ -31,6 +31,12 @@
       "minLength": 1,
       "description": "一轮结束后的总结模板，可用 {duration} 与 {tokens}"
     },
+    "suggestionWidth": {
+      "type": "integer",
+      "minimum": 12,
+      "maximum": 120,
+      "description": "命令补全描述的最大列数；默认 36，太长会把输入行挤掉"
+    },
     "notify": {
       "enum": ["on", "off"],
       "description": "一轮结束后是否响铃提醒"
