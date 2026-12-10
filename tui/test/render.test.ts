@@ -24,6 +24,39 @@ function fakeTerminal(columns = 40, rows = 10): {
   }
 }
 
+function resizableTerminal(columns = 40, rows = 10): {
+  write: (text: string) => void
+  output: () => string
+  reset: () => void
+  resize: (columns: number, rows: number) => void
+  readonly columns: number
+  readonly rows: number
+} {
+  let buffer = ''
+  let currentColumns = columns
+  let currentRows = rows
+
+  return {
+    write(text: string) {
+      buffer += text
+    },
+    output: () => buffer,
+    reset: () => {
+      buffer = ''
+    },
+    resize: (nextColumns, nextRows) => {
+      currentColumns = nextColumns
+      currentRows = nextRows
+    },
+    get columns() {
+      return currentColumns
+    },
+    get rows() {
+      return currentRows
+    },
+  }
+}
+
 function stripControl(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
 }
@@ -219,6 +252,36 @@ test('fullscreen: cursor is drawn as a reverse block', () => {
   renderer.render(state)
 
   assert.ok(terminal.output().includes('\x1b[7ma'))
+})
+
+test('fullscreen: entering and leaving disables and restores autowrap', () => {
+  const terminal = resizableTerminal(60, 16)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[?7l'))
+
+  state = applyEvent(state, { type: 'mode', mode: 'inline' })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[?7h'))
+})
+
+test('fullscreen: resize clears and repaints at the new size', () => {
+  const terminal = resizableTerminal(80, 24)
+  const renderer = createRenderer(terminal)
+
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: 'hello' })
+  renderer.render(state)
+
+  terminal.reset()
+  terminal.resize(40, 12)
+  renderer.render(state)
+
+  const output = terminal.output()
+  assert.ok(output.includes('\x1b[2J'))
+  assert.ok(stripControl(output).includes('hello'))
 })
 
 test('fullscreen: welcome box appears when there are no messages', () => {

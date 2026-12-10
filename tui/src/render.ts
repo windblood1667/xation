@@ -32,6 +32,8 @@ export interface Renderer {
 
 const ENTER_FULLSCREEN = '\x1b[?1049h\x1b[?25l'
 const LEAVE_FULLSCREEN = '\x1b[?25h\x1b[?1049l'
+const WRAP_OFF = '\x1b[?7l'
+const WRAP_ON = '\x1b[?7h'
 const MOUSE_ON = '\x1b[?1000h\x1b[?1006h'
 const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l'
 const PREFIX_WIDTH = 2
@@ -134,6 +136,8 @@ export function createRenderer(
   const printed = new Map<string, number>()
   const ended = new Set<string>()
   let previousFrame: string[] = []
+  let frameWidth = 0
+  let frameHeight = 0
   let promptVisible = false
   let atLineStart = true
   let lastModalKey = ''
@@ -790,6 +794,13 @@ export function createRenderer(
   }
 
   function renderFull(state: ViewState): void {
+    if (terminal.columns !== frameWidth || terminal.rows !== frameHeight) {
+      terminal.write('\x1b[2J\x1b[H')
+      previousFrame = []
+      frameWidth = terminal.columns
+      frameHeight = terminal.rows
+    }
+
     const lines = frameLines(state)
     linkHits = lines.flatMap((line, index) => linksInLine(line, index + 1))
 
@@ -821,11 +832,14 @@ export function createRenderer(
       if (wantsFullscreen) {
         if (mode !== 'fullscreen') {
           terminal.write(ENTER_FULLSCREEN)
+          terminal.write(WRAP_OFF)
           if (layout.mouse) {
             terminal.write(MOUSE_ON)
             mouseOn = true
           }
           previousFrame = []
+          frameWidth = 0
+          frameHeight = 0
           mode = 'fullscreen'
         }
         renderFull(state)
@@ -837,6 +851,7 @@ export function createRenderer(
           terminal.write(MOUSE_OFF)
           mouseOn = false
         }
+        terminal.write(WRAP_ON)
         terminal.write(LEAVE_FULLSCREEN)
         mode = 'inline'
         reprintAll(state)
@@ -938,7 +953,7 @@ export function createRenderer(
 
     close() {
       if (mouseOn) terminal.write(MOUSE_OFF)
-      if (mode === 'fullscreen') terminal.write(LEAVE_FULLSCREEN)
+      if (mode === 'fullscreen') terminal.write(`${WRAP_ON}${LEAVE_FULLSCREEN}`)
       mode = null
     },
   }
