@@ -19,6 +19,7 @@ export interface SelectView {
   readonly input?: SelectInput
   readonly inputIndex?: number
   readonly hoverIndex?: number | undefined
+  readonly showSelection?: boolean
 }
 
 export interface SelectRow {
@@ -92,7 +93,8 @@ export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
     const option = view.options[cursor]
     if (option === undefined) continue
     const hovered = cursor === view.hoverIndex && !selected
-    const prefix = selected ? theme.accent('> ') : hovered ? theme.accent('> ') : '  '
+    const showSelection = view.showSelection !== false
+    const prefix = selected && showSelection ? theme.accent('> ') : hovered ? theme.accent('> ') : '  '
     const label = selected || hovered ? theme.bold(option.label) : option.label
     const description =
       option.description === undefined || option.description.length === 0

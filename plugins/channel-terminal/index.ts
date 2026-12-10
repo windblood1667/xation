@@ -1330,6 +1330,8 @@ function runInteractive(): void {
   let modalClose = false
   let settingsOpen = false
   let settingsIndex = 0
+  let settingsFocus: 'tabs' | 'content' | 'search' = 'tabs'
+  let settingsSearch = ''
   let settingsValues: Record<string, string> = {}
   let settingsSchema: SettingItem[] = []
   let settingsEdit: { readonly key: string; readonly input: InlineInput } | null = null
@@ -1349,6 +1351,9 @@ function runInteractive(): void {
   let sessionsOpen = false
   let sessionIndex = 0
   let sessionChoices: SessionSummary[] = []
+  let sessionVisible: SessionSummary[] = []
+  let sessionSearch = ''
+  let sessionSearchActive = false
   let providerOpen = false
   let providerIndex = 0
   let providerPresets: Preset[] = []
@@ -1415,6 +1420,8 @@ function runInteractive(): void {
       workingFormat: tuiConfig.workingFormat,
       suggestionWidth: tuiConfig.suggestionWidth,
       suggestionLimit: tuiConfig.suggestionLimit,
+      panelHeight: tuiConfig.panelHeight,
+      scrollbar: tuiConfig.scrollbar,
       mouse: true,
     },
   })
@@ -1429,6 +1436,10 @@ function runInteractive(): void {
         banner: tuiConfig.banner === 'on',
         prompt: tuiConfig.prompt,
         workingFormat: tuiConfig.workingFormat,
+        suggestionWidth: tuiConfig.suggestionWidth,
+        suggestionLimit: tuiConfig.suggestionLimit,
+        panelHeight: tuiConfig.panelHeight,
+        scrollbar: tuiConfig.scrollbar,
         mouse: true,
       },
     })
@@ -1753,6 +1764,18 @@ function runInteractive(): void {
       { key: 'notify', label: '响铃', kind: 'boolean' },
       { key: 'scrollOnSend', label: '发送后回到底部', kind: 'boolean' },
       {
+        key: 'panelHeight',
+        label: '弹窗行数',
+        kind: 'choice',
+        values: ['6', '8', '12', '16'],
+      },
+      {
+        key: 'scrollbar',
+        label: '滚动条',
+        kind: 'choice',
+        values: ['always', 'overflow', 'scrolling', 'hidden'],
+      },
+      {
         key: 'suggestionLimit',
         label: '补全条数',
         kind: 'choice',
@@ -1796,21 +1819,35 @@ function runInteractive(): void {
   function settingsItemsForTab(): SettingItem[] {
     const all = settingItems()
     if (settingsTab === 0) {
-      return all.filter((item) => ['notify', 'scrollOnSend', 'suggestionLimit'].includes(item.key))
+      return all.filter((item) =>
+        ['notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key),
+      )
     }
     if (settingsTab === 1) return all.filter((item) => item.key.startsWith('recap.'))
     if (settingsTab === 2) return all.filter((item) => item.key.startsWith('approver.'))
     return all.filter(
       (item) =>
-        !['notify', 'scrollOnSend', 'suggestionLimit'].includes(item.key) &&
+        !['notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key) &&
         !item.key.startsWith('recap.') &&
         !item.key.startsWith('approver.'),
+    )
+  }
+
+  function settingsVisibleItems(): SettingItem[] {
+    const query = settingsSearch.trim().toLowerCase()
+    const items = settingsItemsForTab()
+    if (query.length === 0) return items
+    return items.filter(
+      (item) =>
+        item.label.toLowerCase().includes(query) || item.key.toLowerCase().includes(query),
     )
   }
 
   function settingValue(item: SettingItem): string {
     if (item.key === 'notify') return tuiConfig.notify
     if (item.key === 'scrollOnSend') return tuiConfig.scrollOnSend
+    if (item.key === 'panelHeight') return String(tuiConfig.panelHeight)
+    if (item.key === 'scrollbar') return tuiConfig.scrollbar
     if (item.key === 'suggestionLimit') return String(tuiConfig.suggestionLimit)
     if (item.key === 'recap.enabled') return settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return settingsValues['recap.provider'] ?? 'current'
@@ -1827,7 +1864,7 @@ function runInteractive(): void {
   }
 
   function settingsModal(): void {
-    const items = settingsItemsForTab()
+    const items = settingsVisibleItems()
     settingsIndex = clampSelect(settingsIndex, items.length)
     const theme = createTheme(colorEnabled(), colors())
     const editing = settingsEdit
@@ -1849,6 +1886,7 @@ function runInteractive(): void {
           label: `${item.label.padEnd(8, ' ')} ${settingDisplay(item)}`,
         })),
         index: settingsIndex,
+        showSelection: settingsFocus === 'content',
         ...(input === undefined ? {} : { input, inputIndex: settingsIndex }),
       },
       theme,
@@ -1856,12 +1894,13 @@ function runInteractive(): void {
     const lines = [
       ...rows.map((row) => row.text),
       '',
-      editing === null
-        ? '外观、主题与自定义文案请编辑 ~/.xation/tui.json'
-        : 'Enter 保存 · Esc 取消 · ←→ 移动光标',
-      editing === null
-        ? 'Shift+Tab 切标签 · ←→ 切换 · Enter 编辑/切换 · ↑↓ 选择 · Esc 关闭 · 可用鼠标'
-        : '直接输入 · Enter 保存 · Esc 取消',
+      editing !== null
+        ? 'Enter 保存 · Esc 取消'
+        : settingsFocus === 'tabs'
+          ? '←→ 切标签 · ↓ 进列表 · / 搜索 · Esc 关闭'
+          : settingsFocus === 'search'
+            ? '输入筛选 · Enter 进列表 · Esc 退出搜索'
+            : '↑↓ 选择 · ←→ 改值 · Enter 编辑 · Shift+Tab 标签 · / 搜索 · Esc 关闭',
     ]
     set({ type: 'scroll', scroll: 0 })
     set({
@@ -1872,6 +1911,10 @@ function runInteractive(): void {
         selectCount: items.length,
         tabs: settingsTabs(),
         tabIndex: settingsTab,
+        tabFocus: settingsFocus === 'tabs' ? 'tabs' : 'content',
+        search: settingsSearch,
+        searchActive: settingsFocus === 'search',
+        searchPlaceholder: '搜索设置',
       },
     })
     settingsOpen = true
@@ -1940,6 +1983,8 @@ function runInteractive(): void {
     sessionsOpen = false
     settingsEdit = null
     settingsTab = 0
+    settingsFocus = 'tabs'
+    settingsSearch = ''
     settingsIndex = startIndex
     settingsModal()
   }
@@ -2229,6 +2274,7 @@ function runInteractive(): void {
     }
     if (settingsOpen) {
       settingsTab = clampSelect(index, settingsTabs().length)
+      settingsFocus = 'tabs'
       settingsIndex = 0
       settingsModal()
       return true
@@ -2265,9 +2311,15 @@ function runInteractive(): void {
   function sessionsModal(): void {
     const limit = Math.max(1, (process.stdout.rows ?? 24) - 8)
     const theme = createTheme(colorEnabled(), colors())
+    const query = sessionSearch.trim().toLowerCase()
+    sessionVisible =
+      query.length === 0
+        ? sessionChoices
+        : sessionChoices.filter((summary) => sessionLabel(summary).toLowerCase().includes(query))
+    sessionIndex = clampSelect(sessionIndex, sessionVisible.length)
     const rows = selectRows(
       {
-        options: sessionChoices.map((summary) => ({ label: sessionLabel(summary) })),
+        options: sessionVisible.map((summary) => ({ label: sessionLabel(summary) })),
         index: sessionIndex,
         height: limit,
       },
@@ -2276,7 +2328,9 @@ function runInteractive(): void {
     const lines = [
       ...rows.map((row) => row.text),
       '',
-      '↑↓ 选择 · Enter 恢复 · Esc 关闭 · 可用鼠标',
+      sessionSearchActive
+        ? '输入筛选 · Enter 进列表 · Esc 退出搜索'
+        : '↑↓ 选择 · Enter 恢复 · / 搜索 · Esc 关闭',
     ]
     set({ type: 'scroll', scroll: 0 })
     set({
@@ -2286,6 +2340,9 @@ function runInteractive(): void {
         lines,
         selectCount: rows.length,
         selectIndices: rows.map((row) => row.index),
+        search: sessionSearch,
+        searchActive: sessionSearchActive,
+        searchPlaceholder: '搜索会话',
       },
     })
     sessionsOpen = true
@@ -2299,7 +2356,10 @@ function runInteractive(): void {
         return
       }
       sessionChoices = list
+      sessionVisible = list
       sessionIndex = 0
+      sessionSearch = ''
+      sessionSearchActive = false
       settingsOpen = false
       sessionsModal()
     } catch (error) {
@@ -2399,7 +2459,7 @@ function runInteractive(): void {
   }
 
   function chooseSession(index: number): void {
-    const summary = sessionChoices[clampSelect(index, sessionChoices.length)]
+    const summary = sessionVisible[clampSelect(index, sessionVisible.length)]
     if (summary === undefined) return
     sessionsOpen = false
     set({ type: 'modal', modal: null })
@@ -2407,13 +2467,37 @@ function runInteractive(): void {
   }
 
   function handleSessionsKey(key: Key): void {
+    if (sessionSearchActive) {
+      if (key.type === 'escape') {
+        sessionSearch = ''
+        sessionSearchActive = false
+      } else if (key.type === 'backspace') {
+        sessionSearch = sessionSearch.slice(0, -1)
+        sessionIndex = 0
+      } else if (key.type === 'enter') {
+        sessionSearchActive = false
+      } else if (key.type === 'text') {
+        sessionSearch += key.text
+        sessionIndex = 0
+      } else {
+        return
+      }
+      sessionsModal()
+      return
+    }
+
     if (key.type === 'escape') {
       sessionsOpen = false
       set({ type: 'modal', modal: null })
       return
     }
+    if (key.type === 'text' && key.text === '/') {
+      sessionSearchActive = true
+      sessionsModal()
+      return
+    }
     if (key.type === 'up' || key.type === 'down') {
-      sessionIndex = moveSelect(sessionIndex, key.type === 'up' ? -1 : 1, sessionChoices.length)
+      sessionIndex = moveSelect(sessionIndex, key.type === 'up' ? -1 : 1, sessionVisible.length)
       sessionsModal()
       return
     }
@@ -2976,13 +3060,23 @@ function runInteractive(): void {
         settingsModal()
         return
       }
+      if (item.key === 'panelHeight') {
+        saveSetting({ panelHeight: Number(next) })
+        settingsModal()
+        return
+      }
+      if (item.key === 'scrollbar') {
+        saveSetting({ scrollbar: next as TuiConfig['scrollbar'] })
+        settingsModal()
+        return
+      }
       await saveStored(item.key, next)
       settingsModal()
     }
   }
 
   async function activateSetting(): Promise<void> {
-    const item = settingsItemsForTab()[settingsIndex]
+    const item = settingsVisibleItems()[settingsIndex]
     if (item === undefined) return
 
     if (item.kind === 'boolean' || item.kind === 'choice') {
@@ -3019,19 +3113,69 @@ function runInteractive(): void {
       return
     }
 
-    if (key.type === 'escape') {
+    if (key.type === 'escape' && settingsFocus !== 'search') {
       closeSettings()
       return
     }
 
-    if (key.type === 'shift-tab') {
-      settingsTab = (settingsTab + 1) % settingsTabs().length
-      settingsIndex = 0
+    if (settingsFocus === 'search') {
+      if (key.type === 'escape') {
+        settingsSearch = ''
+        settingsFocus = 'tabs'
+      } else if (key.type === 'backspace') {
+        settingsSearch = settingsSearch.slice(0, -1)
+        settingsIndex = 0
+      } else if (key.type === 'enter') {
+        settingsFocus = 'content'
+      } else if (key.type === 'text') {
+        settingsSearch += key.text
+        settingsIndex = 0
+      } else {
+        return
+      }
       settingsModal()
       return
     }
 
-    const items = settingsItemsForTab()
+    const tabCount = settingsTabs().length
+    if (settingsFocus === 'tabs') {
+      if (key.type === 'text' && key.text === '/') {
+        settingsFocus = 'search'
+        settingsModal()
+        return
+      }
+      if (key.type === 'left' || key.type === 'up') {
+        settingsTab = (settingsTab + tabCount - 1) % tabCount
+        settingsIndex = 0
+        settingsModal()
+        return
+      }
+      if (key.type === 'right' || key.type === 'down') {
+        settingsTab = (settingsTab + 1) % tabCount
+        settingsIndex = 0
+        settingsModal()
+        return
+      }
+      if (key.type === 'enter' || key.type === 'shift-tab') {
+        settingsFocus = 'content'
+        settingsModal()
+      }
+      return
+    }
+
+    if (key.type === 'shift-tab') {
+      settingsFocus = 'tabs'
+      settingsModal()
+      return
+    }
+
+    if (key.type === 'text' && key.text === '/') {
+      settingsFocus = 'search'
+      settingsModal()
+      return
+    }
+
+    const items = settingsVisibleItems()
     if (key.type === 'up') {
       settingsIndex = clampSelect(settingsIndex - 1, items.length)
       settingsModal()
@@ -3688,7 +3832,8 @@ function runInteractive(): void {
 
     if (hit.area === 'modal' && settingsOpen) {
       settingsEdit = null
-      settingsIndex = clampSelect(hit.index, settingsItemsForTab().length)
+      settingsFocus = 'content'
+      settingsIndex = clampSelect(hit.index, settingsVisibleItems().length)
       void activateSetting()
       return
     }
@@ -4009,7 +4154,8 @@ function runInteractive(): void {
       return
     }
     if (settingsOpen) {
-      if (hit.index < settingsItemsForTab().length && settingsIndex !== hit.index) {
+      if (hit.index < settingsVisibleItems().length && settingsIndex !== hit.index) {
+        settingsFocus = 'content'
         settingsIndex = hit.index
         settingsModal()
       }
@@ -4059,6 +4205,18 @@ function runInteractive(): void {
     if (key.type === 'mouse') {
       const tab = renderer.hitTab(key.x, key.y)
       if (tab !== null && selectPanelTab(tab)) return
+      if (renderer.hitSearch(key.x, key.y)) {
+        if (settingsOpen) {
+          settingsFocus = 'search'
+          settingsModal()
+          return
+        }
+        if (sessionsOpen) {
+          sessionSearchActive = true
+          sessionsModal()
+          return
+        }
+      }
       const listHit = renderer.hitList(key.x, key.y)
       if (listHit !== null) {
         handleListClick(listHit)

@@ -31,6 +31,7 @@ export interface Renderer {
   hitCard(x: number, y: number): string | null
   hitList(x: number, y: number): ListHit | null
   hitTab(x: number, y: number): number | null
+  hitSearch(x: number, y: number): boolean
   close(): void
 }
 
@@ -160,7 +161,17 @@ export function createRenderer(
   let listHits: Array<{ readonly area: ListHit['area']; readonly index: number; readonly row: number }> = []
   let modalSelectSpans: Array<{ readonly index: number; readonly start: number; readonly end: number }> = []
   let tabHits: Array<{ readonly index: number; readonly start: number; readonly end: number; readonly row: number }> = []
+  let searchRow = 0
   let bottomRow = 0
+  let scrollbarSpans: Array<{
+    readonly row: number
+    readonly height: number
+    readonly total: number
+    readonly offset: number
+  }> = []
+  let scrollbarRows: number[] = []
+  let lastScrollAt = 0
+  let scrollbarTimer: ReturnType<typeof setTimeout> | null = null
   let hoverKey: string | null = null
 
   function clearPrompt(): void {
@@ -653,6 +664,8 @@ export function createRenderer(
     listHits = []
     modalSelectSpans = []
     tabHits = []
+    searchRow = 0
+    scrollbarSpans = []
     bottomRow = 0
     const tabSpans: Array<{
       readonly index: number
@@ -709,9 +722,12 @@ export function createRenderer(
         const parts: string[] = []
         tabs.forEach((label, index) => {
           const width = textWidth(label) + 2
+          const focusedTabs = modal.tabFocus === 'tabs'
           parts.push(
             index === active
-              ? theme.reversed(` ${label} `)
+              ? focusedTabs
+                ? theme.reversed(` ${label} `)
+                : theme.bold(theme.accent(` ${label} `))
               : hoverKey === `tab:${index}`
                 ? theme.bold(theme.dim(` ${label} `))
                 : theme.dim(` ${label} `),
@@ -723,6 +739,15 @@ export function createRenderer(
       }
       const selectCount = modal.selectCount ?? 0
       const modalHover = hoverIndex('modal')
+      if (modal.search !== undefined) {
+        const text = modal.search.length > 0 ? modal.search : (modal.searchPlaceholder ?? '搜索')
+        const cursor = modal.searchActive === true ? theme.reversed(' ') : ''
+        panelLines.push(
+          `  ${theme.accent('/')} ${modal.searchActive === true ? `${text}${cursor}` : theme.dim(text)}`,
+          '',
+        )
+        searchRow = panelLines.length - 1
+      }
       modal.lines.forEach((line, index) => {
         const mapped = modal.selectIndices?.[index] ?? index
         const start = panelLines.length
@@ -741,7 +766,12 @@ export function createRenderer(
       })
     }
     const panelHeight =
-      modal === null ? 0 : Math.min(panelLines.length, Math.max(4, Math.floor(height / 2)))
+      modal === null
+        ? 0
+        : Math.min(
+            Math.max(4, layout.panelHeight),
+            Math.max(4, height - bottomHeight - 4),
+          )
     const baseHeight = Math.max(
       1,
       height - 3 - bottomHeight - panelHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions,
@@ -825,6 +855,14 @@ export function createRenderer(
     const visible = body.slice(startIndex, end)
     while (visible.length < bodyHeight) visible.push('')
     lines.push(...visible)
+    if (modal === null) {
+      scrollbarSpans.push({
+        row: lines.length - bodyHeight + 1,
+        height: bodyHeight,
+        total: body.length,
+        offset: startIndex,
+      })
+    }
 
     if (modal !== null) {
       const panelMaxScroll = Math.max(0, panelLines.length - panelHeight)
@@ -833,6 +871,12 @@ export function createRenderer(
       for (let index = 0; index < panelHeight; index += 1) {
         lines.push(panelLines[panelOffset + index] ?? '')
       }
+      scrollbarSpans.push({
+        row: panelStartRow,
+        height: panelHeight,
+        total: panelLines.length,
+        offset: panelOffset,
+      })
       for (const tab of tabSpans) {
         const local = tab.start - panelOffset
         if (local < 0 || local >= panelHeight) continue
@@ -847,6 +891,10 @@ export function createRenderer(
         const local = span.start - panelOffset
         if (local < 0 || local >= panelHeight) continue
         listHits.push({ area: 'modal', index: span.index, row: panelStartRow + local })
+      }
+      if (searchRow > 0) {
+        const local = searchRow - panelOffset
+        searchRow = local >= 0 && local < panelHeight ? panelStartRow + local : 0
       }
     }
 
@@ -930,6 +978,46 @@ export function createRenderer(
     return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
   }
 
+  function scrollbarShown(total: number, height: number): boolean {
+    if (layout.scrollbar === 'hidden') return false
+    if (layout.scrollbar === 'always') return height > 0
+    if (total <= height) return false
+    if (layout.scrollbar === 'overflow') return true
+    return Date.now() - lastScrollAt < 5_000
+  }
+
+  function drawScrollbars(): void {
+    const rows: number[] = []
+    const columns = terminal.columns
+    if (columns > 0) {
+      for (const span of scrollbarSpans) {
+        if (!scrollbarShown(span.total, span.height)) continue
+        const track = span.height
+        const thumb = Math.max(
+          1,
+          Math.min(track, Math.round((track * span.height) / Math.max(1, span.total))),
+        )
+        const maxOffset = Math.max(1, span.total - span.height)
+        const start = Math.max(
+          0,
+          Math.min(track - thumb, Math.round((span.offset / maxOffset) * (track - thumb))),
+        )
+        for (let index = 0; index < track; index += 1) {
+          const position = span.row + index
+          const character = index >= start && index < start + thumb ? '█' : '│'
+          terminal.write(`\x1b[${position};${columns}H${theme.dim(character)}`)
+          rows.push(position)
+        }
+      }
+    }
+    for (const row of scrollbarRows) {
+      if (!rows.includes(row) && columns > 0) {
+        terminal.write(`\x1b[${row};${columns}H `)
+      }
+    }
+    scrollbarRows = rows
+  }
+
   function renderFull(state: ViewState): void {
     if (terminal.columns !== frameWidth || terminal.rows !== frameHeight) {
       terminal.write('\x1b[2J\x1b[H')
@@ -957,6 +1045,7 @@ export function createRenderer(
       terminal.write(`\x1b[${index + 1};1H\x1b[K${lines[index]}`)
     }
     terminal.write(`\x1b[${lines.length + 1};1H\x1b[J`)
+    drawScrollbars()
 
     previousFrame = lines
   }
@@ -1006,6 +1095,14 @@ export function createRenderer(
 
   return {
     render(state) {
+      if (lastState !== null && lastState.scroll !== state.scroll) {
+        lastScrollAt = Date.now()
+        if (scrollbarTimer !== null) clearTimeout(scrollbarTimer)
+        scrollbarTimer = setTimeout(() => {
+          scrollbarTimer = null
+          if (lastState !== null && mode === 'fullscreen') renderFull(lastState)
+        }, 5_100)
+      }
       lastState = state
       const wantsFullscreen =
         state.mode === 'fullscreen' ||
@@ -1172,7 +1269,13 @@ export function createRenderer(
       return null
     },
 
+    hitSearch(x, y) {
+      if (mode !== 'fullscreen') return false
+      return x > 0 && y === searchRow
+    },
+
     close() {
+      if (scrollbarTimer !== null) clearTimeout(scrollbarTimer)
       if (mouseOn) terminal.write(MOUSE_OFF)
       if (mode === 'fullscreen') terminal.write(`${WRAP_ON}${LEAVE_FULLSCREEN}`)
       hoverKey = null

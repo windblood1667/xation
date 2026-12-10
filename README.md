@@ -132,6 +132,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
   "workedFormat": "Worked for {duration}, took {tokens} tok.",
   "suggestionWidth": 36,
   "suggestionLimit": 8,
+  "panelHeight": 8,
+  "scrollbar": "overflow",
   "notify": "off",
   "scrollOnSend": "on",
   "themeFile": "",
@@ -146,6 +148,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `workingFormat` / `workedFormat`：回答中与一轮结束后的文案模板
 - `suggestionWidth`：命令补全描述的最大列数，默认 36；调小可以避免把输入行挤掉
 - `suggestionLimit`：命令补全最多同时显示几条，默认 8；也可以在 `/config` 的“补全条数”里改
+- `panelHeight`：输入框上方弹窗的固定行数，默认 8；内容不足补空行，超出则滚动
+- `scrollbar`：滚动条策略：`always` 永久、`overflow` 内容超出、`scrolling` 滚动中及后 5 秒、`hidden` 隐藏
 - `notify`：一轮结束是否响铃
 - `scrollOnSend`：发送新消息时是否自动回到底部，默认 `on`；关掉后保留当前滚动位置
 - `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。模式颜色用 `muted`（manual）、`blue`（plan）、`purple`（acceptEdits）、`accent`（auto）；effort 用 `sky`（low）、`yellow`（medium）、`orange`（high）、`purple`（xhigh）、`red`（max）

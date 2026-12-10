@@ -509,6 +509,32 @@ test('panel: 消息在上、标签面板在中、输入框在下', () => {
   assert.ok(input > panel)
 })
 
+test('panel: 搜索行可见且可点', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: ['A', 'B'],
+      tabs: ['通用', '插件'],
+      tabIndex: 0,
+      search: 'mcp',
+      searchActive: true,
+      searchPlaceholder: '搜索设置',
+    },
+  })
+  renderer.render(state)
+  assert.ok(stripControl(terminal.output()).includes('mcp'))
+
+  let found = false
+  for (let y = 1; y <= 18 && !found; y += 1) {
+    found = renderer.hitSearch(5, y)
+  }
+  assert.equal(found, true)
+})
+
 test('fullscreen: welcome box appears when there are no messages', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)

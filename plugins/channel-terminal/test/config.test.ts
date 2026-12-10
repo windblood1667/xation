@@ -55,6 +55,26 @@ test('config.scrollOnSend.off: 保留当前滚动位置', () => {
   assert.equal(config.scrollOnSend, 'off')
 })
 
+test('config.panelHeight.8: 弹窗固定八行', () => {
+  const { config } = parseTuiConfig({ panelHeight: 8 })
+  assert.equal(config.panelHeight, 8)
+})
+
+test('config.panelHeight.12: 弹窗行数可调', () => {
+  const { config } = parseTuiConfig({ panelHeight: 12 })
+  assert.equal(config.panelHeight, 12)
+})
+
+test('config.scrollbar.overflow: 内容超出时显示', () => {
+  const { config } = parseTuiConfig({ scrollbar: 'overflow' })
+  assert.equal(config.scrollbar, 'overflow')
+})
+
+test('config.scrollbar.scrolling: 滚动中显示', () => {
+  const { config } = parseTuiConfig({ scrollbar: 'scrolling' })
+  assert.equal(config.scrollbar, 'scrolling')
+})
+
 test('config.prompt.custom: accepts a custom prompt', () => {
   const { config } = parseTuiConfig({ prompt: 'λ ' })
   assert.equal(config.prompt, 'λ ')

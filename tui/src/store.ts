@@ -36,6 +36,10 @@ export interface ViewModal {
   readonly dangerLines?: readonly number[]
   readonly tabs?: readonly string[]
   readonly tabIndex?: number
+  readonly tabFocus?: 'tabs' | 'content'
+  readonly search?: string
+  readonly searchActive?: boolean
+  readonly searchPlaceholder?: string
 }
 
 export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed'

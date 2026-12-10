@@ -43,6 +43,16 @@
       "maximum": 20,
       "description": "命令补全最多同时显示几条；默认 8，可在 /config 里改"
     },
+    "panelHeight": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 30,
+      "description": "输入框上方弹窗的固定行数；默认 8，内容不足补空行，超出滚动"
+    },
+    "scrollbar": {
+      "enum": ["always", "overflow", "scrolling", "hidden"],
+      "description": "滚动条显示策略：always 永久、auto 内容超出、scrolling 滚动中及后 5 秒、hidden 隐藏"
+    },
     "notify": {
       "enum": ["on", "off"],
       "description": "一轮结束后是否响铃提醒"

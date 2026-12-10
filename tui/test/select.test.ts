@@ -24,6 +24,11 @@ test('select: 悬停项也显示 > 指示器', () => {
   assert.equal(rows[1]?.text, '> Selection B')
 })
 
+test('select: showSelection=false 时不画 > 光标', () => {
+  const rows = selectRows({ options, index: 1, showSelection: false }, theme)
+  assert.equal(rows[1]?.text, '  Selection B')
+})
+
 test('select: 上下移动在边界处停住', () => {
   assert.equal(moveSelect(0, -1, 3), 0)
   assert.equal(moveSelect(2, 1, 3), 2)

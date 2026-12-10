@@ -175,8 +175,12 @@ export interface LayoutOptions {
   readonly workingFormat: string
   readonly suggestionWidth: number
   readonly suggestionLimit: number
+  readonly panelHeight: number
+  readonly scrollbar: ScrollbarMode
   readonly mouse: boolean
 }
+
+export type ScrollbarMode = 'always' | 'hidden' | 'overflow' | 'scrolling'
 
 export const DEFAULT_LAYOUT: LayoutOptions = {
   spacing: 1,
@@ -185,6 +189,8 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   workingFormat: 'Working… ({time} · {tokens} tok)',
   suggestionWidth: 36,
   suggestionLimit: 8,
+  panelHeight: 8,
+  scrollbar: 'overflow',
   mouse: true,
 }
 

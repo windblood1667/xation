@@ -6,6 +6,8 @@
   "prompt": "> ",
   "workingFormat": "Working… ({time} · {tokens} tok)",
   "workedFormat": "Worked for {duration}, took {tokens} tok.",
+  "panelHeight": 8,
+  "scrollbar": "overflow",
   "notify": "off",
   "scrollOnSend": "on",
   "themeFile": "",

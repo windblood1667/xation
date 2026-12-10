@@ -10,6 +10,7 @@ export type TuiTheme = 'claude' | 'mono'
 export type TuiSpacing = 'compact' | 'comfortable'
 export type TuiBanner = 'on' | 'off'
 export type TuiNotify = 'on' | 'off'
+export type TuiScrollbar = 'always' | 'hidden' | 'overflow' | 'scrolling'
 
 export interface TuiConfig {
   readonly theme: TuiTheme
@@ -20,6 +21,8 @@ export interface TuiConfig {
   readonly workedFormat: string
   readonly suggestionWidth: number
   readonly suggestionLimit: number
+  readonly panelHeight: number
+  readonly scrollbar: TuiScrollbar
   readonly notify: TuiNotify
   readonly scrollOnSend: TuiNotify
   readonly themeFile: string
@@ -40,6 +43,8 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   workedFormat: 'Worked for {duration}, took {tokens} tok.',
   suggestionWidth: 36,
   suggestionLimit: 8,
+  panelHeight: 8,
+  scrollbar: 'overflow',
   notify: 'off',
   scrollOnSend: 'on',
   themeFile: '',
@@ -50,6 +55,7 @@ const THEMES: readonly TuiTheme[] = ['claude', 'mono']
 const SPACINGS: readonly TuiSpacing[] = ['compact', 'comfortable']
 const BANNERS: readonly TuiBanner[] = ['on', 'off']
 const NOTIFY: readonly TuiNotify[] = ['on', 'off']
+const SCROLLBARS: readonly TuiScrollbar[] = ['always', 'hidden', 'overflow', 'scrolling']
 
 export function tuiConfigPath(): string {
   return path.join(xationHome(), 'tui.json')
@@ -173,6 +179,15 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       20,
       warnings,
     ),
+    panelHeight: pickPositiveInt(
+      source,
+      'panelHeight',
+      DEFAULT_TUI_CONFIG.panelHeight,
+      4,
+      30,
+      warnings,
+    ),
+    scrollbar: pickEnum(source, 'scrollbar', SCROLLBARS, DEFAULT_TUI_CONFIG.scrollbar, warnings),
     notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings),
     scrollOnSend: pickEnum(
       source,
