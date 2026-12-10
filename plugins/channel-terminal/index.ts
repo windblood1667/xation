@@ -1198,6 +1198,7 @@ function runInteractive(): void {
     readonly options: readonly string[]
     readonly allowInput: boolean
     readonly secret: boolean
+    readonly keepInput: boolean
   } | null = null
   let askEditor = createInlineInput()
   let askIndex = 0
@@ -2658,10 +2659,11 @@ function runInteractive(): void {
   }
 
   async function cycleEffort(): Promise<void> {
-    const order = ['low', 'medium', 'high'] as const
-    const index = effort === null ? -1 : order.indexOf(effort as (typeof order)[number])
-    const next = order[(index + 1) % order.length] ?? 'low'
-    await saveEffort(next, false)
+    const order = ['off', 'low', 'medium', 'high'] as const
+    const current = effort ?? 'off'
+    const index = order.indexOf(current as (typeof order)[number])
+    const next = order[(index + 1) % order.length] ?? 'off'
+    await saveEffort(next === 'off' ? null : next, false)
   }
 
   async function saveEffort(
@@ -3071,7 +3073,7 @@ function runInteractive(): void {
     }
 
     if (text === '/mode') {
-      const choice = await chooseOption(`当前模式：${mode}。选择权限模式`, modes)
+      const choice = await chooseOption(`当前模式：${mode}。选择权限模式`, modes, text)
       if (choice === null) return
       try {
         await applyMode(choice)
@@ -3084,12 +3086,11 @@ function runInteractive(): void {
     if (text === '/effort' || text.startsWith('/effort ')) {
       const arg = text.slice('/effort'.length).trim()
       if (arg.length === 0) {
-        const choice = await chooseOption(`当前 effort：${effort ?? 'off'}。选择思考强度`, [
-          'low',
-          'medium',
-          'high',
-          'off',
-        ])
+        const choice = await chooseOption(
+          `当前 effort：${effort ?? 'off'}。选择思考强度`,
+          ['low', 'medium', 'high', 'off'],
+          text,
+        )
         if (choice === null) return
         await saveEffort(choice === 'off' ? null : (choice as 'low' | 'medium' | 'high'))
         return
@@ -3239,6 +3240,7 @@ function runInteractive(): void {
         value: askEditor.value,
         cursor: askEditor.cursor,
         index: askIndex,
+        ...(askData.keepInput ? { keepInput: true } : {}),
       },
     })
   }
@@ -3285,6 +3287,7 @@ function runInteractive(): void {
     readonly allowInput: boolean
     readonly secret?: boolean
     readonly initial?: string
+    readonly keepInput?: boolean
   }): void {
     askPreviousMode = state.mode === 'inline' ? 'inline' : 'fullscreen'
     askData = {
@@ -3293,6 +3296,7 @@ function runInteractive(): void {
       options: ask.options,
       allowInput: ask.allowInput,
       secret: ask.secret === true,
+      keepInput: ask.keepInput === true,
     }
     const initial = ask.initial ?? ''
     askEditor = createInlineInput(initial, initial.length, ask.secret === true)
@@ -3317,10 +3321,21 @@ function runInteractive(): void {
   function chooseOption(
     question: string,
     options: readonly string[],
+    command = '',
   ): Promise<string | null> {
+    if (command.length > 0) {
+      editor = { ...editor, text: command, cursor: command.length, historyIndex: -1 }
+      set({ type: 'input', text: command })
+      set({ type: 'cursor', cursor: command.length })
+    }
     return new Promise((resolve) => {
-      localAskResolve = resolve
-      openAsk({ id: '', question, options, allowInput: false })
+      localAskResolve = (value) => {
+        editor = createEditor(editor.history)
+        set({ type: 'input', text: '' })
+        set({ type: 'cursor', cursor: 0 })
+        resolve(value)
+      }
+      openAsk({ id: '', question, options, allowInput: false, keepInput: true })
     })
   }
 

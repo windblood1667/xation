@@ -978,6 +978,74 @@ test('suggestions: 候选超过窗口时随选中项滚动', () => {
   assert.ok(!hits.includes(0))
 })
 
+test('statusline: effort 为 off 时仍然显示且可点', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+  renderer.render(initialState('fullscreen'))
+  assert.ok(stripControl(terminal.output()).includes('off'))
+
+  const row = terminal.rows - 1
+  let found = false
+  for (let x = 1; x <= 80; x += 1) {
+    if (renderer.hit(x, row) === 'effort') {
+      found = true
+      break
+    }
+  }
+  assert.ok(found)
+})
+
+test('ask: keepInput 选择器保留输入框', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'input', text: '/effort' })
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '选择思考强度',
+      options: ['low', 'medium', 'high', 'off'],
+      allowInput: false,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+      keepInput: true,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('选择思考强度'))
+  assert.ok(visible.includes('/effort'))
+  assert.ok(visible.includes('╭'))
+})
+
+test('ask: 行内 keepInput 选择器保留输入行', () => {
+  const terminal = fakeTerminal(60, 12)
+  const renderer = createRenderer(terminal)
+  let state = initialState()
+  state = applyEvent(state, { type: 'input', text: '/mode' })
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '选择模式',
+      options: ['manual', 'plan'],
+      allowInput: false,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+      keepInput: true,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('选择模式'))
+  assert.ok(visible.includes('> /mode'))
+})
+
 test('ask: 选项后带可输入行，并返回点击热区', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal)

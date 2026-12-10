@@ -181,7 +181,7 @@ export function createRenderer(
     atLineStart = true
   }
 
-  function printInlineAsk(ask: NonNullable<ViewState['ask']>): void {
+  function printInlineAsk(state: ViewState, ask: NonNullable<ViewState['ask']>): void {
     const rows = selectRows(
       {
         options: ask.options.map((label) => ({ label })),
@@ -206,6 +206,12 @@ export function createRenderer(
     for (const row of rows) terminal.write(`  ${row.text}\n`)
     inlineAskLines = question.length + rows.length
     inlineAskKey = JSON.stringify(ask)
+    if (ask.keepInput === true && !state.busy) {
+      terminal.write(inlinePrompt(state, terminal.columns))
+      promptVisible = true
+      atLineStart = false
+      return
+    }
     promptVisible = false
     atLineStart = true
   }
@@ -279,7 +285,12 @@ export function createRenderer(
       const askKey = JSON.stringify(ask)
       if (askKey !== inlineAskKey) {
         clearInlineAsk()
-        printInlineAsk(ask)
+        printInlineAsk(state, ask)
+      }
+      if (ask.keepInput === true && !state.busy && !promptVisible) {
+        terminal.write(inlinePrompt(state, terminal.columns))
+        promptVisible = true
+        atLineStart = false
       }
       return
     }
@@ -403,21 +414,19 @@ export function createRenderer(
       candidates.push({ key: 'context', text: contextTone(state.contextPct)(text), width: textWidth(text) })
     }
 
-    if (state.effort !== null) {
-      const text = state.effort
-      const painted =
-        state.effort === 'high' && theme.enabled
-          ? animateScan(text, state.animationFrame, {
-              base: theme.orange,
-              highlight: (value) => theme.bold(theme.highlight(value)),
-            })
-          : effortTone(state.effort)(text)
-      candidates.push({
-        key: 'effort',
-        text: hoverKey === 'effort' ? theme.bold(painted) : painted,
-        width: textWidth(text),
-      })
-    }
+    const effortLabel = state.effort ?? 'off'
+    const paintedEffort =
+      state.effort === 'high' && theme.enabled
+        ? animateScan(effortLabel, state.animationFrame, {
+            base: theme.orange,
+            highlight: (value) => theme.bold(theme.highlight(value)),
+          })
+        : effortTone(effortLabel)(effortLabel)
+    candidates.push({
+      key: 'effort',
+      text: hoverKey === 'effort' ? theme.bold(paintedEffort) : paintedEffort,
+      width: textWidth(effortLabel),
+    })
 
     if (state.sessionTokens > 0) {
       const text = `${formatTokens(state.sessionTokens)} tok`
@@ -670,7 +679,8 @@ export function createRenderer(
             },
             theme,
           )
-    const bottomHeight = ask === null ? 3 : 1 + askRows.length
+    const keepInput = ask?.keepInput === true
+    const bottomHeight = ask === null ? 3 : (1 + askRows.length) + (keepInput ? 3 : 0)
     const baseHeight = Math.max(
       1,
       height - 3 - bottomHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions,
@@ -848,7 +858,8 @@ export function createRenderer(
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'ask', index: row.index, row: lines.length })
       }
-    } else {
+    }
+    if (ask === null || keepInput) {
       const innerWidth = Math.max(0, width - 2)
       lines.push(theme.accent(`╭${'─'.repeat(innerWidth)}╮`))
       lines.push(`${theme.accent('│')}${inputLine(state, innerWidth)}${theme.accent('│')}`)
@@ -996,7 +1007,7 @@ export function createRenderer(
       reprintAll(lastState)
 
       if (lastState.ask !== null) {
-        printInlineAsk(lastState.ask)
+        printInlineAsk(lastState, lastState.ask)
       } else if (!lastState.busy) {
         terminal.write(inlinePrompt(lastState, terminal.columns))
         promptVisible = true

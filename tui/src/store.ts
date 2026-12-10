@@ -24,6 +24,7 @@ export interface ViewAsk {
   readonly value: string
   readonly cursor: number
   readonly index: number
+  readonly keepInput?: boolean
 }
 
 export interface ViewModal {
