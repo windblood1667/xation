@@ -56,6 +56,7 @@ export function applyKey(editor: EditorState, key: Key): KeyResult {
     case 'ctrl-home':
     case 'ctrl-end':
     case 'ctrl-l':
+    case 'move':
     case 'escape':
       return { editor }
 

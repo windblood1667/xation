@@ -284,6 +284,82 @@ test('fullscreen: resize clears and repaints at the new size', () => {
   assert.ok(stripControl(output).includes('hello'))
 })
 
+test('statusline: pi 的四模式颜色', () => {
+  const cases: Array<[string, string]> = [
+    ['manual', '\x1b[38;2;160;160;160m'],
+    ['acceptEdits', '\x1b[38;2;198;120;221m'],
+    ['plan', '\x1b[38;2;97;175;239m'],
+    ['auto', '\x1b[38;2;217;119;87m'],
+  ]
+
+  for (const [mode, code] of cases) {
+    const terminal = fakeTerminal(80, 18)
+    const renderer = createRenderer(terminal, { color: true })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, { type: 'status', status: { mode, model: 'm' } })
+    renderer.render(state)
+    assert.ok(terminal.output().includes(code), `${mode} 缺少 ${code}`)
+  }
+})
+
+test('statusline: pi 的 effort 颜色', () => {
+  const cases: Array<[string, string]> = [
+    ['low', '\x1b[38;2;158;203;255m'],
+    ['medium', '\x1b[38;2;229;192;123m'],
+    ['high', '\x1b[38;2;229;123;32m'],
+  ]
+
+  for (const [effort, code] of cases) {
+    const terminal = fakeTerminal(80, 18)
+    const renderer = createRenderer(terminal, { color: true })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, { type: 'effort', effort })
+    renderer.render(state)
+    assert.ok(terminal.output().includes(code), `${effort} 缺少 ${code}`)
+  }
+})
+
+test('modal: hover 行显示 > 指示器并变亮', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: 'menu', lines: ['A', 'B', '', 'hint'], selectCount: 2 },
+  })
+  renderer.render(state)
+
+  let row = 0
+  for (let y = 1; y <= 18; y += 1) {
+    const hit = renderer.hitList(5, y)
+    if (hit !== null && hit.area === 'modal' && hit.index === 1) {
+      row = y
+      break
+    }
+  }
+  assert.ok(row > 0)
+
+  terminal.reset()
+  renderer.hover(5, row)
+  const output = terminal.output()
+  assert.ok(stripControl(output).includes('> B'))
+  assert.ok(output.includes('\x1b[1m'))
+})
+
+test('statusline: hover 模式时变亮', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'status', status: { mode: 'plan', model: 'm' } })
+  renderer.render(state)
+
+  const row = terminal.rows - 1
+  assert.equal(renderer.hit(2, row), 'mode')
+  terminal.reset()
+  renderer.hover(2, row)
+  assert.ok(terminal.output().includes('\x1b[1m'))
+})
+
 test('fullscreen: welcome box appears when there are no messages', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)
@@ -308,7 +384,7 @@ test('modal: danger lines are painted red', () => {
     },
   })
   renderer.render(state)
-  assert.ok(terminal.output().includes('\x1b[31m'))
+  assert.ok(terminal.output().includes('\x1b[38;2;224;108;117m'))
 })
 
 test('fullscreen: accent color is emitted when color is enabled', () => {
@@ -316,7 +392,7 @@ test('fullscreen: accent color is emitted when color is enabled', () => {
   const renderer = createRenderer(terminal, { color: true })
   renderer.render(initialState('fullscreen'))
 
-  assert.ok(terminal.output().includes('\x1b[38;5;209m'))
+  assert.ok(terminal.output().includes('\x1b[38;2;217;119;87m'))
 })
 
 test('fullscreen: working line shows elapsed time and tokens', () => {
@@ -755,33 +831,6 @@ test('input: 有效命令用强调色，并显示补全候选', () => {
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('/help'))
   assert.ok(visible.includes('显示命令'))
-})
-
-test('statusline: 四个模式使用 Pi 调色板', () => {
-  const cases: Array<[string, string]> = [
-    ['manual', '90'],
-    ['plan', '36'],
-    ['acceptEdits', '35'],
-    ['auto', '33'],
-  ]
-
-  for (const [mode, code] of cases) {
-    const terminal = fakeTerminal(80, 16)
-    const renderer = createRenderer(terminal, {
-      color: true,
-      colors: {
-        ...CLAUDE_COLORS,
-        muted: '90',
-        greencyan: '36',
-        purple: '35',
-        orange: '33',
-      },
-    })
-    let state = initialState('fullscreen')
-    state = applyEvent(state, { type: 'status', status: { mode } })
-    renderer.render(state)
-    assert.ok(terminal.output().includes(`\x1b[${code}m${mode}`), `${mode} 颜色不对`)
-  }
 })
 
 test('fullscreen: 新对话在顶部显示按键提示', () => {

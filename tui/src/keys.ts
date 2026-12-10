@@ -19,6 +19,7 @@ export type Key =
   | { readonly type: 'ctrl'; readonly key: string }
   | { readonly type: 'shift-tab' }
   | { readonly type: 'mouse'; readonly x: number; readonly y: number; readonly button: number }
+  | { readonly type: 'move'; readonly x: number; readonly y: number }
   | { readonly type: 'wheel'; readonly direction: 'up' | 'down'; readonly x: number; readonly y: number }
   | { readonly type: 'escape' }
 
@@ -53,6 +54,8 @@ export function parseKeys(chunk: Buffer | string): Key[] {
       const button = Number(mouse[1])
       if (mouse[4] === 'M' && button === 0) {
         keys.push({ type: 'mouse', x: Number(mouse[2]), y: Number(mouse[3]), button })
+      } else if (mouse[4] === 'M' && button === 35) {
+        keys.push({ type: 'move', x: Number(mouse[2]), y: Number(mouse[3]) })
       } else if (mouse[4] === 'M' && (button === 64 || button === 65)) {
         keys.push({
           type: 'wheel',

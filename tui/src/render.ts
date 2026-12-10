@@ -23,6 +23,8 @@ export interface Renderer {
   render(state: ViewState): void
   redraw(): void
   update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
+  hover(x: number, y: number): void
+  clearHover(): void
   hit(x: number, y: number): 'mode' | 'model' | 'bottom' | null
   hitLink(x: number, y: number): string | null
   hitCard(x: number, y: number): string | null
@@ -34,8 +36,8 @@ const ENTER_FULLSCREEN = '\x1b[?1049h\x1b[?25l'
 const LEAVE_FULLSCREEN = '\x1b[?25h\x1b[?1049l'
 const WRAP_OFF = '\x1b[?7l'
 const WRAP_ON = '\x1b[?7h'
-const MOUSE_ON = '\x1b[?1000h\x1b[?1006h'
-const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l'
+const MOUSE_ON = '\x1b[?1003h\x1b[?1006h'
+const MOUSE_OFF = '\x1b[?1006l\x1b[?1003l'
 const PREFIX_WIDTH = 2
 
 function paintModalLine(
@@ -43,11 +45,14 @@ function paintModalLine(
   line: string,
   index: number,
   theme: Theme,
+  hovered = false,
 ): string {
-  const text = modal.selected === index ? `> ${line}` : `  ${line}`
+  const chosen = modal.selected === index || hovered
+  const text = chosen ? `> ${line}` : `  ${line}`
   const danger = modal.dangerLines?.includes(index) === true
   if (danger) return modal.selected === index ? theme.red(theme.reversed(text)) : theme.red(text)
-  return modal.selected === index ? theme.reversed(text) : text
+  if (modal.selected === index) return theme.reversed(text)
+  return hovered ? theme.bold(text) : text
 }
 
 function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
@@ -67,14 +72,12 @@ function rolePrefix(role: ViewMessage['role'], theme: Theme): string {
 
 function modeColor(theme: Theme, mode: string): string {
   switch (mode) {
-    case 'plan':
-      return theme.greencyan(mode)
     case 'acceptEdits':
       return theme.purple(mode)
+    case 'plan':
+      return theme.blue(mode)
     case 'auto':
-      return theme.orange(mode)
-    case 'yolo':
-      return theme.red(mode)
+      return theme.accent(mode)
     default:
       return theme.muted(mode)
   }
@@ -154,6 +157,7 @@ export function createRenderer(
   let listHits: Array<{ readonly area: ListHit['area']; readonly index: number; readonly row: number }> = []
   let modalSelectSpans: Array<{ readonly index: number; readonly start: number; readonly end: number }> = []
   let bottomRow = 0
+  let hoverKey: string | null = null
 
   function clearPrompt(): void {
     if (!promptVisible) return
@@ -213,6 +217,26 @@ export function createRenderer(
       printed.set(message.id, message.text.length)
       ended.add(message.id)
     }
+  }
+
+  function hoverIndex(area: string): number | undefined {
+    if (hoverKey === null || !hoverKey.startsWith(`${area}:`)) return undefined
+    const value = Number(hoverKey.slice(area.length + 1))
+    return Number.isFinite(value) ? value : undefined
+  }
+
+  function hoveredCard(id: string): boolean {
+    return hoverKey === `card:${id}`
+  }
+
+  function paintHoveredLink(line: string): string {
+    if (hoverKey === null || !hoverKey.startsWith('link:')) return line
+    const target = hoverKey.slice('link:'.length)
+    return line.replace(
+      /\x1b\]8;;([^\x07]*)\x07([\s\S]*?)\x1b\]8;;\x07/g,
+      (whole, url: string, label: string) =>
+        url === target ? `\x1b]8;;${url}\x07${theme.bold(label)}\x1b]8;;\x07` : whole,
+    )
   }
 
   function renderInline(state: ViewState): void {
@@ -340,12 +364,14 @@ export function createRenderer(
 
   function effortTone(level: string): (text: string) => string {
     switch (level) {
-      case 'high':
-        return theme.magenta
+      case 'low':
+        return theme.sky
       case 'medium':
         return theme.yellow
+      case 'high':
+        return theme.orange
       default:
-        return theme.gray
+        return theme.muted
     }
   }
 
@@ -358,7 +384,8 @@ export function createRenderer(
     model: { start: number; end: number } | null
   } {
     const modeText = state.status.mode
-    const left = ` ${modeColor(theme, modeText)}`
+    const paintedMode = modeColor(theme, modeText)
+    const left = ` ${hoverKey === 'mode' ? theme.bold(paintedMode) : paintedMode}`
     const leftWidth = 1 + textWidth(modeText)
 
     const candidates: Array<{
@@ -385,7 +412,12 @@ export function createRenderer(
 
     if (state.status.model.length > 0) {
       const label = truncate(state.status.model, 24)
-      candidates.push({ key: 'model', text: theme.cyan(label), width: textWidth(label) })
+      const painted = theme.cyan(label)
+      candidates.push({
+        key: 'model',
+        text: hoverKey === 'model' ? theme.bold(painted) : painted,
+        width: textWidth(label),
+      })
     }
 
     const included: Array<{ key: string; width: number }> = []
@@ -460,6 +492,7 @@ export function createRenderer(
         {
           options: [{ label: '是，信任并继续' }, { label: '否，退出' }],
           index: setup.presetIndex,
+          hoverIndex: hoverIndex('setup'),
         },
         theme,
       )
@@ -476,6 +509,7 @@ export function createRenderer(
         {
           options: setup.presets.map((preset) => ({ label: preset.label })),
           index: setup.presetIndex,
+          hoverIndex: hoverIndex('setup'),
           height: Math.max(1, height - 10),
         },
         theme,
@@ -530,6 +564,7 @@ export function createRenderer(
         {
           options: [{ label: '重试' }, { label: '修改' }],
           index: setup.presetIndex,
+          hoverIndex: hoverIndex('setup'),
         },
         theme,
       )
@@ -572,7 +607,8 @@ export function createRenderer(
     lines.push(...visible)
     lines.push(`  ${theme.dim('↑↓ 滚动 · PgUp/PgDn 翻页 · Ctrl+O / Esc 返回')}`)
 
-    return lines.slice(0, height)
+    const final = lines.slice(0, height)
+    return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
   }
 
   function frameLines(state: ViewState): string[] {
@@ -595,6 +631,7 @@ export function createRenderer(
         : []
     const visibleSuggestions = Math.min(suggestions.length, suggestionLimit)
     const ask = state.ask
+    const askHover = hoverIndex('ask')
     const askRows =
       ask === null
         ? []
@@ -612,6 +649,7 @@ export function createRenderer(
                   }
                 : {}),
               height: Math.max(1, height - 8),
+              ...(askHover === undefined ? {} : { hoverIndex: askHover }),
             },
             theme,
           )
@@ -626,10 +664,20 @@ export function createRenderer(
     if (state.modal !== null) {
       body.push(theme.accent(`— ${state.modal.title} —`))
       const selectCount = state.modal.selectCount ?? 0
+      const modalHover = hoverIndex('modal')
       state.modal.lines.forEach((line, index) => {
         const selected = state.modal?.selected === index
+        const mapped = state.modal?.selectIndices?.[index] ?? index
         const start = body.length
-        body.push(paintModalLine(state.modal as NonNullable<typeof state.modal>, line, index, theme))
+        body.push(
+          paintModalLine(
+            state.modal as NonNullable<typeof state.modal>,
+            line,
+            index,
+            theme,
+            modalHover !== undefined && mapped === modalHover,
+          ),
+        )
         if (index < selectCount) {
           modalSelectSpans.push({
             index: state.modal?.selectIndices?.[index] ?? index,
@@ -654,7 +702,7 @@ export function createRenderer(
         }
 
         if (message.role === 'thinking') {
-          const focused = state.focusCard === index
+          const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools || state.expandedCards.includes(message.id)
           const cardPrefix = focused ? theme.accent('> ') : prefix
           const lines = message.text.split('\n').length
@@ -673,7 +721,7 @@ export function createRenderer(
         }
 
         if (message.role === 'tool') {
-          const focused = state.focusCard === index
+          const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools || state.expandedCards.includes(message.id)
           const cardPrefix = focused ? theme.accent('> ') : prefix
           const title = message.title ?? '工具'
@@ -750,7 +798,7 @@ export function createRenderer(
 
     if (scrolled) {
       const label = state.unread > 0 ? ` 回到底部 · ${state.unread} 条新内容 ` : ' 回到底部 '
-      lines.push(`  ${theme.reversed(label)}`)
+      lines.push(`  ${theme.reversed(hoverKey === 'bottom' ? theme.bold(label) : label)}`)
       bottomRow = lines.length
     }
 
@@ -762,6 +810,9 @@ export function createRenderer(
         })),
         index: state.completionIndex,
         height: suggestionLimit,
+        ...(hoverIndex('suggestion') === undefined
+          ? {}
+          : { hoverIndex: hoverIndex('suggestion') }),
       },
       theme,
     )
@@ -790,7 +841,8 @@ export function createRenderer(
 
     lines.push(shortcutLine(state, width))
 
-    return lines.slice(0, height)
+    const final = lines.slice(0, height)
+    return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
   }
 
   function renderFull(state: ViewState): void {
@@ -824,6 +876,38 @@ export function createRenderer(
     previousFrame = lines
   }
 
+  function hoverTarget(x: number, y: number): string | null {
+    if (mode !== 'fullscreen') return null
+
+    for (const hit of listHits) {
+      if (hit.row === y) return `${hit.area}:${hit.index}`
+    }
+
+    const column = x - 1
+    for (const hit of linkHits) {
+      if (hit.row === y && column >= hit.start && column < hit.end) return `link:${hit.url}`
+    }
+
+    for (const hit of cardHits) {
+      if (y >= hit.start && y <= hit.end) return `card:${hit.id}`
+    }
+
+    if (bottomRow > 0 && y === bottomRow) return 'bottom'
+
+    if (y === statusHits.row) {
+      if (column >= statusHits.mode.start && column < statusHits.mode.end) return 'mode'
+      if (
+        statusHits.model !== null &&
+        column >= statusHits.model.start &&
+        column < statusHits.model.end
+      ) {
+        return 'model'
+      }
+    }
+
+    return null
+  }
+
   return {
     render(state) {
       lastState = state
@@ -840,6 +924,7 @@ export function createRenderer(
           previousFrame = []
           frameWidth = 0
           frameHeight = 0
+          hoverKey = null
           mode = 'fullscreen'
         }
         renderFull(state)
@@ -853,6 +938,7 @@ export function createRenderer(
         }
         terminal.write(WRAP_ON)
         terminal.write(LEAVE_FULLSCREEN)
+        hoverKey = null
         mode = 'inline'
         reprintAll(state)
         return
@@ -907,6 +993,20 @@ export function createRenderer(
       }
     },
 
+    hover(x, y) {
+      if (mode !== 'fullscreen') return
+      const next = hoverTarget(x, y)
+      if (next === hoverKey) return
+      hoverKey = next
+      if (lastState !== null) renderFull(lastState)
+    },
+
+    clearHover() {
+      if (hoverKey === null) return
+      hoverKey = null
+      if (lastState !== null && mode === 'fullscreen') renderFull(lastState)
+    },
+
     hit(x, y) {
       if (mode !== 'fullscreen') return null
       if (bottomRow > 0 && y === bottomRow) return 'bottom'
@@ -954,6 +1054,7 @@ export function createRenderer(
     close() {
       if (mouseOn) terminal.write(MOUSE_OFF)
       if (mode === 'fullscreen') terminal.write(`${WRAP_ON}${LEAVE_FULLSCREEN}`)
+      hoverKey = null
       mode = null
     },
   }

@@ -3375,6 +3375,12 @@ function runInteractive(): void {
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
 
+    if (key.type === 'move') {
+      renderer.hover(key.x, key.y)
+      return
+    }
+    if (key.type !== 'mouse') renderer.clearHover()
+
     if (dangerApproval !== null) {
       if (key.type === 'escape') {
         finishDanger(false)

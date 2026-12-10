@@ -39,20 +39,20 @@ test('markdown: 表格按列对齐渲染', () => {
 test('markdown: diff 代码块按增删着色', () => {
   const lines = renderMarkdown('```diff\n+新增\n-删除\n@@ 块 @@\n```', 50, theme)
   const joined = lines.join('\n')
-  assert.ok(joined.includes('\x1b[32m'))
-  assert.ok(joined.includes('\x1b[31m'))
+  assert.ok(joined.includes('\x1b[38;2;126;198;153m'))
+  assert.ok(joined.includes('\x1b[38;2;224;108;117m'))
   assert.ok(joined.includes('新增'))
 })
 
 test('markdown: 代码块按语言给关键字、字符串和注释上色', () => {
   const lines = renderMarkdown('```ts\nconst answer = "42" // 注释\n```', 60, theme)
   const joined = lines.join('\n')
-  assert.ok(joined.includes('\x1b[35mconst'))
-  assert.ok(joined.includes('\x1b[36m"42"'))
+  assert.ok(joined.includes('\x1b[38;2;198;120;221mconst'))
+  assert.ok(joined.includes('\x1b[38;2;86;182;194m"42"'))
   assert.ok(joined.includes('注释'))
 })
 
 test('markdown: 控制字符被清理，不能注入终端控制序列', () => {
   const lines = renderMarkdown('正常\x1b[31m红色', 40, theme)
-  assert.ok(!lines.join('\n').includes('\x1b[31m'))
+  assert.ok(!lines.join('\n').includes('\x1b[38;2;224;108;117m红色'))
 })

@@ -24,6 +24,10 @@ test('鼠标松开不会当成点击', () => {
   assert.deepEqual(parseKeys('\x1b[<0;12;15m'), [])
 })
 
+test('SGR 鼠标移动解析为 hover 事件', () => {
+  assert.deepEqual(parseKeys('\x1b[<35;12;15M'), [{ type: 'move', x: 12, y: 15 }])
+})
+
 test('Ctrl 组合键解析为可绑定按键', () => {
   assert.deepEqual(parseKeys('\x14'), [{ type: 'ctrl', key: 't' }])
 })
