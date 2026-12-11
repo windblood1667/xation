@@ -172,6 +172,7 @@ function upsert(
   done: boolean,
   role: 'assistant' | 'thinking' = 'assistant',
 ): ViewState {
+  if (role === 'thinking' && text.length === 0) return state
   const index = state.messages.findIndex((message) => message.id === id)
 
   if (index === -1) {

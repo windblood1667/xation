@@ -486,7 +486,10 @@ async function turn(
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
-    if (chunk.type === 'thinking') onThinking(chunk.text ?? '')
+    if (chunk.type === 'thinking') {
+      const thinking = chunk.text ?? ''
+      if (thinking.length > 0) onThinking(thinking)
+    }
     if (chunk.type === 'tool') onTool(chunk.name ?? '工具', chunk.output ?? '')
     if (chunk.type === 'ask') {
       onAsk({

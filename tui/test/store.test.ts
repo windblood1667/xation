@@ -106,3 +106,15 @@ test('工具卡片之后的内容按时间顺序追加', () => {
     ['thinking', 'assistant', 'tool', 'thinking', 'assistant'],
   )
 })
+
+test('thinking: 空思考块不生成卡片', () => {
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'thinking.delta', id: 't-empty', text: '' })
+  assert.equal(state.messages.length, 0)
+
+  state = applyEvent(state, { type: 'thinking.delta', id: 't-empty', text: '想一下' })
+  assert.equal(state.messages.length, 1)
+
+  state = applyEvent(state, { type: 'thinking.delta', id: 't-empty', text: '' })
+  assert.equal(state.messages[0]?.text, '想一下')
+})

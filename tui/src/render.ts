@@ -829,7 +829,8 @@ export function createRenderer(
           const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools || state.expandedCards.includes(message.id)
           const cardPrefix = focused ? theme.accent('> ') : prefix
-          const lines = message.text.split('\n').length
+          const detail = message.text.length === 0 ? '（没有思考内容）' : message.text
+          const lines = message.text.length === 0 ? 0 : message.text.split('\n').length
           const start = body.length
           if (!expanded) {
             body.push(`${cardPrefix}${theme.dim(`思考 · ${lines} 行 · 点击或 Ctrl+E 展开`)}`)
@@ -837,7 +838,7 @@ export function createRenderer(
             return
           }
           body.push(`${cardPrefix}${theme.dim('思考 · 点击收起')}`)
-          for (const line of message.text.split('\n')) {
+          for (const line of detail.split('\n')) {
             body.push(`  ${theme.dim(truncate(line, Math.max(4, width - 2)))}`)
           }
           spans.push({ id: message.id, start, end: body.length })
