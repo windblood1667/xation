@@ -269,6 +269,7 @@ const runtime = await serve({
   name: 'channel-terminal',
   version: '0.0.1',
   provides: { channel: '1.0.0' },
+  optionalRequires: { 'usage-calendar': '^1.0.0' },
   requires: {
     'chat-loop': '^1.0.0',
     'chat-model': '^1.2.0',
@@ -292,6 +293,68 @@ settings = runtime.client('settings')
 diagnostics = runtime.client('diagnostics')
 model = runtime.client('chat-model')
 jobs = runtime.client('jobs')
+
+interface UsageCalendarCell {
+  readonly date: string
+  readonly row: number
+  readonly col: number
+}
+
+interface UsageCalendarPanel {
+  readonly title: string
+  readonly lines: readonly string[]
+  readonly hint: string
+  readonly cells: readonly UsageCalendarCell[]
+}
+
+interface UsageDetailPanel {
+  readonly title: string
+  readonly lines: readonly string[]
+  readonly hint: string
+}
+
+const usageCalendar = runtime.has('usage-calendar')
+  ? runtime.client('usage-calendar')
+  : null
+
+function usageLines(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  return value.every((line): line is string => typeof line === 'string') ? value : null
+}
+
+function asUsageCalendarPanel(value: unknown): UsageCalendarPanel | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const panel = value as Record<string, unknown>
+  const lines = usageLines(panel['lines'])
+  if (typeof panel['title'] !== 'string' || typeof panel['hint'] !== 'string' || lines === null) {
+    return null
+  }
+  if (!Array.isArray(panel['cells'])) return null
+  const cells: UsageCalendarCell[] = []
+  for (const raw of panel['cells']) {
+    if (raw === null || typeof raw !== 'object') return null
+    const cell = raw as Record<string, unknown>
+    if (
+      typeof cell['date'] !== 'string' ||
+      typeof cell['row'] !== 'number' ||
+      typeof cell['col'] !== 'number'
+    ) {
+      return null
+    }
+    cells.push({ date: cell['date'], row: cell['row'], col: cell['col'] })
+  }
+  return { title: panel['title'], lines, hint: panel['hint'], cells }
+}
+
+function asUsageDetailPanel(value: unknown): UsageDetailPanel | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const panel = value as Record<string, unknown>
+  const lines = usageLines(panel['lines'])
+  if (typeof panel['title'] !== 'string' || typeof panel['hint'] !== 'string' || lines === null) {
+    return null
+  }
+  return { title: panel['title'], lines, hint: panel['hint'] }
+}
 mode = String(await policy.call('getMode', {}))
 try {
   const listed = (await policy.call('modes', {})) as string[]
@@ -1038,6 +1101,9 @@ async function executeCommand(
       return `模型已设为 ${rest}`
     }
 
+    case '/usage':
+      return '用量日历只在交互界面可用；请在终端界面运行 /usage'
+
     case '/context': {
       let window = 0
       try {
@@ -1356,6 +1422,12 @@ function runInteractive(): void {
   let contextOpen = false
   let contextIndex = 0
   let contextTexts: string[] = []
+  let usageOpen = false
+  let usageYear = new Date().getFullYear()
+  let usageMonth = new Date().getMonth() + 1
+  let usageSelected = ''
+  let usageView: 'month' | 'day' = 'month'
+  let usageCells: readonly UsageCalendarCell[] = []
   let settingsTab = 0
   let sessionsOpen = false
   let sessionIndex = 0
@@ -2436,6 +2508,161 @@ function runInteractive(): void {
         void loadContext()
       },
     })
+  }
+
+  function setUsageModal(panel: UsageCalendarPanel): void {
+    usageCells = panel.cells
+    const selectedRow = panel.cells.find((cell) => cell.date === usageSelected)?.row ?? 0
+    set({
+      type: 'scroll',
+      scroll: Math.max(0, selectedRow - Math.max(1, tuiConfig.panelHeight) + 1),
+    })
+    set({
+      type: 'modal',
+      modal: {
+        title: panel.title,
+        lines: [...panel.lines, panel.hint],
+        pinned: 1,
+        reserve: 1,
+        cells: panel.cells.map((cell, index) => ({
+          index,
+          row: cell.row,
+          start: 2 + cell.col * 4,
+          end: 2 + cell.col * 4 + 3,
+        })),
+      },
+    })
+  }
+
+  async function loadUsageMonth(): Promise<void> {
+    if (usageCalendar === null) {
+      set({
+        type: 'system',
+        text: '没有安装用量日历插件；安装 usage-calendar 后可用 /usage',
+      })
+      return
+    }
+    try {
+      const raw = await usageCalendar.call('calendar', {
+        year: usageYear,
+        month: usageMonth,
+        selected: usageSelected,
+      })
+      const panel = asUsageCalendarPanel(raw)
+      if (panel === null) throw new Error('日历插件返回的形状不对')
+      setUsageModal(panel)
+      usageOpen = true
+    } catch (error) {
+      set({ type: 'system', text: `读取用量日历失败：${messageOf(error)}` })
+    }
+  }
+
+  async function openUsage(): Promise<void> {
+    if (usageCalendar === null) {
+      set({
+        type: 'system',
+        text: '没有安装用量日历插件；安装 usage-calendar 后可用 /usage',
+      })
+      return
+    }
+    panelScrollBefore = state.scroll
+    const now = new Date()
+    usageYear = now.getFullYear()
+    usageMonth = now.getMonth() + 1
+    usageSelected = `${usageYear}-${String(usageMonth).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    usageView = 'month'
+    set({ type: 'scroll', scroll: 0 })
+    await loadUsageMonth()
+  }
+
+  async function openUsageDay(date: string): Promise<void> {
+    if (usageCalendar === null) return
+    try {
+      const raw = await usageCalendar.call('details', { date })
+      const panel = asUsageDetailPanel(raw)
+      if (panel === null) throw new Error('明细插件返回的形状不对')
+      usageView = 'day'
+      usageSelected = date
+      set({
+        type: 'modal',
+        modal: {
+          title: panel.title,
+          lines: [...panel.lines, panel.hint],
+          pinned: 1,
+          reserve: 1,
+        },
+      })
+    } catch (error) {
+      set({ type: 'system', text: `读取用量明细失败：${messageOf(error)}` })
+    }
+  }
+
+  function moveUsageSelection(days: number): void {
+    const [yearPart, monthPart, dayPart] = usageSelected.split('-')
+    const year = Number(yearPart)
+    const month = Number(monthPart)
+    const day = Number(dayPart)
+    if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return
+    const next = new Date(year, month - 1, day)
+    next.setDate(next.getDate() + days)
+    if (next.getFullYear() !== usageYear || next.getMonth() + 1 !== usageMonth) return
+    usageSelected = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`
+    void loadUsageMonth()
+  }
+
+  function shiftUsageMonth(delta: number): void {
+    const next = new Date(usageYear, usageMonth - 1 + delta, 1)
+    usageYear = next.getFullYear()
+    usageMonth = next.getMonth() + 1
+    usageSelected = `${usageYear}-${String(usageMonth).padStart(2, '0')}-01`
+    void loadUsageMonth()
+  }
+
+  function closeUsage(): void {
+    usageOpen = false
+    set({ type: 'modal', modal: null })
+    set({ type: 'scroll', scroll: panelScrollBefore })
+  }
+
+  function handleUsageKey(key: Key): void {
+    if (usageView === 'day') {
+      if (key.type === 'escape') {
+        usageView = 'month'
+        void loadUsageMonth()
+      }
+      return
+    }
+    if (key.type === 'escape') {
+      closeUsage()
+      return
+    }
+    if (key.type === 'left') {
+      moveUsageSelection(-1)
+      return
+    }
+    if (key.type === 'right') {
+      moveUsageSelection(1)
+      return
+    }
+    if (key.type === 'up') {
+      moveUsageSelection(-7)
+      return
+    }
+    if (key.type === 'down') {
+      moveUsageSelection(7)
+      return
+    }
+    if (key.type === 'pageup' || (key.type === 'text' && key.text === '[')) {
+      shiftUsageMonth(-1)
+      return
+    }
+    if (key.type === 'pagedown' || (key.type === 'text' && key.text === ']')) {
+      shiftUsageMonth(1)
+      return
+    }
+    if (key.type === 'enter') {
+      void openUsageDay(usageSelected)
+    }
   }
 
   function selectPanelTab(index: number): boolean {
@@ -3913,6 +4140,11 @@ function runInteractive(): void {
       return
     }
 
+    if (text === '/usage') {
+      await openUsage()
+      return
+    }
+
     if (text === '/model') {
       await openProviderPicker()
       return
@@ -4469,6 +4701,13 @@ function runInteractive(): void {
           return
         }
       }
+      if (usageOpen && usageView === 'month') {
+        const cell = renderer.hitCell(key.x, key.y)
+        if (cell !== null && usageCells[cell] !== undefined) {
+          void openUsageDay(usageCells[cell].date)
+          return
+        }
+      }
       const listHit = renderer.hitList(key.x, key.y)
       if (listHit !== null) {
         handleListClick(listHit)
@@ -4493,6 +4732,11 @@ function runInteractive(): void {
       if (target === 'mode') void cycleMode()
       if (target === 'model') void openSettings()
       if (target === 'effort') void cycleEffort()
+      return
+    }
+
+    if (usageOpen) {
+      handleUsageKey(key)
       return
     }
 

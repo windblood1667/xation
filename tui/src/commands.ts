@@ -28,6 +28,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: '/transcript', description: '浏览完整转录' },
   { name: '/cost', description: '查看 token 与成本' },
   { name: '/context', description: '查看上下文占用' },
+  { name: '/usage', description: '按天查看 token 用量日历' },
   { name: '/copy', description: '复制最近一次回答' },
   { name: '/export', description: '导出当前会话' },
   { name: '/diff', description: '查看工作区改动' },
