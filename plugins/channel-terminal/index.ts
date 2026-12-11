@@ -57,6 +57,8 @@ import { loadRecap, saveRecap } from './recap.ts'
 import { requestRecap } from './recap-model.ts'
 import { filterPanelLines, panelKeyAction } from './panel-focus.ts'
 import type { PanelFocus } from './panel-focus.ts'
+import { buildContextReport } from './context-report.ts'
+import type { ContextReport } from './context-report.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
@@ -2391,15 +2393,10 @@ function runInteractive(): void {
       const filled =
         pct === null ? 0 : Math.max(0, Math.min(barWidth, Math.round((pct / 100) * barWidth)))
       const bar = `${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)}`
+      const report = await contextReport(window)
       contextTexts = [
-        [
-          `${bar} ${pct === null ? '未知' : `${pct}%`}`,
-          window > 0 ? `窗口：${window} tok` : '窗口：模型没有报告',
-          pct !== null && window > 0
-            ? `已用：约 ${Math.round((window * pct) / 100)} tok`
-            : '已用：最近没有用量数据',
-        ].join('\n'),
-        await contextReport(),
+        [bar, ...report.occupancy].join('\n'),
+        report.details.join('\n'),
       ]
       if (contextOpen) contextModal()
     } catch (error) {
@@ -3488,8 +3485,8 @@ function runInteractive(): void {
     }
   }
 
-  async function contextReport(): Promise<string> {
-    const window = await modelContextWindow()
+  async function contextReport(windowArg?: number): Promise<ContextReport> {
+    const window = windowArg ?? (await modelContextWindow())
     const counts: Record<string, number> = {
       user: 0,
       assistant: 0,
@@ -3500,15 +3497,37 @@ function runInteractive(): void {
     for (const message of state.messages) {
       counts[message.role] = (counts[message.role] ?? 0) + estimateTokens(message.text)
     }
-    const total = Object.values(counts).reduce((sum, value) => sum + value, 0)
-    const pct = state.contextPct
-    return [
-      `上下文占用：${pct === null ? '未知' : `${pct}%`}${window > 0 ? `（窗口 ${window} tok）` : ''}`,
-      `按消息估算：合计 ${total} tok`,
-      `  用户 ${counts['user'] ?? 0} · 助手 ${counts['assistant'] ?? 0} · 思考 ${counts['thinking'] ?? 0}`,
-      `  工具 ${counts['tool'] ?? 0} · 系统 ${counts['system'] ?? 0}`,
-      `会话累计：输入 ${sessionInput} tok · 输出 ${sessionOutput} tok`,
-    ].join('\n')
+
+    let stored: Record<string, string> = {}
+    let settingsWarning = false
+    try {
+      stored = (await settings.call('all', {})) as Record<string, string>
+    } catch {
+      settingsWarning = true
+    }
+
+    const rawPercent = Number(stored['autocompact.percent'] ?? '80')
+    const rawTokens = Number(stored['autocompact.tokens'] ?? '100000')
+    const mode = stored['autocompact.mode']
+    const report = buildContextReport({
+      pct: state.contextPct,
+      window,
+      sessionInput,
+      sessionOutput,
+      estimates: counts,
+      autocompact: {
+        mode: mode === 'tokens' ? 'tokens' : mode === 'off' ? 'off' : 'percent',
+        percent: Number.isFinite(rawPercent) ? rawPercent : 80,
+        tokens: Number.isFinite(rawTokens) ? rawTokens : 100000,
+      },
+    })
+
+    return settingsWarning
+      ? {
+          occupancy: [...report.occupancy, '读取自动压缩设置失败，按默认值显示'],
+          details: report.details,
+        }
+      : report
   }
 
   async function handleAutocompact(arg: string): Promise<void> {
