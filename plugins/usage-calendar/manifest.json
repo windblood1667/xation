@@ -1,0 +1,7 @@
+{
+  "name": "usage-calendar",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "usage-calendar": "1.0.0" },
+  "requires": { "events": "^1.0.0" }
+}
