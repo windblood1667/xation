@@ -655,7 +655,11 @@ export function createRenderer(
   }
 
   function frameLines(state: ViewState): string[] {
-    const width = terminal.columns
+    // 滚动条画在最右列；正文预留一列，避免覆盖该行最后一个字符。
+    const width = Math.max(
+      1,
+      terminal.columns - (layout.scrollbar === 'hidden' ? 0 : 1),
+    )
     const height = terminal.rows
     cardHits = []
     listHits = []

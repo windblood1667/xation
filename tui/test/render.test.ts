@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createRenderer } from '../src/render.ts'
@@ -1255,6 +1255,27 @@ test('panel: panelHeight 表示内容行数', () => {
   assert.ok(!visible.includes('row-4'))
 })
 
+test('panel: 6/8/12/16 都按内容行数生效', () => {
+  for (const panelHeight of [6, 8, 12, 16]) {
+    const terminal = fakeTerminal(80, 30)
+    const renderer = createRenderer(terminal, { color: false, layout: { panelHeight } })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, {
+      type: 'modal',
+      modal: {
+        title: '面板',
+        lines: Array.from({ length: 30 }, (_, index) => `row-${index}`),
+        pinned: 1,
+      },
+    })
+    renderer.render(state)
+
+    const visible = stripControl(terminal.output())
+    assert.ok(visible.includes(`row-${panelHeight - 1}`))
+    assert.ok(!visible.includes(`row-${panelHeight}`))
+  }
+})
+
 test('panel: 80×20 下弹窗不会挤掉输入框', () => {
   const terminal = fakeTerminal(80, 20)
   const renderer = createRenderer(terminal, { color: false, layout: { panelHeight: 8 } })
@@ -1363,6 +1384,35 @@ test('panel: 搜索聚焦时不显示内容标记', () => {
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('通用'))
   assert.ok(!visible.includes('▸'))
+})
+
+test('scrollbar: scrolling 模式在停止滚动 5 秒后消失', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  try {
+    const terminal = resizableTerminal(80, 18)
+    const renderer = createRenderer(terminal, {
+      color: false,
+      layout: { scrollbar: 'scrolling' },
+    })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, { type: 'user', text: '早先的消息' })
+    for (let index = 0; index < 20; index += 1) {
+      state = applyEvent(state, { type: 'system', text: `line-${index}` })
+    }
+    renderer.render(state)
+
+    state = applyEvent(state, { type: 'scroll', scroll: 3 })
+    terminal.reset()
+    renderer.render(state)
+    assert.ok(terminal.output().includes('█') || terminal.output().includes('│'))
+
+    terminal.reset()
+    mock.timers.tick(5_100)
+    assert.ok(!terminal.output().includes('█'))
+    assert.ok(!terminal.output().includes('│'))
+  } finally {
+    mock.timers.reset()
+  }
 })
 
 test('hints: 底部提示不再出现“可用鼠标”', () => {
