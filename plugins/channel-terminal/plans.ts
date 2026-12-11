@@ -14,7 +14,7 @@ export function planDirectory(): string {
 
 function planFile(name: string, directory: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
-    throw new Error(`计划名不合法：${name}。下一步：只用字母、数字、下划线、连字符`)
+    throw new Error(`计划名不合法：${name}；下一步只用字母、数字、下划线、连字符`)
   }
   return path.join(directory, `${name}.md`)
 }

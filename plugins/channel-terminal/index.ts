@@ -55,6 +55,8 @@ import { createTurnView } from './view.ts'
 import { initProjectMemory } from './init.ts'
 import { loadRecap, saveRecap } from './recap.ts'
 import { requestRecap } from './recap-model.ts'
+import { panelKeyAction } from './panel-focus.ts'
+import type { PanelFocus } from './panel-focus.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
@@ -154,7 +156,7 @@ function copyText(text: string): void {
     if (result.error === undefined && result.status === 0) return
     failures.push(result.error?.message ?? `${candidate.command} 退出码 ${result.status ?? '?'}`)
   }
-  throw new Error(`复制失败：${failures.join('；')}。下一步：检查系统剪贴板工具是否可用`)
+  throw new Error(`复制失败：${failures.join('；')}；下一步检查系统剪贴板工具是否可用`)
 }
 
 function storageLabel(storage: string): string {
@@ -465,7 +467,7 @@ async function switchWorkspace(target: string): Promise<WorkspaceSwitch> {
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
     return {
       ok: false,
-      message: `目录不存在：${resolved}。下一步：/cd 到一个已存在的目录`,
+      message: `目录不存在：${resolved}；/cd 到一个已存在的目录`,
     }
   }
 
@@ -650,7 +652,7 @@ async function executeCommand(
         `模型：${modelLabel}`,
         `工作区：${workspace}`,
         sessionLine,
-        `信任：${isTrusted(workspace) ? '已信任' : '未信任（下一步：/trust add）'}`,
+        `信任：${isTrusted(workspace) ? '已信任' : '未信任（/trust add）'}`,
       ]
 
       try {
@@ -697,10 +699,10 @@ async function executeCommand(
           }>
           const entry = mcpSource(sources)
           if (entry === undefined) {
-            return 'MCP 插件没有安装。下一步：安装 tool-mcp'
+            return 'MCP 插件没有安装；安装 tool-mcp'
           }
           const name = typeof entry.name === 'string' ? entry.name : ''
-          if (name.length === 0) return '找不到 MCP 工具来源。下一步：/mcp 查看状态'
+          if (name.length === 0) return '找不到 MCP 工具来源；/mcp 查看状态'
           const info = (await tools.call('reloadSource', { name })) as {
             warnings?: unknown
           }
@@ -720,7 +722,7 @@ async function executeCommand(
         }>
         const entry = mcpSource(sources)
         if (entry === undefined) {
-          return 'MCP 插件没有安装。下一步：安装 tool-mcp'
+          return 'MCP 插件没有安装；安装 tool-mcp'
         }
 
         const info = (entry.info ?? {}) as {
@@ -870,7 +872,7 @@ async function executeCommand(
         }
         const available = Array.isArray(info.available) ? info.available : []
         if (available.length === 0) {
-          return '没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree'
+          return '没有安装会话存储插件；安装 session-jsonl 或 session-tree'
         }
         return [
           `可用：${available.map(storageLabel).join('、')}`,
@@ -941,7 +943,7 @@ async function executeCommand(
         description?: unknown
       }>
       if (!Array.isArray(list) || list.length === 0) {
-        return `没有可用技能。下一步：把 SKILL.md 放到 ${path.join(xationHome(), 'skills')}`
+        return `没有可用技能；把 SKILL.md 放到 ${path.join(xationHome(), 'skills')}`
       }
       return [
         '技能：',
@@ -981,7 +983,7 @@ async function executeCommand(
 
     case '/copy': {
       const text = lastAnswer.trim()
-      if (text.length === 0) return '没有可复制的回答。下一步：先让模型回答一轮'
+      if (text.length === 0) return '没有可复制的回答；先让模型回答一轮'
       try {
         copyText(text)
         return `已复制最近一次回答（${text.length} 字）`
@@ -1014,7 +1016,7 @@ async function executeCommand(
         encoding: 'utf8',
       })
       if (status.error !== undefined) {
-        return `无法运行 git diff：${status.error.message}。下一步：确认这里是一个 git 工作区`
+        return `无法运行 git diff：${status.error.message}；确认这里是一个 git 工作区`
       }
       const stat = spawnSync('git', ['diff', '--stat'], {
         cwd: process.cwd(),
@@ -1026,7 +1028,7 @@ async function executeCommand(
 
     case '/model': {
       if (rest.length === 0) {
-        return `当前模型：${modelName}。下一步：/model <模型名>，或 /provider 选择提供商`
+        return `当前模型：${modelName}；/model <模型名>，或 /provider 选择提供商`
       }
       await settings.call('set', { key: 'model.model', value: rest })
       modelName = rest
@@ -1056,7 +1058,7 @@ async function executeCommand(
       const plans = listPlans()
 
       if (rest.length === 0 || action === 'list') {
-        if (plans.length === 0) return '还没有计划文件。下一步：/outline save <名字>'
+        if (plans.length === 0) return '还没有计划文件；/outline save <名字>'
         return plans
           .map((entry) => `${new Date(entry.at).toISOString()}  ${entry.name}`)
           .join('\n')
@@ -1072,7 +1074,7 @@ async function executeCommand(
         if (name.length === 0) return '用法：/outline save <名字> [内容]'
         const inline = remainder.slice(name.length).trim()
         const content = inline.length > 0 ? inline : lastAnswer
-        if (content.length === 0) return '还没有可保存的回答。下一步：先在正文里写内容'
+        if (content.length === 0) return '还没有可保存的回答；先在正文里写内容'
         savePlan(name, content)
         return `计划已保存：${name}`
       }
@@ -1082,7 +1084,7 @@ async function executeCommand(
         return deletePlan(remainder) ? `已删除计划：${remainder}` : `没有这个计划：${remainder}`
       }
 
-      return `未知计划操作：${action}。下一步：list / show / save / delete`
+      return `未知计划操作：${action}；list / show / save / delete`
     }
 
     case '/cost': {
@@ -1093,7 +1095,7 @@ async function executeCommand(
         `单价：输入 $${prices.inputPerMillion}/M · 输出 $${prices.outputPerMillion}/M`,
         configured
           ? `估算成本：${cost}`
-          : '还没有配置单价。下一步：设置 XATION_PRICE_INPUT / XATION_PRICE_OUTPUT，或写入 model.priceInput / model.priceOutput',
+          : '还没有配置单价；设置 XATION_PRICE_INPUT / XATION_PRICE_OUTPUT，或写入 model.priceInput / model.priceOutput',
       ].join('\n')
     }
 
@@ -1120,7 +1122,7 @@ async function executeCommand(
           await host.call('load', { name: result.name })
           return `已安装并热装载 ${result.name}`
         } catch (error) {
-          return `已安装 ${result.name}，但热装载失败：${messageOf(error)}。下一步：修复后执行 /market reload ${result.name}，或重启 xation`
+          return `已安装 ${result.name}，但热装载失败：${messageOf(error)}；修复后执行 /market reload ${result.name}，或重启 xation`
         }
       }
 
@@ -1134,7 +1136,7 @@ async function executeCommand(
             ? `已热重载 ${name}`
             : `已热重载 ${name}；${dependents.length} 个消费者会在下一次调用时自动重连`
         } catch (error) {
-          return `热重载 ${name} 失败：${messageOf(error)}。下一步：检查插件日志，或重启 xation`
+          return `热重载 ${name} 失败：${messageOf(error)}；检查插件日志，或重启 xation`
         }
       }
 
@@ -1145,7 +1147,7 @@ async function executeCommand(
         const name = stripped.replace(/\s--trust$/, '').trim()
         if (name.length === 0) return '用法：/market remove <名字> --trust [--force]'
         if (!trust) {
-          return '删除插件需要显式信任。下一步：在命令末尾加 --trust'
+          return '删除插件需要显式信任；在命令末尾加 --trust'
         }
 
         const dependents = await marketDependents(name)
@@ -1171,7 +1173,7 @@ async function executeCommand(
         } catch (error) {
           const message = messageOf(error)
           if (!message.includes('没有在运行')) {
-            return `卸载 ${name} 失败：${message}。下一步：先 /plugins 查看状态`
+            return `卸载 ${name} 失败：${message}；先 /plugins 查看状态`
           }
         }
 
@@ -1180,7 +1182,7 @@ async function executeCommand(
           : `没有找到已安装的 ${name}，但运行中的实例已经卸载`
       }
 
-      return `未知市场操作：${action}。下一步：list / install / reload / remove`
+      return `未知市场操作：${action}；list / install / reload / remove`
     }
 
     case '/job': {
@@ -1218,18 +1220,18 @@ async function executeCommand(
         return (await jobs.call('stop', { id: remainder })) ? `已停止 ${remainder}` : `${remainder} 已经结束`
       }
 
-      return `未知后台操作：${action}。下一步：list / start / logs / stop`
+      return `未知后台操作：${action}；list / start / logs / stop`
     }
 
     case '/trust': {
       if (rest.trim() === 'add') {
         if (isTrusted(process.cwd())) return `已信任：${process.cwd()}`
         trustDirectory(process.cwd())
-        return `已信任：${process.cwd()}。下一步：/cd . 让项目 MCP 配置重新加载`
+        return `已信任：${process.cwd()}；/cd . 让项目 MCP 配置重新加载`
       }
       return isTrusted(process.cwd())
         ? `已信任：${process.cwd()}\n${trustPath()}`
-        : `未信任：${process.cwd()}。下一步：/trust add 信任当前目录，或重启后在确认页选择“信任”`
+        : `未信任：${process.cwd()}；/trust add 信任当前目录，或重启后在确认页选择“信任”`
     }
 
     case '/transcript':
@@ -1330,13 +1332,16 @@ function runInteractive(): void {
   let modalClose = false
   let settingsOpen = false
   let settingsIndex = 0
-  let settingsFocus: 'tabs' | 'content' | 'search' = 'tabs'
+  let settingsFocus: PanelFocus = 'tabs'
+  let settingsFocusBeforeSearch: 'tabs' | 'content' = 'tabs'
   let settingsSearch = ''
   let settingsValues: Record<string, string> = {}
   let settingsSchema: SettingItem[] = []
   let settingsEdit: { readonly key: string; readonly input: InlineInput } | null = null
   let statusOpen = false
   let statusIndex = 0
+  let infoFocus: PanelFocus = 'tabs'
+  let panelScrollBefore = 0
   let statusTexts: string[] = []
   let pluginsOpen = false
   let pluginsIndex = 0
@@ -1893,16 +1898,14 @@ function runInteractive(): void {
     )
     const lines = [
       ...rows.map((row) => row.text),
-      '',
       editing !== null
         ? 'Enter 保存 · Esc 取消'
         : settingsFocus === 'tabs'
-          ? '←→ 切标签 · ↓ 进列表 · / 搜索 · Esc 关闭'
+          ? '←→ 标签 · ↓ 搜索 · Enter 列表 · Esc 关闭'
           : settingsFocus === 'search'
-            ? '输入筛选 · Enter 进列表 · Esc 退出搜索'
-            : '↑↓ 选择 · ←→ 改值 · Enter 编辑 · Shift+Tab 标签 · / 搜索 · Esc 关闭',
+            ? '输入筛选 · ↑ 标签 · ↓ 列表 · Esc 返回'
+            : '↑↓ 选择 · ←→ 改值 · Enter 编辑 · ↑ 搜索 · Esc 关闭',
     ]
-    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
       modal: {
@@ -1911,10 +1914,13 @@ function runInteractive(): void {
         selectCount: items.length,
         tabs: settingsTabs(),
         tabIndex: settingsTab,
-        tabFocus: settingsFocus === 'tabs' ? 'tabs' : 'content',
+        tabFocus: settingsFocus,
         search: settingsSearch,
         searchActive: settingsFocus === 'search',
         searchPlaceholder: '搜索设置',
+        pinned: 3,
+        reserve: 1,
+        ensureVisible: settingsIndex,
       },
     })
     settingsOpen = true
@@ -1995,31 +2001,85 @@ function runInteractive(): void {
     set({ type: 'modal', modal: null })
   }
 
+  function infoHint(): string {
+    return infoFocus === 'tabs'
+      ? '←→ 切标签 · ↓ 进内容 · Esc 关闭'
+      : '↑↓ 滚动 · ↑ 回标签 · Enter 刷新 · Esc 关闭'
+  }
+
+  function infoMaxScroll(text: string | undefined): number {
+    const lines = (text ?? '').split('\n').length
+    return Math.max(0, lines - Math.max(1, tuiConfig.panelHeight))
+  }
+
+  function handleInfoPanelKey(
+    key: Key,
+    binding: {
+      readonly count: number
+      readonly index: () => number
+      readonly setIndex: (index: number) => void
+      readonly maxScroll: () => number
+      readonly render: () => void
+      readonly close: () => void
+      readonly refresh: () => void
+    },
+  ): void {
+    const action = panelKeyAction(
+      {
+        focus: infoFocus,
+        index: binding.index(),
+        count: binding.count,
+        scroll: state.scroll,
+        maxScroll: binding.maxScroll(),
+      },
+      key,
+    )
+
+    switch (action.type) {
+      case 'close':
+        binding.close()
+        return
+      case 'focus':
+        infoFocus = action.focus
+        if (action.focus === 'tabs') set({ type: 'scroll', scroll: 0 })
+        binding.render()
+        return
+      case 'index':
+        binding.setIndex(action.index)
+        set({ type: 'scroll', scroll: 0 })
+        binding.render()
+        return
+      case 'scroll':
+        set({ type: 'scroll', scroll: action.scroll })
+        return
+      case 'refresh':
+        binding.refresh()
+        return
+      case 'none':
+        return
+    }
+  }
+
   function statusModal(): void {
     const tabs = ['概览', '版本']
     statusIndex = clampSelect(statusIndex, tabs.length)
     const detail = statusTexts[statusIndex] ?? '没有内容'
-    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
-    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
       modal: {
         title: '状态',
-        lines,
+        lines: [...detail.split('\n'), infoHint()],
         tabs,
         tabIndex: statusIndex,
+        tabFocus: infoFocus,
+        pinned: 2,
+        reserve: 1,
       },
     })
     statusOpen = true
   }
 
-  async function openStatus(startIndex = 0): Promise<void> {
-    statusOpen = true
-    statusIndex = startIndex
-    statusTexts = []
-    set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: '状态', lines: ['读取状态…'] } })
-
+  async function loadStatus(): Promise<void> {
     try {
       const [overview, version] = await Promise.all([
         executeCommand('/status', async () => true),
@@ -2033,45 +2093,57 @@ function runInteractive(): void {
     }
   }
 
+  async function openStatus(startIndex = 0): Promise<void> {
+    panelScrollBefore = state.scroll
+    statusOpen = true
+    statusIndex = startIndex
+    infoFocus = 'tabs'
+    statusTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: '状态', lines: ['读取状态…'] } })
+    await loadStatus()
+  }
+
   function handleStatusKey(key: Key): void {
-    if (key.type === 'escape') {
-      statusOpen = false
-      set({ type: 'modal', modal: null })
-      return
-    }
-    if (key.type === 'up' || key.type === 'left') {
-      statusIndex = (statusIndex + 1) % 2
-      statusModal()
-      return
-    }
-    if (key.type === 'down' || key.type === 'right') {
-      statusIndex = (statusIndex + 1) % 2
-      statusModal()
-      return
-    }
-    if (key.type === 'enter') void openStatus(statusIndex)
+    handleInfoPanelKey(key, {
+      count: 2,
+      index: () => statusIndex,
+      setIndex: (index) => {
+        statusIndex = index
+      },
+      maxScroll: () => infoMaxScroll(statusTexts[statusIndex]),
+      render: statusModal,
+      close: () => {
+        statusOpen = false
+        set({ type: 'modal', modal: null })
+        set({ type: 'scroll', scroll: panelScrollBefore })
+      },
+      refresh: () => {
+        void loadStatus()
+      },
+    })
   }
 
   function pluginsModal(): void {
     const tabs = ['已安装', '运行', '错误']
     pluginsIndex = clampSelect(pluginsIndex, tabs.length)
     const detail = pluginsTexts[pluginsIndex] ?? '没有内容'
-    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
-    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
-      modal: { title: '插件', lines, tabs, tabIndex: pluginsIndex },
+      modal: {
+        title: '插件',
+        lines: [...detail.split('\n'), infoHint()],
+        tabs,
+        tabIndex: pluginsIndex,
+        tabFocus: infoFocus,
+        pinned: 2,
+        reserve: 1,
+      },
     })
     pluginsOpen = true
   }
 
-  async function openPlugins(): Promise<void> {
-    pluginsOpen = true
-    pluginsIndex = 0
-    pluginsTexts = []
-    set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: '插件', lines: ['读取插件…'] } })
-
+  async function loadPlugins(): Promise<void> {
     try {
       const installed = listInstalled()
       const status = await pluginStatus()
@@ -2098,47 +2170,63 @@ function runInteractive(): void {
     }
   }
 
+  async function openPlugins(): Promise<void> {
+    panelScrollBefore = state.scroll
+    pluginsOpen = true
+    pluginsIndex = 0
+    infoFocus = 'tabs'
+    pluginsTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: '插件', lines: ['读取插件…'] } })
+    await loadPlugins()
+  }
+
   function handlePluginsKey(key: Key): void {
-    if (key.type === 'escape') {
-      pluginsOpen = false
-      set({ type: 'modal', modal: null })
-      return
-    }
-    if (key.type === 'up' || key.type === 'left' || key.type === 'down' || key.type === 'right') {
-      const step = key.type === 'up' || key.type === 'left' ? 3 : 1
-      pluginsIndex = (pluginsIndex + step) % 3
-      pluginsModal()
-      return
-    }
-    if (key.type === 'enter') void openPlugins()
+    handleInfoPanelKey(key, {
+      count: 3,
+      index: () => pluginsIndex,
+      setIndex: (index) => {
+        pluginsIndex = index
+      },
+      maxScroll: () => infoMaxScroll(pluginsTexts[pluginsIndex]),
+      render: pluginsModal,
+      close: () => {
+        pluginsOpen = false
+        set({ type: 'modal', modal: null })
+        set({ type: 'scroll', scroll: panelScrollBefore })
+      },
+      refresh: () => {
+        void loadPlugins()
+      },
+    })
   }
 
   function mcpModal(): void {
     const tabs = ['服务器', '工具', '配置', '警告']
     mcpIndex = clampSelect(mcpIndex, tabs.length)
     const detail = mcpTexts[mcpIndex] ?? '没有内容'
-    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
-    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
-      modal: { title: 'MCP', lines, tabs, tabIndex: mcpIndex },
+      modal: {
+        title: 'MCP',
+        lines: [...detail.split('\n'), infoHint()],
+        tabs,
+        tabIndex: mcpIndex,
+        tabFocus: infoFocus,
+        pinned: 2,
+        reserve: 1,
+      },
     })
     mcpOpen = true
   }
 
-  async function openMcp(): Promise<void> {
-    mcpOpen = true
-    mcpIndex = 0
-    mcpTexts = []
-    set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: 'MCP', lines: ['读取 MCP…'] } })
-
+  async function loadMcp(): Promise<void> {
     try {
       const sources = (await tools.call('sources', {})) as unknown
       const entry = mcpSource(sources)
       if (entry === undefined) {
         mcpTexts = [
-          'MCP 插件没有安装。下一步：安装 tool-mcp',
+          'MCP 插件没有安装；安装 tool-mcp',
           '没有 MCP 工具',
           '没有配置文件',
           '没有警告',
@@ -2178,46 +2266,63 @@ function runInteractive(): void {
     }
   }
 
+  async function openMcp(): Promise<void> {
+    panelScrollBefore = state.scroll
+    mcpOpen = true
+    mcpIndex = 0
+    infoFocus = 'tabs'
+    mcpTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: 'MCP', lines: ['读取 MCP…'] } })
+    await loadMcp()
+  }
+
   function handleMcpKey(key: Key): void {
-    if (key.type === 'escape') {
-      mcpOpen = false
-      set({ type: 'modal', modal: null })
-      return
-    }
-    if (key.type === 'up' || key.type === 'left' || key.type === 'down' || key.type === 'right') {
-      const step = key.type === 'up' || key.type === 'left' ? 3 : 1
-      mcpIndex = (mcpIndex + step) % 4
-      mcpModal()
-      return
-    }
-    if (key.type === 'enter') void openMcp()
+    handleInfoPanelKey(key, {
+      count: 4,
+      index: () => mcpIndex,
+      setIndex: (index) => {
+        mcpIndex = index
+      },
+      maxScroll: () => infoMaxScroll(mcpTexts[mcpIndex]),
+      render: mcpModal,
+      close: () => {
+        mcpOpen = false
+        set({ type: 'modal', modal: null })
+        set({ type: 'scroll', scroll: panelScrollBefore })
+      },
+      refresh: () => {
+        void loadMcp()
+      },
+    })
   }
 
   function contextModal(): void {
     const tabs = ['占用', '明细']
     contextIndex = clampSelect(contextIndex, tabs.length)
     const detail = contextTexts[contextIndex] ?? '没有内容'
-    const lines = [...detail.split('\n'), '', '←→/↑↓ 切换 · Enter 刷新 · Esc 关闭 · 可用鼠标']
-    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
-      modal: { title: '上下文', lines, tabs, tabIndex: contextIndex },
+      modal: {
+        title: '上下文',
+        lines: [...detail.split('\n'), infoHint()],
+        tabs,
+        tabIndex: contextIndex,
+        tabFocus: infoFocus,
+        pinned: 2,
+        reserve: 1,
+      },
     })
     contextOpen = true
   }
 
-  async function openContext(): Promise<void> {
-    contextOpen = true
-    contextIndex = 0
-    contextTexts = []
-    set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: '上下文', lines: ['读取上下文…'] } })
-
+  async function loadContext(): Promise<void> {
     try {
       const window = await modelContextWindow()
       const pct = state.contextPct
       const barWidth = 36
-      const filled = pct === null ? 0 : Math.max(0, Math.min(barWidth, Math.round((pct / 100) * barWidth)))
+      const filled =
+        pct === null ? 0 : Math.max(0, Math.min(barWidth, Math.round((pct / 100) * barWidth)))
       const bar = `${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)}`
       contextTexts = [
         [
@@ -2236,39 +2341,63 @@ function runInteractive(): void {
     }
   }
 
+  async function openContext(): Promise<void> {
+    panelScrollBefore = state.scroll
+    contextOpen = true
+    contextIndex = 0
+    infoFocus = 'tabs'
+    contextTexts = []
+    set({ type: 'scroll', scroll: 0 })
+    set({ type: 'modal', modal: { title: '上下文', lines: ['读取上下文…'] } })
+    await loadContext()
+  }
+
   function handleContextKey(key: Key): void {
-    if (key.type === 'escape') {
-      contextOpen = false
-      set({ type: 'modal', modal: null })
-      return
-    }
-    if (key.type === 'up' || key.type === 'left' || key.type === 'down' || key.type === 'right') {
-      const step = key.type === 'up' || key.type === 'left' ? 1 : 1
-      contextIndex = (contextIndex + step) % 2
-      contextModal()
-      return
-    }
-    if (key.type === 'enter') void openContext()
+    handleInfoPanelKey(key, {
+      count: 2,
+      index: () => contextIndex,
+      setIndex: (index) => {
+        contextIndex = index
+      },
+      maxScroll: () => infoMaxScroll(contextTexts[contextIndex]),
+      render: contextModal,
+      close: () => {
+        contextOpen = false
+        set({ type: 'modal', modal: null })
+        set({ type: 'scroll', scroll: panelScrollBefore })
+      },
+      refresh: () => {
+        void loadContext()
+      },
+    })
   }
 
   function selectPanelTab(index: number): boolean {
     if (statusOpen) {
       statusIndex = clampSelect(index, 2)
+      infoFocus = 'tabs'
+      set({ type: 'scroll', scroll: 0 })
       statusModal()
       return true
     }
     if (pluginsOpen) {
       pluginsIndex = clampSelect(index, 3)
+      infoFocus = 'tabs'
+      set({ type: 'scroll', scroll: 0 })
       pluginsModal()
       return true
     }
     if (mcpOpen) {
       mcpIndex = clampSelect(index, 4)
+      infoFocus = 'tabs'
+      set({ type: 'scroll', scroll: 0 })
       mcpModal()
       return true
     }
     if (contextOpen) {
       contextIndex = clampSelect(index, 2)
+      infoFocus = 'tabs'
+      set({ type: 'scroll', scroll: 0 })
       contextModal()
       return true
     }
@@ -2309,7 +2438,6 @@ function runInteractive(): void {
   }
 
   function sessionsModal(): void {
-    const limit = Math.max(1, (process.stdout.rows ?? 24) - 8)
     const theme = createTheme(colorEnabled(), colors())
     const query = sessionSearch.trim().toLowerCase()
     sessionVisible =
@@ -2321,18 +2449,16 @@ function runInteractive(): void {
       {
         options: sessionVisible.map((summary) => ({ label: sessionLabel(summary) })),
         index: sessionIndex,
-        height: limit,
+        showSelection: !sessionSearchActive,
       },
       theme,
     )
     const lines = [
       ...rows.map((row) => row.text),
-      '',
       sessionSearchActive
-        ? '输入筛选 · Enter 进列表 · Esc 退出搜索'
+        ? '输入筛选 · ↓ 列表 · Esc 返回'
         : '↑↓ 选择 · Enter 恢复 · / 搜索 · Esc 关闭',
     ]
-    set({ type: 'scroll', scroll: 0 })
     set({
       type: 'modal',
       modal: {
@@ -2343,6 +2469,9 @@ function runInteractive(): void {
         search: sessionSearch,
         searchActive: sessionSearchActive,
         searchPlaceholder: '搜索会话',
+        pinned: 2,
+        reserve: 1,
+        ensureVisible: sessionIndex,
       },
     })
     sessionsOpen = true
@@ -2469,13 +2598,12 @@ function runInteractive(): void {
   function handleSessionsKey(key: Key): void {
     if (sessionSearchActive) {
       if (key.type === 'escape') {
-        sessionSearch = ''
+        sessionSearchActive = false
+      } else if (key.type === 'down' || key.type === 'enter') {
         sessionSearchActive = false
       } else if (key.type === 'backspace') {
         sessionSearch = sessionSearch.slice(0, -1)
         sessionIndex = 0
-      } else if (key.type === 'enter') {
-        sessionSearchActive = false
       } else if (key.type === 'text') {
         sessionSearch += key.text
         sessionIndex = 0
@@ -2492,6 +2620,11 @@ function runInteractive(): void {
       return
     }
     if (key.type === 'text' && key.text === '/') {
+      sessionSearchActive = true
+      sessionsModal()
+      return
+    }
+    if (key.type === 'up' && sessionIndex === 0) {
       sessionSearchActive = true
       sessionsModal()
       return
@@ -2519,15 +2652,17 @@ function runInteractive(): void {
       },
       theme,
     )
-    const lines = [
-      ...rows.map((row) => row.text),
-      '',
-      '↑↓ 选择 · Enter 继续 · Esc 关闭 · 可用鼠标',
-    ]
-    set({ type: 'scroll', scroll: 0 })
+    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 继续 · Esc 关闭']
     set({
       type: 'modal',
-      modal: { title: '回退到', lines, selectCount: rewindChoices.length },
+      modal: {
+        title: '回退到',
+        lines,
+        selectCount: rewindChoices.length,
+        pinned: 1,
+        reserve: 1,
+        ensureVisible: rewindIndex,
+      },
     })
     rewindOpen = true
   }
@@ -2578,15 +2713,17 @@ function runInteractive(): void {
       },
       theme,
     )
-    const lines = [
-      ...rows.map((row) => row.text),
-      '',
-      '↑↓ 选择 · Enter 执行 · Esc 返回 · 可用鼠标',
-    ]
-    set({ type: 'scroll', scroll: 0 })
+    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 执行 · Esc 返回']
     set({
       type: 'modal',
-      modal: { title: '回退方式', lines, selectCount: REWIND_ACTIONS.length },
+      modal: {
+        title: '回退方式',
+        lines,
+        selectCount: REWIND_ACTIONS.length,
+        pinned: 1,
+        reserve: 1,
+        ensureVisible: rewindActionIndex,
+      },
     })
   }
 
@@ -2757,18 +2894,16 @@ function runInteractive(): void {
       },
       theme,
     )
-    const lines = [
-      ...rows.map((row) => row.text),
-      '',
-      '↑↓ 选择 · Enter 确认 · Esc 取消 · 可用鼠标',
-    ]
-    set({ type: 'scroll', scroll: 0 })
+    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 确认 · Esc 取消']
     set({
       type: 'modal',
       modal: {
         title: storageAction?.type === 'convert' ? '转换到' : '新会话存储',
         lines,
         selectCount: storageChoices.length,
+        pinned: 1,
+        reserve: 1,
+        ensureVisible: storageIndex,
       },
     })
     storageOpen = true
@@ -2784,7 +2919,7 @@ function runInteractive(): void {
       if (available.length === 0) {
         set({
           type: 'system',
-          text: '没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree',
+          text: '没有安装会话存储插件；安装 session-jsonl 或 session-tree',
         })
         return
       }
@@ -2859,7 +2994,7 @@ function runInteractive(): void {
       if (available.length === 0) {
         set({
           type: 'system',
-          text: '没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree',
+          text: '没有安装会话存储插件；安装 session-jsonl 或 session-tree',
         })
         return
       }
@@ -2909,15 +3044,17 @@ function runInteractive(): void {
       },
       theme,
     )
-    const lines = [
-      ...rows.map((row) => row.text),
-      '',
-      '↑↓ 选择 · Enter 选择 · Esc 关闭 · 可用鼠标',
-    ]
-    set({ type: 'scroll', scroll: 0 })
+    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 选择 · Esc 关闭']
     set({
       type: 'modal',
-      modal: { title: '提供商', lines, selectCount: providerPresets.length },
+      modal: {
+        title: '提供商',
+        lines,
+        selectCount: providerPresets.length,
+        pinned: 1,
+        reserve: 1,
+        ensureVisible: providerIndex,
+      },
     })
     providerOpen = true
   }
@@ -2949,7 +3086,7 @@ function runInteractive(): void {
       set({ type: 'effort', effort })
       set({
         type: 'system',
-        text: `已选择提供商 ${preset.label}。下一步：/connect 设置密钥并测试连接`,
+        text: `已选择提供商 ${preset.label}；/connect 设置密钥`,
       })
     } catch (error) {
       set({ type: 'system', text: `保存提供商失败：${messageOf(error)}` })
@@ -3120,13 +3257,14 @@ function runInteractive(): void {
 
     if (settingsFocus === 'search') {
       if (key.type === 'escape') {
-        settingsSearch = ''
+        settingsFocus = settingsFocusBeforeSearch
+      } else if (key.type === 'up') {
         settingsFocus = 'tabs'
+      } else if (key.type === 'down' || key.type === 'enter') {
+        settingsFocus = 'content'
       } else if (key.type === 'backspace') {
         settingsSearch = settingsSearch.slice(0, -1)
         settingsIndex = 0
-      } else if (key.type === 'enter') {
-        settingsFocus = 'content'
       } else if (key.type === 'text') {
         settingsSearch += key.text
         settingsIndex = 0
@@ -3140,19 +3278,26 @@ function runInteractive(): void {
     const tabCount = settingsTabs().length
     if (settingsFocus === 'tabs') {
       if (key.type === 'text' && key.text === '/') {
+        settingsFocusBeforeSearch = 'tabs'
         settingsFocus = 'search'
         settingsModal()
         return
       }
-      if (key.type === 'left' || key.type === 'up') {
+      if (key.type === 'left') {
         settingsTab = (settingsTab + tabCount - 1) % tabCount
         settingsIndex = 0
         settingsModal()
         return
       }
-      if (key.type === 'right' || key.type === 'down') {
+      if (key.type === 'right') {
         settingsTab = (settingsTab + 1) % tabCount
         settingsIndex = 0
+        settingsModal()
+        return
+      }
+      if (key.type === 'down') {
+        settingsFocusBeforeSearch = 'tabs'
+        settingsFocus = 'search'
         settingsModal()
         return
       }
@@ -3170,6 +3315,7 @@ function runInteractive(): void {
     }
 
     if (key.type === 'text' && key.text === '/') {
+      settingsFocusBeforeSearch = 'content'
       settingsFocus = 'search'
       settingsModal()
       return
@@ -3177,6 +3323,12 @@ function runInteractive(): void {
 
     const items = settingsVisibleItems()
     if (key.type === 'up') {
+      if (settingsIndex === 0) {
+        settingsFocusBeforeSearch = 'content'
+        settingsFocus = 'search'
+        settingsModal()
+        return
+      }
       settingsIndex = clampSelect(settingsIndex - 1, items.length)
       settingsModal()
       return
@@ -3303,7 +3455,7 @@ function runInteractive(): void {
           text:
             window > 0
               ? `自动压缩：上下文 ${percent}%（窗口 ${window}，约 ${Math.floor((window * percent) / 100)} token；优先真实用量，缺失时按消息估算）`
-              : `自动压缩：上下文 ${percent}%，但当前模型没有报告窗口，百分比不会生效。下一步：/autocompact <token> 或 /doctor`,
+              : `自动压缩：上下文 ${percent}%，但当前模型没有报告窗口，百分比不会生效；/autocompact <token> 或 /doctor`,
         })
       } else if (mode === 'tokens') {
         set({
@@ -3334,7 +3486,7 @@ function runInteractive(): void {
       if (window <= 0) {
         set({
           type: 'system',
-          text: '当前模型没有报告上下文窗口，百分比阈值不会生效。下一步：/autocompact <token>，或换一个报告窗口的模型插件',
+          text: '当前模型没有报告上下文窗口，百分比阈值不会生效；/autocompact <token>，或换一个报告窗口的模型插件',
         })
         return
       }
@@ -3386,18 +3538,18 @@ function runInteractive(): void {
     if (baseUrl.length > 0 && modelName.length > 0 && apiKey.length > 0) {
       lines.push(`✓ 模型：${modelName} @ ${baseUrl}`)
     } else {
-      lines.push('✗ 模型未配置完整。下一步：/provider 或 /connect')
+      lines.push('✗ 模型未配置完整；/provider 或 /connect')
     }
     lines.push(
       stored['model.verified'] === 'true'
         ? '✓ 模型连接已验证'
-        : '· 模型连接尚未验证。下一步：/connect',
+        : '· 模型连接尚未验证；/connect',
     )
 
     lines.push(
       isTrusted(process.cwd())
         ? '✓ 当前目录已信任'
-        : '✗ 当前目录未信任。下一步：重启并确认信任',
+        : '✗ 当前目录未信任；重启并确认信任',
     )
 
     const home = xationHome()
@@ -3418,7 +3570,7 @@ function runInteractive(): void {
       lines.push(
         recapBase.length > 0 && recapModel.length > 0
           ? `✓ 回顾模型：${recapModel} @ ${recapBase}`
-          : '✗ 回顾模型：endpoint 未配置完整。下一步：/settings',
+          : '✗ 回顾模型：endpoint 未配置完整；/settings',
       )
     } else {
       lines.push('✓ 回顾模型：当前模型')
@@ -3435,7 +3587,7 @@ function runInteractive(): void {
       lines.push(
         window > 0
           ? `✓ 自动压缩：上下文 ${percent}%（窗口 ${window}）`
-          : `✗ 自动压缩：百分比模式，但当前模型没有报告窗口。下一步：/autocompact <token>`,
+          : `✗ 自动压缩：百分比模式，但当前模型没有报告窗口；/autocompact <token>`,
       )
     }
 
@@ -3481,7 +3633,7 @@ function runInteractive(): void {
         return
       }
 
-      set({ type: 'system', text: `未知视图：${arg}。下一步：/tui fullscreen 或 /tui classic` })
+      set({ type: 'system', text: `未知视图：${arg}；/tui fullscreen 或 /tui classic` })
       return
     }
 
@@ -3644,7 +3796,7 @@ function runInteractive(): void {
           (entry) => entry.id === arg || entry.label === arg,
         )
         if (preset === undefined) {
-          set({ type: 'system', text: `没有这个提供商：${arg}。下一步：/provider 查看列表` })
+          set({ type: 'system', text: `没有这个提供商：${arg}；/provider 查看列表` })
           return
         }
         if (preset.id === 'custom' || preset.baseUrl.length === 0) {
@@ -3722,7 +3874,7 @@ function runInteractive(): void {
         return
       }
       if (!isEffortLevel(arg)) {
-        set({ type: 'system', text: `未知 effort：${arg}。下一步：/effort off|${EFFORT_LEVELS.join('|')}` })
+        set({ type: 'system', text: `未知 effort：${arg}；/effort off|${EFFORT_LEVELS.join('|')}` })
         return
       }
       if (!effortLevels.includes(arg)) {
@@ -4038,7 +4190,6 @@ function runInteractive(): void {
     const remaining = Math.max(0, 3 - dangerApproval.presses)
     const lines = [
       ...dangerApproval.lines,
-      '',
       `再按 ${remaining} 次 Enter 确认 ${dangerApproval.action} · Esc 取消`,
     ]
     set({
@@ -4048,6 +4199,8 @@ function runInteractive(): void {
         lines,
         selected: index,
         dangerLines: [index],
+        pinned: 1,
+        reserve: 1,
       },
     })
   }
@@ -4660,7 +4813,7 @@ async function runPipe(): Promise<void> {
           process.stdout.write(`${field.label}：`)
           const answer = await nextText()
           if (answer === null) {
-            process.stderr.write('配置没填完。下一步：重新运行并按提示依次输入\n')
+            process.stderr.write('配置没填完；重新运行并按提示依次输入\n')
             runtime.close()
             process.exit(1)
           }

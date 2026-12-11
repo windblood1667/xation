@@ -324,7 +324,7 @@ export function saveTuiConfig(
 
   const merged = { ...raw, ...patch }
   const { config, warning } = parseTuiConfig(merged)
-  if (warning !== null) throw new Error(`${warning}。下一步：改回合法取值，或删掉 tui.json 用默认配置`)
+  if (warning !== null) throw new Error(`${warning}；下一步改回合法取值，或删掉 tui.json 用默认配置`)
 
   writeFileSync(
     file,

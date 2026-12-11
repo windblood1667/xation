@@ -1200,3 +1200,186 @@ test('ask: 选项后带可输入行，并返回点击热区', () => {
   }
   assert.deepEqual(hits, [0, 1, 2])
 })
+
+test('panel: 内容区滚动时标题、标签、搜索和提示固定', () => {
+  const terminal = fakeTerminal(80, 24)
+  const renderer = createRenderer(terminal, { color: false, layout: { panelHeight: 4 } })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: [
+        ...Array.from({ length: 20 }, (_, index) => `row-${index}`),
+        '↑↓ 选择 · Esc 关闭',
+      ],
+      tabs: ['通用', '插件'],
+      tabIndex: 0,
+      tabFocus: 'content',
+      search: '',
+      searchPlaceholder: '搜索',
+      pinned: 3,
+      reserve: 1,
+      selectCount: 20,
+      ensureVisible: 15,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('— 设置 —'))
+  assert.ok(visible.includes('通用'))
+  assert.ok(visible.includes('搜索'))
+  assert.ok(visible.includes('↑↓ 选择 · Esc 关闭'))
+  assert.ok(visible.includes('row-15'))
+  assert.ok(!visible.includes('row-0'))
+})
+
+test('panel: panelHeight 表示内容行数', () => {
+  const terminal = fakeTerminal(80, 24)
+  const renderer = createRenderer(terminal, { color: false, layout: { panelHeight: 4 } })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '面板',
+      lines: Array.from({ length: 20 }, (_, index) => `row-${index}`),
+      pinned: 1,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('row-0'))
+  assert.ok(visible.includes('row-3'))
+  assert.ok(!visible.includes('row-4'))
+})
+
+test('panel: 80×20 下弹窗不会挤掉输入框', () => {
+  const terminal = fakeTerminal(80, 20)
+  const renderer = createRenderer(terminal, { color: false, layout: { panelHeight: 8 } })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '消息' })
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: Array.from({ length: 20 }, (_, index) => `row-${index}`),
+      tabs: ['通用'],
+      tabFocus: 'content',
+      search: '',
+      searchPlaceholder: '搜索',
+      pinned: 3,
+      reserve: 1,
+      selectCount: 20,
+      ensureVisible: 10,
+    },
+  })
+  renderer.render(state)
+  assert.ok(stripControl(terminal.output()).includes('╭'))
+})
+
+test('panel: 内容聚焦时标题显示 ▸，标签聚焦时不显示', () => {
+  const content = fakeTerminal(80, 18)
+  const contentRenderer = createRenderer(content, { color: false })
+  let contentState = initialState('fullscreen')
+  contentState = applyEvent(contentState, {
+    type: 'modal',
+    modal: {
+      title: '状态',
+      lines: ['内容'],
+      tabs: ['概览', '版本'],
+      tabIndex: 0,
+      tabFocus: 'content',
+      pinned: 2,
+    },
+  })
+  contentRenderer.render(contentState)
+  assert.ok(stripControl(content.output()).includes('▸ — 状态 —'))
+
+  const tabs = fakeTerminal(80, 18)
+  const tabsRenderer = createRenderer(tabs, { color: false })
+  let tabsState = initialState('fullscreen')
+  tabsState = applyEvent(tabsState, {
+    type: 'modal',
+    modal: {
+      title: '状态',
+      lines: ['内容'],
+      tabs: ['概览', '版本'],
+      tabIndex: 0,
+      tabFocus: 'tabs',
+      pinned: 2,
+    },
+  })
+  tabsRenderer.render(tabsState)
+  assert.ok(!stripControl(tabs.output()).includes('▸'))
+})
+
+test('panel: 搜索聚焦且无结果时只显示搜索光标，不显示 ▸', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: ['输入筛选 · Enter 进列表 · Esc 退出'],
+      tabs: ['通用'],
+      tabIndex: 0,
+      tabFocus: 'content',
+      search: 'zzz',
+      searchActive: true,
+      searchPlaceholder: '搜索设置',
+      selectCount: 0,
+      pinned: 3,
+      reserve: 1,
+    },
+  })
+  renderer.render(state)
+  assert.ok(!stripControl(terminal.output()).includes('▸'))
+})
+
+test('panel: 搜索聚焦时不显示内容标记', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: ['row-0', 'row-1', '输入筛选 · ↓ 列表 · Esc 返回'],
+      tabs: ['通用', '插件'],
+      tabIndex: 0,
+      tabFocus: 'search',
+      search: 'row',
+      searchActive: true,
+      searchPlaceholder: '搜索设置',
+      selectCount: 2,
+      pinned: 3,
+      reserve: 1,
+    },
+  })
+  renderer.render(state)
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('通用'))
+  assert.ok(!visible.includes('▸'))
+})
+
+test('hints: 底部提示不再出现“可用鼠标”', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'setup',
+    setup: {
+      phase: 'trust',
+      presets: [],
+      presetIndex: 0,
+      fields: [],
+      fieldIndex: 0,
+      message: '/tmp/project',
+    },
+  })
+  renderer.render(state)
+  assert.ok(!stripControl(terminal.output()).includes('可用鼠标'))
+})

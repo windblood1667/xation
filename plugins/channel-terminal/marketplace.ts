@@ -34,12 +34,12 @@ interface ManifestShape {
 function readManifest(directory: string): ManifestShape {
   const file = path.join(directory, 'manifest.json')
   if (!fs.existsSync(file)) {
-    throw new Error(`不是插件目录：${directory}（缺少 manifest.json）。下一步：指向含 manifest.json 的目录`)
+    throw new Error(`不是插件目录：${directory}（缺少 manifest.json）；下一步指向含 manifest.json 的目录`)
   }
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as ManifestShape
   } catch (error) {
-    throw new Error(`manifest.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}。下一步：修正 manifest.json`)
+    throw new Error(`manifest.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}；下一步修正 manifest.json`)
   }
 }
 
@@ -62,18 +62,18 @@ function copyPlugin(
   trust: string,
 ): InstallResult {
   if (!requestedTrust) {
-    throw new Error('安装插件需要显式信任。下一步：在命令末尾加 --trust，并确认来源可信')
+    throw new Error('安装插件需要显式信任；下一步在命令末尾加 --trust，并确认来源可信')
   }
 
   const manifest = readManifest(source)
   const name = typeof manifest.name === 'string' ? manifest.name : ''
   if (!NAME.test(name) || typeof manifest.main !== 'string' || manifest.main.length === 0) {
-    throw new Error('插件清单缺少合法的 name/main。下一步：修正 manifest.json')
+    throw new Error('插件清单缺少合法的 name/main；下一步修正 manifest.json')
   }
 
   const target = path.join(root, name)
   if (fs.existsSync(target)) {
-    throw new Error(`插件已存在：${name}。下一步：先 /market remove ${name} --trust`)
+    throw new Error(`插件已存在：${name}；下一步先 /market remove ${name} --trust`)
   }
 
   fs.mkdirSync(root, { recursive: true })
@@ -90,7 +90,7 @@ export function installLocal(
 ): InstallResult {
   const absolute = path.resolve(source)
   if (!fs.existsSync(absolute) || !fs.statSync(absolute).isDirectory()) {
-    throw new Error(`本地插件目录不存在：${source}。下一步：检查路径`)
+    throw new Error(`本地插件目录不存在：${source}；下一步检查路径`)
   }
   return copyPlugin(absolute, requestedTrust, root, trust)
 }
@@ -102,10 +102,10 @@ export function installGit(
   trust: string = trustFile(),
 ): InstallResult {
   if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(url)) {
-    throw new Error(`不支持的 git 地址：${url}。下一步：用 https:// 或 git@ 开头的地址`)
+    throw new Error(`不支持的 git 地址：${url}；下一步用 https:// 或 git@ 开头的地址`)
   }
   if (!requestedTrust) {
-    throw new Error('安装插件需要显式信任。下一步：在命令末尾加 --trust，并确认来源可信')
+    throw new Error('安装插件需要显式信任；下一步在命令末尾加 --trust，并确认来源可信')
   }
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-plugin-'))
@@ -116,7 +116,7 @@ export function installGit(
       timeout: 120_000,
     })
     if (result.status !== 0) {
-      throw new Error(`git clone 失败：${(result.stderr || result.stdout || '').trim() || '没有输出'}。下一步：检查网络与地址`)
+      throw new Error(`git clone 失败：${(result.stderr || result.stdout || '').trim() || '没有输出'}；下一步检查网络与地址`)
     }
     return copyPlugin(checkout, requestedTrust, root, trust)
   } finally {
@@ -149,9 +149,9 @@ export function listInstalled(root: string = pluginsRoot()): InstalledPlugin[] {
 
 export function removePlugin(name: string, requestedTrust: boolean, root: string = pluginsRoot()): boolean {
   if (!requestedTrust) {
-    throw new Error('删除插件需要显式信任。下一步：加 --trust')
+    throw new Error('删除插件需要显式信任；下一步加 --trust')
   }
-  if (!NAME.test(name)) throw new Error(`插件名不合法：${name}。下一步：用清单里的 name`)
+  if (!NAME.test(name)) throw new Error(`插件名不合法：${name}；下一步用清单里的 name`)
   const target = path.join(root, name)
   if (!fs.existsSync(target)) return false
   fs.rmSync(target, { recursive: true, force: true })

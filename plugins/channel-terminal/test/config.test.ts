@@ -55,6 +55,11 @@ test('config.scrollOnSend.off: 保留当前滚动位置', () => {
   assert.equal(config.scrollOnSend, 'off')
 })
 
+test('config.panelHeight.6: 小窗口弹窗行数', () => {
+  const { config } = parseTuiConfig({ panelHeight: 6 })
+  assert.equal(config.panelHeight, 6)
+})
+
 test('config.panelHeight.8: 弹窗固定八行', () => {
   const { config } = parseTuiConfig({ panelHeight: 8 })
   assert.equal(config.panelHeight, 8)
@@ -63,6 +68,11 @@ test('config.panelHeight.8: 弹窗固定八行', () => {
 test('config.panelHeight.12: 弹窗行数可调', () => {
   const { config } = parseTuiConfig({ panelHeight: 12 })
   assert.equal(config.panelHeight, 12)
+})
+
+test('config.panelHeight.16: 大窗口弹窗行数', () => {
+  const { config } = parseTuiConfig({ panelHeight: 16 })
+  assert.equal(config.panelHeight, 16)
 })
 
 test('config.scrollbar.overflow: 内容超出时显示', () => {

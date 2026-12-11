@@ -35,10 +35,10 @@ test('recap-model: 调用 OpenAI 兼容端点并返回内容', async () => {
   assert.equal(captured.headers?.['authorization'], undefined)
 })
 
-test('recap-model: 地址或模型缺失时给出下一步', async () => {
+test('recap-model: 地址或模型缺失时给出动作', async () => {
   await assert.rejects(
     () => requestRecap({ baseUrl: '', model: '', apiKey: '' }, []),
-    /下一步/,
+    /\/settings/,
   )
 })
 

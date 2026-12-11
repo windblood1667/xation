@@ -501,10 +501,7 @@ export function createRenderer(
 
   function shortcutLine(state: ViewState, width: number): string {
     if (state.ask !== null) {
-      const askLeft = '↑↓ 选择 · ←→ 光标 · Enter 提交 · Esc 取消'
-      const askRight = '可用鼠标'
-      const askGap = width - textWidth(askLeft) - textWidth(askRight) - 1
-      return ` ${theme.dim(askLeft)}${' '.repeat(Math.max(1, askGap))}${theme.dim(askRight)}`
+      return ` ${theme.dim('↑↓ 选择 · ←→ 光标 · Enter 提交 · Esc 取消')}`
     }
 
     const commandList = state.input.startsWith('/') ? commandSuggestions(state.input) : []
@@ -546,7 +543,7 @@ export function createRenderer(
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
-      hint = '↑↓ 选择 · Enter 确认 · Esc 退出 · 可用鼠标'
+      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
     }
 
     if (setup.phase === 'provider') {
@@ -564,7 +561,7 @@ export function createRenderer(
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
-      hint = '↑↓ 选择 · Enter 确认 · Esc 退出 · 可用鼠标'
+      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
     }
 
     if (setup.phase === 'credentials') {
@@ -588,7 +585,7 @@ export function createRenderer(
         )
       })
       if (setup.message !== null) lines.push('', `  ${theme.dim(setup.message)}`)
-      hint = 'Enter 下一步 · Esc 返回'
+      hint = 'Enter 继续 · Esc 返回'
     }
 
     if (setup.phase === 'testing') {
@@ -618,7 +615,7 @@ export function createRenderer(
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
-      hint = '↑↓ 选择 · Enter 确认 · Esc 返回 · 可用鼠标'
+      hint = '↑↓ 选择 · Enter 确认 · Esc 返回'
     }
 
     while (lines.length < height - 1) lines.push('')
@@ -713,7 +710,13 @@ export function createRenderer(
     const modal = state.modal
     const panelLines: string[] = []
     if (modal !== null) {
-      panelLines.push(theme.accent(`— ${modal.title} —`))
+      const marker =
+        modal.tabFocus === 'content' &&
+        modal.searchActive !== true &&
+        (modal.selectCount ?? 0) === 0
+          ? theme.accent('▸ ')
+          : ''
+      panelLines.push(`${marker}${theme.accent(`— ${modal.title} —`)}`)
       const tabs = modal.tabs
       if (tabs !== undefined && tabs.length > 0) {
         const active = Math.max(0, Math.min(modal.tabIndex ?? 0, tabs.length - 1))
@@ -735,7 +738,7 @@ export function createRenderer(
           tabSpans.push({ index, start, begin: cursor, end: cursor + width })
           cursor += width + 1
         })
-        panelLines.push(` ${parts.join(' ')}`, '')
+        panelLines.push(` ${parts.join(' ')}`)
       }
       const selectCount = modal.selectCount ?? 0
       const modalHover = hoverIndex('modal')
@@ -744,7 +747,6 @@ export function createRenderer(
         const cursor = modal.searchActive === true ? theme.reversed(' ') : ''
         panelLines.push(
           `  ${theme.accent('/')} ${modal.searchActive === true ? `${text}${cursor}` : theme.dim(text)}`,
-          '',
         )
         searchRow = panelLines.length - 1
       }
@@ -765,13 +767,30 @@ export function createRenderer(
         }
       })
     }
-    const panelHeight =
-      modal === null
-        ? 0
-        : Math.min(
-            Math.max(4, layout.panelHeight),
-            Math.max(4, height - bottomHeight - 4),
-          )
+    const maxPanel = Math.max(
+      1,
+      height - 3 - bottomHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions - 1,
+    )
+    let pinned = 0
+    let reserve = 0
+    let panelBodyHeight = 0
+    if (modal !== null) {
+      const chrome =
+        1 +
+        (modal.tabs !== undefined && modal.tabs.length > 0 ? 1 : 0) +
+        (modal.search !== undefined ? 1 : 0)
+      pinned = Math.max(0, Math.min(modal.pinned ?? chrome, panelLines.length))
+      reserve = Math.max(0, Math.min(modal.reserve ?? 0, panelLines.length - pinned))
+      if (pinned + reserve + 1 > maxPanel) {
+        reserve = Math.max(0, Math.min(reserve, maxPanel - pinned - 1))
+        if (pinned + reserve + 1 > maxPanel) pinned = Math.max(0, maxPanel - reserve - 1)
+      }
+      panelBodyHeight = Math.max(
+        1,
+        Math.min(Math.max(1, layout.panelHeight), maxPanel - pinned - reserve),
+      )
+    }
+    const panelHeight = pinned + panelBodyHeight + reserve
     const baseHeight = Math.max(
       1,
       height - 3 - bottomHeight - panelHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions,
@@ -865,36 +884,53 @@ export function createRenderer(
     }
 
     if (modal !== null) {
-      const panelMaxScroll = Math.max(0, panelLines.length - panelHeight)
-      const panelOffset = Math.min(state.scroll, panelMaxScroll)
-      const panelStartRow = lines.length + 1
-      for (let index = 0; index < panelHeight; index += 1) {
-        lines.push(panelLines[panelOffset + index] ?? '')
+      const headerLines = panelLines.slice(0, pinned)
+      const footerLines = panelLines.slice(panelLines.length - reserve)
+      const bodyLines = panelLines.slice(pinned, panelLines.length - reserve)
+      const bodyMaxScroll = Math.max(0, bodyLines.length - panelBodyHeight)
+      let bodyOffset = Math.min(state.scroll, bodyMaxScroll)
+      if (modal.ensureVisible !== undefined) {
+        const span = modalSelectSpans.find((item) => item.index === modal.ensureVisible)
+        if (span !== undefined) {
+          const start = span.start - pinned
+          const end = span.end - pinned
+          if (start < bodyOffset) bodyOffset = start
+          else if (end > bodyOffset + panelBodyHeight) bodyOffset = end - panelBodyHeight
+          bodyOffset = Math.max(0, Math.min(bodyOffset, bodyMaxScroll))
+        }
       }
+
+      const panelStartRow = lines.length + 1
+      for (const line of headerLines) lines.push(line)
+      const bodyStartRow = lines.length + 1
+      for (let index = 0; index < panelBodyHeight; index += 1) {
+        lines.push(bodyLines[bodyOffset + index] ?? '')
+      }
+      for (const line of footerLines) lines.push(line)
+
       scrollbarSpans.push({
-        row: panelStartRow,
-        height: panelHeight,
-        total: panelLines.length,
-        offset: panelOffset,
+        row: bodyStartRow,
+        height: panelBodyHeight,
+        total: bodyLines.length,
+        offset: bodyOffset,
       })
+
       for (const tab of tabSpans) {
-        const local = tab.start - panelOffset
-        if (local < 0 || local >= panelHeight) continue
+        if (tab.start < 0 || tab.start >= pinned) continue
         tabHits.push({
           index: tab.index,
           start: tab.begin,
           end: tab.end,
-          row: panelStartRow + local,
+          row: panelStartRow + tab.start,
         })
       }
       for (const span of modalSelectSpans) {
-        const local = span.start - panelOffset
-        if (local < 0 || local >= panelHeight) continue
-        listHits.push({ area: 'modal', index: span.index, row: panelStartRow + local })
+        const local = span.start - pinned - bodyOffset
+        if (local < 0 || local >= panelBodyHeight) continue
+        listHits.push({ area: 'modal', index: span.index, row: bodyStartRow + local })
       }
       if (searchRow > 0) {
-        const local = searchRow - panelOffset
-        searchRow = local >= 0 && local < panelHeight ? panelStartRow + local : 0
+        searchRow = searchRow < pinned ? panelStartRow + searchRow : 0
       }
     }
 

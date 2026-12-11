@@ -10,7 +10,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: '/clear', description: '开始新会话，可选存储格式' },
   { name: '/compact', description: '手动压缩上下文' },
   { name: '/rewind', description: '回退对话、文件或两者' },
-  { name: '/doctor', description: '体检并给出下一步' },
+  { name: '/doctor', description: '体检并给出建议' },
   { name: '/autocompact', description: '设置自动压缩阈值' },
   { name: '/recap', description: '回顾当前会话' },
   { name: '/mode', description: '切换权限模式' },

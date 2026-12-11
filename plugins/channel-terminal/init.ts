@@ -21,7 +21,7 @@ export function initProjectMemory(workspace: string): string {
       .map((entry) => `${entry.name}${entry.isDirectory() ? '/' : ''}`)
       .slice(0, 24)
   } catch {
-    return `读不到目录：${workspace}。下一步：确认路径存在且可读`
+    return `读不到目录：${workspace}；确认路径存在且可读`
   }
 
   const detected: string[] = []
@@ -75,7 +75,7 @@ export function initProjectMemory(workspace: string): string {
     fs.writeFileSync(target, content, 'utf8')
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    return `写不了 XATION.md：${reason}。下一步：检查目录权限`
+    return `写不了 XATION.md：${reason}；检查目录权限`
   }
   return `已生成 ${target}，可以继续编辑`
 }

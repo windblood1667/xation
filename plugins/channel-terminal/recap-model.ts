@@ -28,7 +28,7 @@ export async function requestRecap(
   options: { readonly fetchImpl?: typeof fetch; readonly signal?: AbortSignal } = {},
 ): Promise<string | null> {
   if (endpoint.baseUrl.length === 0 || endpoint.model.length === 0) {
-    throw new Error('回顾模型没有配置地址或模型。下一步：/settings 里选“回顾模型 → endpoint”并填写')
+    throw new Error('回顾模型没有配置地址或模型；下一步在 /settings 里选“回顾模型 → endpoint”并填写')
   }
 
   const fetchImpl = options.fetchImpl ?? fetch
@@ -64,7 +64,7 @@ export async function requestRecap(
     if (!response.ok) {
       const body = await response.text()
       throw new Error(
-        `回顾请求失败（${response.status}）：${body.slice(0, 200)}。下一步：检查 /settings 里的回顾地址、模型和密钥`,
+        `回顾请求失败（${response.status}）：${body.slice(0, 200)}；下一步检查 /settings 里的回顾地址、模型和密钥`,
       )
     }
 
@@ -75,7 +75,7 @@ export async function requestRecap(
     return typeof content === 'string' && content.trim().length > 0 ? content.trim() : null
   } catch (error) {
     if (controller.signal.aborted && options.signal?.aborted !== true) {
-      throw new Error('回顾请求超时。下一步：检查本地模型是否在运行，或调大超时')
+      throw new Error('回顾请求超时；下一步检查本地模型是否在运行，或调大超时')
     }
     throw error
   } finally {
