@@ -43,6 +43,12 @@ export interface ViewModal {
   readonly pinned?: number
   readonly reserve?: number
   readonly ensureVisible?: number
+  readonly cells?: readonly {
+    readonly index: number
+    readonly row: number
+    readonly start: number
+    readonly end: number
+  }[]
 }
 
 export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed'

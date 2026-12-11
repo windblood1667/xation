@@ -1415,6 +1415,37 @@ test('scrollbar: scrolling 模式在停止滚动 5 秒后消失', () => {
   }
 })
 
+test('modal: 日历单元格可以用鼠标命中', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '日历',
+      lines: ['一  二  三', '01░ 02▒ 03▓', ''],
+      pinned: 1,
+      reserve: 1,
+      cells: [
+        { index: 7, row: 1, start: 2, end: 5 },
+        { index: 8, row: 1, start: 6, end: 9 },
+      ],
+    },
+  })
+  renderer.render(state)
+
+  let found: number | null = null
+  for (let y = 1; y <= 18; y += 1) {
+    const hit = renderer.hitCell(3, y)
+    if (hit !== null) {
+      found = hit
+      break
+    }
+  }
+  assert.equal(found, 7)
+  assert.equal(renderer.hitCell(1, 1), null)
+})
+
 test('hints: 底部提示不再出现“可用鼠标”', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: false })

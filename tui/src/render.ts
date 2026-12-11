@@ -30,6 +30,7 @@ export interface Renderer {
   hitLink(x: number, y: number): string | null
   hitCard(x: number, y: number): string | null
   hitList(x: number, y: number): ListHit | null
+  hitCell(x: number, y: number): number | null
   hitTab(x: number, y: number): number | null
   hitSearch(x: number, y: number): boolean
   close(): void
@@ -160,6 +161,12 @@ export function createRenderer(
   let cardHits: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
   let listHits: Array<{ readonly area: ListHit['area']; readonly index: number; readonly row: number }> = []
   let modalSelectSpans: Array<{ readonly index: number; readonly start: number; readonly end: number }> = []
+  let cellHits: Array<{
+    readonly index: number
+    readonly start: number
+    readonly end: number
+    readonly row: number
+  }> = []
   let tabHits: Array<{ readonly index: number; readonly start: number; readonly end: number; readonly row: number }> = []
   let searchRow = 0
   let bottomRow = 0
@@ -664,6 +671,7 @@ export function createRenderer(
     cardHits = []
     listHits = []
     modalSelectSpans = []
+    cellHits = []
     tabHits = []
     searchRow = 0
     scrollbarSpans = []
@@ -932,6 +940,16 @@ export function createRenderer(
         const local = span.start - pinned - bodyOffset
         if (local < 0 || local >= panelBodyHeight) continue
         listHits.push({ area: 'modal', index: span.index, row: bodyStartRow + local })
+      }
+      for (const cell of modal.cells ?? []) {
+        const local = cell.row - bodyOffset
+        if (local < 0 || local >= panelBodyHeight) continue
+        cellHits.push({
+          index: cell.index,
+          start: cell.start,
+          end: cell.end,
+          row: bodyStartRow + local,
+        })
       }
       if (searchRow > 0) {
         searchRow = searchRow < pinned ? panelStartRow + searchRow : 0
@@ -1296,6 +1314,16 @@ export function createRenderer(
       if (x < 1) return null
       for (const hit of listHits) {
         if (hit.row === y) return { area: hit.area, index: hit.index }
+      }
+      return null
+    },
+
+    hitCell(x, y) {
+      if (mode !== 'fullscreen') return null
+      if (x < 1) return null
+      const column = x - 1
+      for (const hit of cellHits) {
+        if (hit.row === y && column >= hit.start && column < hit.end) return hit.index
       }
       return null
     },
