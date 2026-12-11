@@ -189,3 +189,68 @@ test('用量被转发并累计，effort 透传给模型', async () => {  const s
     28,
   )
 })
+
+test('usage 与 tool 事件带会话和模型，供日历聚合', async () => {
+  const published: Array<{ topic?: unknown; payload?: unknown }> = []
+  const events: Client = {
+    async call(method, payload) {
+      if (method === 'publish') published.push(payload as { topic?: unknown; payload?: unknown })
+      return { delivered: 1 }
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  let step = 0
+  const model: Client = {
+    async call(method) {
+      if (method === 'describe') return { model: 'test-model', contextWindow: 1000 }
+      return null
+    },
+    stream() {
+      step += 1
+      const chunks: ModelChunk[] =
+        step === 1
+          ? [
+              { type: 'tool_call', call: { id: 'c1', name: 'read', args: { path: 'a' } } },
+              { type: 'usage', inputTokens: 10, outputTokens: 5, contextWindow: 1000 },
+              { type: 'done', reason: 'tool_calls' },
+            ]
+          : [
+              { type: 'text', text: '完成' },
+              { type: 'usage', inputTokens: 10, outputTokens: 5, contextWindow: 1000 },
+              { type: 'done', reason: 'stop' },
+            ]
+      return {
+        async *[Symbol.asyncIterator]() {
+          for (const chunk of chunks) yield chunk
+        },
+      }
+    },
+    close() {},
+  }
+  const turn = createTurn(model, fakeTools([]), fakePolicy('allow'), fakeSession(), events).turn
+  await collect(turn({ text: '做点事' }, { signal: new AbortController().signal }))
+
+  const usage = published.filter((entry) => entry.topic === 'usage')
+  assert.equal(usage.length, 2)
+  const payload = usage[0]?.payload as {
+    sessionId?: unknown
+    model?: unknown
+    inputTokens?: unknown
+    outputTokens?: unknown
+  }
+  assert.equal(payload.model, 'test-model')
+  assert.equal(typeof payload.sessionId, 'string')
+  assert.notEqual(payload.sessionId, '')
+  assert.equal(payload.inputTokens, 10)
+  assert.equal(payload.outputTokens, 5)
+
+  const toolAfter = published.find((entry) => entry.topic === 'tool.after')
+  const toolPayload = toolAfter?.payload as
+    | { sessionId?: unknown; model?: unknown }
+    | undefined
+  assert.equal(toolPayload?.model, 'test-model')
+  assert.equal(toolPayload?.sessionId, payload.sessionId)
+})

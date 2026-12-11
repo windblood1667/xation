@@ -690,6 +690,21 @@ export function createTurn(
           sessionTokens += chunk.inputTokens + chunk.outputTokens
           lastInputTokens = chunk.inputTokens
           lastContextWindow = chunk.contextWindow
+          try {
+            await events.call('publish', {
+              topic: 'usage',
+              payload: {
+                at: Date.now(),
+                sessionId: sessionId ?? '',
+                model: modelName,
+                inputTokens: chunk.inputTokens,
+                outputTokens: chunk.outputTokens,
+                contextWindow: chunk.contextWindow,
+              },
+            })
+          } catch {
+            // 用量事件发不出去不该阻断回答
+          }
           yield {
             type: 'usage',
             inputTokens: chunk.inputTokens,
@@ -744,6 +759,8 @@ export function createTurn(
             payload: {
               name: call.name,
               kind: info?.kind ?? (isAgent ? 'network' : isSkill || isAsk ? 'read' : 'unknown'),
+              sessionId: sessionId ?? '',
+              model: modelName,
             },
           })
         } catch {
@@ -838,6 +855,8 @@ export function createTurn(
               name: call.name,
               output: output.slice(0, 200),
               ms: Date.now() - startedAt,
+              sessionId: sessionId ?? '',
+              model: modelName,
             },
           })
         } catch {
