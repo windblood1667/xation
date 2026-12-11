@@ -8,6 +8,7 @@ export interface PanelKeyState {
   readonly count: number
   readonly scroll: number
   readonly maxScroll: number
+  readonly hasSearch: boolean
 }
 
 export type PanelKeyAction =
@@ -33,6 +34,13 @@ export function stepFocus<Focus extends PanelFocus>(
   return order[Math.max(0, Math.min(order.length - 1, next))] ?? current
 }
 
+export function filterPanelLines(lines: readonly string[], query: string): string[] {
+  const needle = query.trim().toLowerCase()
+  if (needle.length === 0) return [...lines]
+  const matched = lines.filter((line) => line.toLowerCase().includes(needle))
+  return matched.length > 0 ? matched : ['没有匹配项']
+}
+
 export function panelKeyAction(state: PanelKeyState, key: Key): PanelKeyAction {
   if (key.type === 'escape') return { type: 'close' }
 
@@ -51,7 +59,18 @@ export function panelKeyAction(state: PanelKeyState, key: Key): PanelKeyAction {
     if (key.type === 'right') {
       return { type: 'index', index: (state.index + 1) % count }
     }
-    if (key.type === 'down' || key.type === 'enter' || key.type === 'shift-tab') {
+    if (key.type === 'down') {
+      return { type: 'focus', focus: state.hasSearch ? 'search' : 'content' }
+    }
+    if (key.type === 'enter' || key.type === 'shift-tab') {
+      return { type: 'focus', focus: 'content' }
+    }
+    return { type: 'none' }
+  }
+
+  if (state.focus === 'search') {
+    if (key.type === 'up') return { type: 'focus', focus: 'tabs' }
+    if (key.type === 'down' || key.type === 'enter') {
       return { type: 'focus', focus: 'content' }
     }
     return { type: 'none' }
@@ -60,7 +79,7 @@ export function panelKeyAction(state: PanelKeyState, key: Key): PanelKeyAction {
   if (key.type === 'shift-tab') return { type: 'focus', focus: 'tabs' }
   if (key.type === 'up') {
     return state.scroll === 0
-      ? { type: 'focus', focus: 'tabs' }
+      ? { type: 'focus', focus: state.hasSearch ? 'search' : 'tabs' }
       : { type: 'scroll', scroll: clampScroll(state.scroll - 1, state.maxScroll) }
   }
   if (key.type === 'down') {

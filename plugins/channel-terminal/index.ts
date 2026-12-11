@@ -55,7 +55,7 @@ import { createTurnView } from './view.ts'
 import { initProjectMemory } from './init.ts'
 import { loadRecap, saveRecap } from './recap.ts'
 import { requestRecap } from './recap-model.ts'
-import { panelKeyAction } from './panel-focus.ts'
+import { filterPanelLines, panelKeyAction } from './panel-focus.ts'
 import type { PanelFocus } from './panel-focus.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
@@ -1341,6 +1341,8 @@ function runInteractive(): void {
   let statusOpen = false
   let statusIndex = 0
   let infoFocus: PanelFocus = 'tabs'
+  let infoFocusBeforeSearch: 'tabs' | 'content' = 'tabs'
+  let infoSearch = ''
   let panelScrollBefore = 0
   let statusTexts: string[] = []
   let pluginsOpen = false
@@ -2001,15 +2003,20 @@ function runInteractive(): void {
     set({ type: 'modal', modal: null })
   }
 
+  function infoLines(text: string | undefined): string[] {
+    return filterPanelLines((text ?? '没有内容').split('\n'), infoSearch)
+  }
+
   function infoHint(): string {
-    return infoFocus === 'tabs'
-      ? '←→ 切标签 · ↓ 进内容 · Esc 关闭'
-      : '↑↓ 滚动 · ↑ 回标签 · Enter 刷新 · Esc 关闭'
+    if (infoFocus === 'tabs') return '←→ 切标签 · ↓ 搜索 · Enter 内容 · Esc 关闭'
+    if (infoFocus === 'search') {
+      return '输入筛选 · ↑ 标签 · ↓ 内容 · Esc 返回 · Ctrl+U 清空'
+    }
+    return '↑↓ 滚动 · ↑ 搜索 · Enter 刷新 · Esc 关闭'
   }
 
   function infoMaxScroll(text: string | undefined): number {
-    const lines = (text ?? '').split('\n').length
-    return Math.max(0, lines - Math.max(1, tuiConfig.panelHeight))
+    return Math.max(0, infoLines(text).length - Math.max(1, tuiConfig.panelHeight))
   }
 
   function handleInfoPanelKey(
@@ -2024,6 +2031,40 @@ function runInteractive(): void {
       readonly refresh: () => void
     },
   ): void {
+    if (infoFocus !== 'search' && key.type === 'text' && key.text === '/') {
+      infoFocusBeforeSearch = infoFocus === 'content' ? 'content' : 'tabs'
+      infoFocus = 'search'
+      binding.render()
+      return
+    }
+
+    if (infoFocus === 'search') {
+      if (key.type === 'escape') {
+        infoFocus = infoFocusBeforeSearch
+        set({ type: 'scroll', scroll: 0 })
+        binding.render()
+        return
+      }
+      if (key.type === 'ctrl' && key.key === 'u') {
+        infoSearch = ''
+        set({ type: 'scroll', scroll: 0 })
+        binding.render()
+        return
+      }
+      if (key.type === 'backspace') {
+        infoSearch = infoSearch.slice(0, -1)
+        set({ type: 'scroll', scroll: 0 })
+        binding.render()
+        return
+      }
+      if (key.type === 'text') {
+        infoSearch += key.text
+        set({ type: 'scroll', scroll: 0 })
+        binding.render()
+        return
+      }
+    }
+
     const action = panelKeyAction(
       {
         focus: infoFocus,
@@ -2031,6 +2072,7 @@ function runInteractive(): void {
         count: binding.count,
         scroll: state.scroll,
         maxScroll: binding.maxScroll(),
+        hasSearch: true,
       },
       key,
     )
@@ -2039,11 +2081,18 @@ function runInteractive(): void {
       case 'close':
         binding.close()
         return
-      case 'focus':
+      case 'focus': {
+        const before = infoFocus
+        if (action.focus === 'search') {
+          infoFocusBeforeSearch = before === 'content' ? 'content' : 'tabs'
+        }
         infoFocus = action.focus
-        if (action.focus === 'tabs') set({ type: 'scroll', scroll: 0 })
+        if (action.focus === 'tabs' || (action.focus === 'content' && before === 'search')) {
+          set({ type: 'scroll', scroll: 0 })
+        }
         binding.render()
         return
+      }
       case 'index':
         binding.setIndex(action.index)
         set({ type: 'scroll', scroll: 0 })
@@ -2068,11 +2117,14 @@ function runInteractive(): void {
       type: 'modal',
       modal: {
         title: '状态',
-        lines: [...detail.split('\n'), infoHint()],
+        lines: [...infoLines(detail), infoHint()],
         tabs,
         tabIndex: statusIndex,
         tabFocus: infoFocus,
-        pinned: 2,
+        search: infoSearch,
+        searchActive: infoFocus === 'search',
+        searchPlaceholder: '搜索当前标签',
+        pinned: 3,
         reserve: 1,
       },
     })
@@ -2098,6 +2150,8 @@ function runInteractive(): void {
     statusOpen = true
     statusIndex = startIndex
     infoFocus = 'tabs'
+    infoFocusBeforeSearch = 'tabs'
+    infoSearch = ''
     statusTexts = []
     set({ type: 'scroll', scroll: 0 })
     set({ type: 'modal', modal: { title: '状态', lines: ['读取状态…'] } })
@@ -2132,11 +2186,14 @@ function runInteractive(): void {
       type: 'modal',
       modal: {
         title: '插件',
-        lines: [...detail.split('\n'), infoHint()],
+        lines: [...infoLines(detail), infoHint()],
         tabs,
         tabIndex: pluginsIndex,
         tabFocus: infoFocus,
-        pinned: 2,
+        search: infoSearch,
+        searchActive: infoFocus === 'search',
+        searchPlaceholder: '搜索当前标签',
+        pinned: 3,
         reserve: 1,
       },
     })
@@ -2175,6 +2232,8 @@ function runInteractive(): void {
     pluginsOpen = true
     pluginsIndex = 0
     infoFocus = 'tabs'
+    infoFocusBeforeSearch = 'tabs'
+    infoSearch = ''
     pluginsTexts = []
     set({ type: 'scroll', scroll: 0 })
     set({ type: 'modal', modal: { title: '插件', lines: ['读取插件…'] } })
@@ -2209,11 +2268,14 @@ function runInteractive(): void {
       type: 'modal',
       modal: {
         title: 'MCP',
-        lines: [...detail.split('\n'), infoHint()],
+        lines: [...infoLines(detail), infoHint()],
         tabs,
         tabIndex: mcpIndex,
         tabFocus: infoFocus,
-        pinned: 2,
+        search: infoSearch,
+        searchActive: infoFocus === 'search',
+        searchPlaceholder: '搜索当前标签',
+        pinned: 3,
         reserve: 1,
       },
     })
@@ -2271,6 +2333,8 @@ function runInteractive(): void {
     mcpOpen = true
     mcpIndex = 0
     infoFocus = 'tabs'
+    infoFocusBeforeSearch = 'tabs'
+    infoSearch = ''
     mcpTexts = []
     set({ type: 'scroll', scroll: 0 })
     set({ type: 'modal', modal: { title: 'MCP', lines: ['读取 MCP…'] } })
@@ -2305,11 +2369,14 @@ function runInteractive(): void {
       type: 'modal',
       modal: {
         title: '上下文',
-        lines: [...detail.split('\n'), infoHint()],
+        lines: [...infoLines(detail), infoHint()],
         tabs,
         tabIndex: contextIndex,
         tabFocus: infoFocus,
-        pinned: 2,
+        search: infoSearch,
+        searchActive: infoFocus === 'search',
+        searchPlaceholder: '搜索当前标签',
+        pinned: 3,
         reserve: 1,
       },
     })
@@ -2346,6 +2413,8 @@ function runInteractive(): void {
     contextOpen = true
     contextIndex = 0
     infoFocus = 'tabs'
+    infoFocusBeforeSearch = 'tabs'
+    infoSearch = ''
     contextTexts = []
     set({ type: 'scroll', scroll: 0 })
     set({ type: 'modal', modal: { title: '上下文', lines: ['读取上下文…'] } })
@@ -4367,6 +4436,17 @@ function runInteractive(): void {
         if (sessionsOpen) {
           sessionSearchActive = true
           sessionsModal()
+          return
+        }
+        if (statusOpen || pluginsOpen || mcpOpen || contextOpen) {
+          if (infoFocus !== 'search') {
+            infoFocusBeforeSearch = infoFocus === 'content' ? 'content' : 'tabs'
+          }
+          infoFocus = 'search'
+          if (statusOpen) statusModal()
+          else if (pluginsOpen) pluginsModal()
+          else if (mcpOpen) mcpModal()
+          else contextModal()
           return
         }
       }
