@@ -280,7 +280,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
         consume(parsed.events)
 
         for (const text of pendingThinking.splice(0)) {
-          yield { type: 'thinking', text }
+          if (text.length > 0) yield { type: 'thinking', text }
         }
         for (const text of pendingText.splice(0)) {
           yield { type: 'text', text }

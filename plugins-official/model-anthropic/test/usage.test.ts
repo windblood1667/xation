@@ -89,6 +89,25 @@ test('thinking: thinking_delta 作为独立块流出', async () => {
   assert.equal(thinking, '推理一下')
 })
 
+test('thinking: 空 thinking_delta 不产生空思考块', async () => {
+  const model = createModel({
+    apiKey: 'k',
+    model: 'claude-test',
+    fetchImpl: async () =>
+      sse([
+        {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'thinking_delta', thinking: '' },
+        },
+        { type: 'message_stop' },
+      ]),
+  })
+
+  const chunks = await collect(model)
+  assert.equal(chunks.filter((chunk) => chunk.type === 'thinking').length, 0)
+})
+
 test('effort: 映射为 thinking 预算，未设置时不出现', async () => {
   const bodies: string[] = []
   const model = createModel({

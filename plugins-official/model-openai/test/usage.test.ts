@@ -102,6 +102,24 @@ test('thinking: reasoning_content 作为独立块流出', async () => {
   assert.equal(thinking, '想一下')
 })
 
+test('thinking: 空 reasoning_content 不产生空思考块', async () => {
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: async () =>
+      new Response(
+        streamOf(
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '' } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: '答案' } }] })}\n\ndata: [DONE]\n\n`,
+        ),
+        { status: 200 },
+      ),
+  })
+
+  const chunks = await collect(model)
+  assert.equal(chunks.filter((chunk) => chunk.type === 'thinking').length, 0)
+})
+
 test('effort: 映射为 reasoning_effort，未设置时不出现', async () => {
   const bodies: string[] = []
   const model = createModel({

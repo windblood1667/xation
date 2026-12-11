@@ -355,7 +355,7 @@ export function createModel(options: ModelOptions): ChatModel {
         consume(parsed.events)
 
         for (const text of thinkingTexts.splice(0)) {
-          yield { type: 'thinking', text }
+          if (text.length > 0) yield { type: 'thinking', text }
         }
         for (const text of texts.splice(0)) {
           yield { type: 'text', text }
