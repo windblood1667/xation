@@ -31,21 +31,13 @@ const runtime = await serve({
       const input = (payload ?? {}) as {
         year?: unknown
         month?: unknown
-        selected?: unknown
       }
       const now = new Date()
       const year = Number.isInteger(input.year) ? Number(input.year) : now.getFullYear()
       const month = Number.isInteger(input.month) ? Number(input.month) : now.getMonth() + 1
-      const selected =
-        typeof input.selected === 'string'
-          ? input.selected
-          : `${year}-${String(month).padStart(2, '0')}-01`
-
       try {
-        const panel = buildCalendar(loadMonth(xationHome(), year, month), year, month, selected)
-        return lastError === null
-          ? panel
-          : { ...panel, lines: [...panel.lines, `记录警告：${lastError}`] }
+        const panel = buildCalendar(loadMonth(xationHome(), year, month), year, month)
+        return lastError === null ? panel : { ...panel, warning: `记录警告：${lastError}` }
       } catch (error) {
         throw calendarError(error, year, month)
       }
@@ -61,9 +53,7 @@ const runtime = await serve({
 
       try {
         const panel = buildDetails(loadMonth(xationHome(), year, month), date)
-        return lastError === null
-          ? panel
-          : { ...panel, lines: [...panel.lines, `记录警告：${lastError}`] }
+        return lastError === null ? panel : { ...panel, warning: `记录警告：${lastError}` }
       } catch (error) {
         throw calendarError(error, year, month)
       }

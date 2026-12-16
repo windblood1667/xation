@@ -1,5 +1,7 @@
 export interface Theme {
   readonly enabled: boolean
+  readonly editorial: boolean
+  page(line: string): string
   accent(text: string): string
   dim(text: string): string
   bold(text: string): string
@@ -15,11 +17,21 @@ export interface Theme {
   purple(text: string): string
   sky(text: string): string
   highlight(text: string): string
+  splash(text: string): string
   muted(text: string): string
+  faint(text: string): string
   reversed(text: string): string
+  surface(text: string): string
+  selection(text: string): string
+  hover(text: string): string
+  cell(level: CalendarLevel, text: string): string
 }
 
+export type CalendarLevel = 0 | 1 | 2 | 3 | 4
+
 export interface ThemeColors {
+  readonly paper?: string
+  readonly ink?: string
   readonly accent: string
   readonly dim: string
   readonly bold: string
@@ -35,12 +47,20 @@ export interface ThemeColors {
   readonly purple: string
   readonly sky: string
   readonly highlight: string
+  readonly splash: string
   readonly muted: string
+  readonly faint: string
   readonly reversed: string
+  readonly surface: string
+  readonly surfaceStrong: string
+  readonly cell1: string
+  readonly cell2: string
+  readonly cell3: string
+  readonly cell4: string
 }
 
 export const CLAUDE_COLORS: ThemeColors = {
-  accent: '38;2;217;119;87',
+  accent: '38;2;205;130;110',
   dim: '2',
   bold: '1',
   cyan: '38;2;86;182;194',
@@ -55,8 +75,16 @@ export const CLAUDE_COLORS: ThemeColors = {
   purple: '38;2;198;120;221',
   sky: '38;2;158;203;255',
   highlight: '38;2;255;193;107',
+  splash: '38;2;255;228;181',
   muted: '38;2;160;160;160',
+  faint: '38;2;110;110;110',
   reversed: '7',
+  surface: '48;2;32;24;21',
+  surfaceStrong: '48;2;48;34;29',
+  cell1: '48;2;42;30;26',
+  cell2: '48;2;56;39;33',
+  cell3: '48;2;72;48;39',
+  cell4: '48;2;90;58;46',
 }
 
 export const MONO_COLORS: ThemeColors = {
@@ -75,8 +103,42 @@ export const MONO_COLORS: ThemeColors = {
   purple: '37',
   sky: '37',
   highlight: '97',
+  splash: '97',
   muted: '90',
+  faint: '90',
   reversed: '7',
+  surface: '48;5;236',
+  surfaceStrong: '48;5;238',
+  cell1: '48;5;236',
+  cell2: '48;5;238',
+  cell3: '48;5;240',
+  cell4: '48;5;242',
+}
+
+export const MARGIN_DARK_COLORS: ThemeColors = {
+  paper: '48;2;21;21;25', ink: '38;2;244;244;252',
+  accent: '38;2;165;168;255',
+  dim: '2', bold: '1', cyan: '38;2;165;168;255', green: '38;2;107;213;174',
+  yellow: '38;2;237;202;123', blue: '38;2;165;168;255', magenta: '38;2;196;166;242',
+  red: '38;2;255;144;150', gray: '38;2;159;173;193', orange: '38;2;240;170;106',
+  greencyan: '38;2;107;213;174', purple: '38;2;196;166;242', sky: '38;2;185;190;255',
+  highlight: '38;2;165;168;255', splash: '38;2;238;240;255',
+  muted: '38;2;185;192;207', faint: '38;2;156;163;176',
+  reversed: '7', surface: '48;2;29;29;40', surfaceStrong: '48;2;43;43;64',
+  cell1: '48;2;29;29;40', cell2: '48;2;38;38;56', cell3: '48;2;49;49;76', cell4: '48;2;64;64;102',
+}
+
+export const MARGIN_LIGHT_COLORS: ThemeColors = {
+  paper: '48;2;248;248;250', ink: '38;2;33;33;52',
+  accent: '38;2;80;84;216',
+  dim: '2', bold: '1', cyan: '38;2;80;84;216', green: '38;2;24;115;89',
+  yellow: '38;2;146;99;0', blue: '38;2;80;84;216', magenta: '38;2;111;78;145',
+  red: '38;2;155;65;75', gray: '38;2;90;98;108', orange: '38;2;161;92;0',
+  greencyan: '38;2;24;115;89', purple: '38;2;111;78;145', sky: '38;2;107;111;230',
+  highlight: '38;2;80;84;216', splash: '38;2;123;127;242',
+  muted: '38;2;96;98;119', faint: '38;2;125;128;148',
+  reversed: '7', surface: '48;2;238;238;248', surfaceStrong: '48;2;225;226;248',
+  cell1: '48;2;244;244;250', cell2: '48;2;236;236;249', cell3: '48;2;223;224;246', cell4: '48;2;203;205;240',
 }
 
 function supportsTruecolor(): boolean {
@@ -121,16 +183,35 @@ function downgrade(code: string): string {
 
 function normalizeColors(colors: ThemeColors, truecolor: boolean): ThemeColors {
   if (truecolor) return colors
-  const output: Record<keyof ThemeColors, string> = { ...colors }
+  const output: Partial<Record<keyof ThemeColors, string>> = { ...colors }
   for (const key of Object.keys(output) as Array<keyof ThemeColors>) {
-    output[key] = downgrade(output[key])
+    const code = output[key]
+    if (code !== undefined) output[key] = downgrade(code)
   }
-  return output
+  return { ...colors, ...output }
+}
+
+function resetCode(code: string): string {
+  if (code === '0') return '0'
+  if (code === '1' || code === '2' || code === '22') return '22'
+  if (code === '4' || code === '24') return '24'
+  if (code === '7' || code === '27') return '27'
+  if (code === '39') return '39'
+  if (code === '49') return '49'
+
+  const first = Number(code.split(';')[0] ?? '')
+  if (first === 38) return '39'
+  if (first === 48) return '49'
+  if (first >= 30 && first <= 37) return '39'
+  if (first >= 90 && first <= 97) return '39'
+  if (first >= 40 && first <= 47) return '49'
+  if (first >= 100 && first <= 107) return '49'
+  return '0'
 }
 
 function wrap(enabled: boolean, code: string, text: string): string {
   if (!enabled || text.length === 0) return text
-  return `\x1b[${code}m${text}\x1b[0m`
+  return `\x1b[${code}m${text}\x1b[${resetCode(code)}m`
 }
 
 export function createTheme(
@@ -139,8 +220,16 @@ export function createTheme(
   truecolor: boolean = supportsTruecolor(),
 ): Theme {
   const palette = normalizeColors(colors, truecolor)
+  const cellCodes: readonly string[] = [palette.cell1, palette.cell2, palette.cell3, palette.cell4]
   return {
     enabled,
+    editorial: palette.paper !== undefined,
+    page(line) {
+      if (!enabled || !palette.paper || !palette.ink) return line
+      const bg = `\x1b[${palette.paper}m`
+      const fg = `\x1b[${palette.ink}m`
+      return bg + fg + line.replaceAll('\x1b[39m', fg).replaceAll('\x1b[49m', bg).replaceAll('\x1b[0m', bg + fg) + '\x1b[0m'
+    },
     accent: (text) => wrap(enabled, palette.accent, text),
     dim: (text) => wrap(enabled, palette.dim, text),
     bold: (text) => wrap(enabled, palette.bold, text),
@@ -156,8 +245,18 @@ export function createTheme(
     purple: (text) => wrap(enabled, palette.purple, text),
     sky: (text) => wrap(enabled, palette.sky, text),
     highlight: (text) => wrap(enabled, palette.highlight, text),
+    splash: (text) => wrap(enabled, palette.splash, text),
     muted: (text) => wrap(enabled, palette.muted, text),
+    faint: (text) => wrap(enabled, palette.faint, text),
     reversed: (text) => wrap(enabled, palette.reversed, text),
+    surface: (text) => wrap(enabled, palette.surface, text),
+    selection: (text) => wrap(enabled, palette.surfaceStrong, text),
+    hover: (text) => wrap(enabled, palette.surface, text),
+    cell: (level, text) => {
+      if (level === 0) return text
+      const code = cellCodes[level - 1]
+      return code === undefined ? text : wrap(enabled, code, text)
+    },
   }
 }
 
@@ -177,6 +276,7 @@ export interface LayoutOptions {
   readonly suggestionLimit: number
   readonly panelHeight: number
   readonly scrollbar: ScrollbarMode
+  readonly language: 'en' | 'zh-CN'
   readonly mouse: boolean
 }
 
@@ -191,6 +291,7 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   suggestionLimit: 8,
   panelHeight: 8,
   scrollbar: 'overflow',
+  language: 'zh-CN',
   mouse: true,
 }
 

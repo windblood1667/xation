@@ -38,7 +38,7 @@ export function filterPanelLines(lines: readonly string[], query: string): strin
   const needle = query.trim().toLowerCase()
   if (needle.length === 0) return [...lines]
   const matched = lines.filter((line) => line.toLowerCase().includes(needle))
-  return matched.length > 0 ? matched : ['没有匹配项']
+  return matched.length > 0 ? matched : ['（没有匹配项）']
 }
 
 export function panelKeyAction(state: PanelKeyState, key: Key): PanelKeyAction {

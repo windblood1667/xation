@@ -47,7 +47,7 @@ test('usage-calendar: 按天聚合输入/输出、会话、模型和工具', () 
   }
 })
 
-test('usage-calendar: 日历按周排列，选中日有标记，月份有汇总', () => {
+test('usage-calendar: 日历按周排列，用量有强度，月份有汇总', () => {
   const usage = {
     days: {
       '2026-12-11': {
@@ -59,16 +59,55 @@ test('usage-calendar: 日历按周排列，选中日有标记，月份有汇总'
       },
     },
   }
-  const panel = buildCalendar(usage, 2026, 12, '2026-12-11')
+  const panel = buildCalendar(usage, 2026, 12)
   assert.equal(panel.cells.length, 31)
-  assert.ok(panel.lines.some((line) => line.includes('11*')))
-  assert.ok(panel.lines.some((line) => line.includes('本月：输入 10 tok')))
+  assert.equal(panel.weekdays.length, 7)
+  assert.equal(panel.empty, false)
+  assert.ok(panel.summary.includes('本月 · 输入 10 tok'))
   assert.equal(panel.cells[0]?.date, '2026-12-01')
+  assert.equal(panel.cells[0]?.day, 1)
+  const day = panel.cells.find((cell) => cell.date === '2026-12-11')
+  assert.equal(day?.day, 11)
+  assert.equal(day?.intensity, 4)
+  assert.ok(!('lines' in panel))
 })
 
 test('usage-calendar: 空月份给出明确空状态', () => {
-  const panel = buildCalendar({ days: {} }, 2026, 12, '2026-12-11')
-  assert.ok(panel.lines.some((line) => line.includes('还没有用量记录')))
+  const panel = buildCalendar({ days: {} }, 2026, 12)
+  assert.equal(panel.empty, true)
+  assert.equal(panel.summary, '本月 · 输入 0 tok · 输出 0 tok · 工具 0 次')
+  assert.ok(panel.cells.every((cell) => cell.intensity === 0))
+})
+
+test('usage-calendar: 用量按四档强度映射', () => {
+  const day = (input: number): { input: number; output: number; sessions: {}; models: {}; tools: {} } => ({
+    input,
+    output: 0,
+    sessions: {},
+    models: {},
+    tools: {},
+  })
+  const panel = buildCalendar(
+    {
+      days: {
+        '2026-12-01': day(1),
+        '2026-12-02': day(2),
+        '2026-12-03': day(3),
+        '2026-12-04': day(4),
+      },
+    },
+    2026,
+    12,
+  )
+
+  for (const [date, level] of [
+    ['2026-12-01', 1],
+    ['2026-12-02', 2],
+    ['2026-12-03', 3],
+    ['2026-12-04', 4],
+  ] as const) {
+    assert.equal(panel.cells.find((cell) => cell.date === date)?.intensity, level)
+  }
 })
 
 test('usage-calendar: 某天没有记录时明细给空状态，有记录时列出会话/模型/工具', () => {

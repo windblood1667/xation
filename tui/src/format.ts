@@ -1,4 +1,49 @@
+import type { Theme } from './theme.ts'
+
 const CJK = /[\u3000-\u9fff\uff00-\uffef]/
+
+type TextTone = (text: string) => string
+
+const METRIC_SEPARATOR =
+  /(上下文占用[：:]\s*(?:<1|\d+(?:\.\d+)?)%|上下文\s*(?:<1|\d+(?:\.\d+)?)%|上下文\s+[\d,]+|ctx\s+(?:<1|\d+(?:\.\d+)?)%|\d[\d,]*\s+tok(?:en)?\b)/g
+
+export const CONTEXT_LIMIT_PERCENT = 85
+
+export function contextDangerThreshold(compactionPercent: number | null): number {
+  if (
+    compactionPercent === null ||
+    !Number.isFinite(compactionPercent) ||
+    compactionPercent <= 0
+  ) {
+    return CONTEXT_LIMIT_PERCENT
+  }
+  return Math.min(CONTEXT_LIMIT_PERCENT, compactionPercent)
+}
+
+export function contextTone(
+  theme: Theme,
+  percent: number,
+  dangerAt: number = CONTEXT_LIMIT_PERCENT,
+): TextTone {
+  return percent >= contextDangerThreshold(dangerAt) ? theme.splash : theme.accent
+}
+
+const plainTone: TextTone = (text) => text
+
+export function paintMetricText(
+  text: string,
+  theme: Theme,
+  base: TextTone = plainTone,
+): string {
+  if (text.length === 0) return text
+  return text
+    .split(METRIC_SEPARATOR)
+    .map((part, index) => {
+      if (part.length === 0) return ''
+      return index % 2 === 1 ? theme.accent(part) : base(part)
+    })
+    .join('')
+}
 
 export function formatDuration(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000))

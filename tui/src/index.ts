@@ -19,10 +19,19 @@ export type { ListHit, Renderer, Terminal } from './render.ts'
 export { createRenderer } from './render.ts'
 export type { RendererOptions, Theme } from './theme.ts'
 export type { LayoutOptions, ThemeColors } from './theme.ts'
-export { CLAUDE_COLORS, colorEnabled, createTheme, MONO_COLORS } from './theme.ts'
-export { textWidth, truncate, wrap } from './wrap.ts'
+export { CLAUDE_COLORS, colorEnabled, createTheme, MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS, MONO_COLORS } from './theme.ts'
+export { padToWidth, stripAnsi, textWidth, truncate, wrap } from './wrap.ts'
 export { renderMarkdown } from './markdown.ts'
-export { estimateTokens, formatDuration, formatTokens, turnSummary } from './format.ts'
+export {
+  CONTEXT_LIMIT_PERCENT,
+  contextDangerThreshold,
+  contextTone,
+  estimateTokens,
+  formatDuration,
+  formatTokens,
+  paintMetricText,
+  turnSummary,
+} from './format.ts'
 export type { Key } from './keys.ts'
 export { parseKeys } from './keys.ts'
 export type { EditorState, KeyResult } from './editor.ts'

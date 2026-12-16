@@ -1,4 +1,5 @@
 import type { Theme } from './theme.ts'
+import { textWidth, truncate } from './wrap.ts'
 
 export interface SelectOption {
   readonly label: string
@@ -19,7 +20,9 @@ export interface SelectView {
   readonly input?: SelectInput
   readonly inputIndex?: number
   readonly hoverIndex?: number | undefined
+  // false 时选中项只保留数据位置，不绘制指针、加粗、底色或输入光标。
   readonly showSelection?: boolean
+  readonly width?: number
 }
 
 export interface SelectRow {
@@ -47,6 +50,18 @@ export function selectWindow(
   return { start, end: Math.min(count, start + visible) }
 }
 
+function paintSelected(
+  text: string,
+  visibleWidth: number,
+  width: number | undefined,
+  paint: (value: string) => string,
+  plain?: string,
+): string {
+  if (width === undefined) return text
+  if (visibleWidth <= width) return paint(`${text}${' '.repeat(width - visibleWidth)}`)
+  return paint(plain === undefined ? text : truncate(plain, width))
+}
+
 export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
   const inputIndex = Math.min(
     view.inputIndex ?? view.options.length,
@@ -61,6 +76,7 @@ export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
 
   const index = clampSelect(view.index, count)
   const { start, end } = selectWindow(index, count, view.height ?? count)
+  const showSelection = view.showSelection !== false
   const rows: SelectRow[] = []
 
   for (let cursor = start; cursor < end; cursor += 1) {
@@ -69,8 +85,10 @@ export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
     if (cursor === inputIndex && view.input !== undefined) {
       const input = view.input
       const text = input.value.length > 0 ? input.value : input.placeholder
-      const prefix = `${selected ? theme.accent('> ') : '  '}${input.prefix ?? ''}`
-      if (!selected) {
+      const prefixText = input.prefix ?? ''
+      const active = selected && showSelection
+      const prefix = `${active ? theme.accent('> ') : '  '}${prefixText}`
+      if (!active) {
         rows.push({
           index: cursor,
           option: { label: text },
@@ -82,10 +100,12 @@ export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
       const before = text.slice(0, clamped)
       const at = text.slice(clamped, clamped + 1) || ' '
       const after = text.slice(clamped + 1)
+      const visibleWidth = 2 + textWidth(prefixText) + textWidth(text)
+      const body = `${prefix}${before}${theme.reversed(at)}${after}`
       rows.push({
         index: cursor,
         option: { label: text },
-        text: `${prefix}${before}${theme.reversed(at)}${after}`,
+        text: paintSelected(body, visibleWidth, view.width, theme.selection),
       })
       continue
     }
@@ -93,14 +113,34 @@ export function selectRows(view: SelectView, theme: Theme): SelectRow[] {
     const option = view.options[cursor]
     if (option === undefined) continue
     const hovered = cursor === view.hoverIndex && !selected
-    const showSelection = view.showSelection !== false
-    const prefix = selected && showSelection ? theme.accent('> ') : hovered ? theme.accent('> ') : '  '
-    const label = selected || hovered ? theme.bold(option.label) : option.label
+    const emphasize = (selected || hovered) && showSelection
+    const pointer = emphasize ? '> ' : '  '
+    const prefix = emphasize ? theme.accent(pointer) : pointer
+    const label = emphasize ? theme.bold(option.label) : option.label
+    const descriptionText = option.description ?? ''
     const description =
-      option.description === undefined || option.description.length === 0
+      descriptionText.length === 0
         ? ''
-        : `  ${theme.dim(option.description)}`
-    rows.push({ index: cursor, option, text: `${prefix}${label}${description}` })
+        : `  ${emphasize && view.width !== undefined ? theme.muted(descriptionText) : theme.dim(descriptionText)}`
+    const visibleWidth =
+      2 +
+      textWidth(option.label) +
+      (descriptionText.length === 0 ? 0 : 2 + textWidth(descriptionText))
+    const body = `${prefix}${label}${description}`
+    const plain = `${pointer}${option.label}${descriptionText.length === 0 ? '' : `  ${descriptionText}`}`
+    rows.push({
+      index: cursor,
+      option,
+      text: emphasize
+        ? paintSelected(
+            body,
+            visibleWidth,
+            view.width,
+            selected ? theme.selection : theme.hover,
+            plain,
+          )
+        : body,
+    })
   }
 
   return rows

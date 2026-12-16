@@ -1,0 +1,23 @@
+import type { Client } from '../../sdk/src/index.ts'
+import { requestRecap } from './recap-model.ts'
+import type { RecapRecord } from './recap-model.ts'
+
+export function createRecapRequest(settings: Client, loop: Client) {
+  return async function generateRecapText(): Promise<string | null> {
+    const stored = (await settings.call('all', {})) as Record<string, string>
+    if ((stored['recap.provider'] ?? 'current') !== 'endpoint') {
+      return (await loop.call('recap', {})) as string | null
+    }
+
+    const records = (await loop.call('history', {})) as RecapRecord[]
+    if (records.length === 0) return null
+    return requestRecap(
+      {
+        baseUrl: stored['recap.baseUrl'] ?? '',
+        model: stored['recap.model'] ?? '',
+        apiKey: stored['recap.apiKey'] ?? '',
+      },
+      records,
+    )
+  }
+}

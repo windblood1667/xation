@@ -88,7 +88,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 状态栏
 
-全屏底部一行按优先级装箱：**上下文百分比 → 思考强度 → 会话 token → 模型**。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度，上下文最后保留。上下文颜色按 65% / 85% 变黄变红。点模式循环权限模式，点模型打开设置页。所有标记只用 `> - · /` 这类通用字符，不依赖特殊字体。
+全屏底部一行按优先级装箱：**上下文百分比 → 思考强度 → 会话 token → 模型**。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度，上下文最后保留。`ctx` 与 token 数正常使用品牌强调色；上下文达到自动压缩阈值或逼近 85% 上限时，整段 `ctx` 在品牌色内以随机速度加亮、变暗，不使用错误红，`/context` 占用条同步加亮。点模式循环权限模式，点模型打开设置页。所有标记只用 `> · │ ! ✓ ✗` 这类常见字符，不依赖特殊字体。
+
+界面采用统一的极浅底色层级：选中/悬停行、面板标题、卡片标题和状态栏共用一套底色带；`/usage` 日历每格只显示日号，底色四档表示用量，今天用高亮色，选中格底色更强。
 
 ## 真实用量与思考强度
 
@@ -124,7 +126,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ```json
 {
-  "theme": "claude",
+  "theme": "margin-dark",
+  "language": "en",
   "spacing": "comfortable",
   "banner": "on",
   "prompt": "> ",
@@ -141,7 +144,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 }
 ```
 
-- `theme`：`claude` 暖橙品牌色 / `mono` 单色高对比
+- `theme`：`margin-dark` 深色（默认） / `margin-light` 浅色。在 `/settings` → General 切换。旧主题名不再支持。
+- `language`：`en` / `zh-CN`，用于全屏主页、时间线和设置页；部分插件输出仍为中文。
 - `spacing`：`comfortable` 消息之间空一行 / `compact` 紧排
 - `banner`：空会话是否显示启动横幅
 - `prompt`：输入行提示符
@@ -152,7 +156,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `scrollbar`：滚动条策略：`always` 永久、`overflow` 内容超出、`scrolling` 滚动中及后 5 秒、`hidden` 隐藏
 - `notify`：一轮结束是否响铃
 - `scrollOnSend`：发送新消息时是否自动回到底部，默认 `on`；关掉后保留当前滚动位置
-- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。模式颜色用 `muted`（manual）、`blue`（plan）、`purple`（acceptEdits）、`accent`（auto）；effort 用 `sky`（low）、`yellow`（medium）、`orange`（high）、`purple`（xhigh）、`red`（max）
+- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。背景角色用 `surface` / `surfaceStrong` / `cell1`–`cell4`，十六进制会自动转成底色；旧文件缺键时回退默认值。模式颜色用 `muted`（manual）、`blue`（plan）、`purple`（acceptEdits）、`accent`（auto）；effort 全部使用品牌强调色，`high` / `xhigh` / `max` 额外使用 `splash` 作为流光高亮
 - `bindings`：Ctrl 键到命令的映射，例如 `{ "ctrl-t": "/settings" }`
 
 配置写错不会让界面起不来：对应的键回退默认值，并作为系统消息说明原因。token 数目前按流式文本估算；等模型插件回报真实用量后会替换。

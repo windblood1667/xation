@@ -1,5 +1,28 @@
 export type AutocompactMode = 'percent' | 'tokens' | 'off'
 
+export interface AutocompactSettings {
+  readonly mode?: string | undefined
+  readonly percent?: string | undefined
+  readonly tokens?: string | undefined
+}
+
+export function compactionLinePercent(
+  settings: AutocompactSettings | null,
+  contextWindow: number,
+): number | null {
+  if (settings !== null && settings.mode === 'off') return null
+  if (settings !== null && settings.mode === 'tokens') {
+    const rawTokens = Number(settings.tokens ?? '')
+    const tokens =
+      Number.isFinite(rawTokens) && rawTokens > 0 ? Math.floor(rawTokens) : 100_000
+    return contextWindow > 0 ? (tokens / contextWindow) * 100 : null
+  }
+  const rawPercent = Number(settings?.percent ?? '')
+  return Number.isFinite(rawPercent) && rawPercent > 0 && rawPercent < 100
+    ? Math.floor(rawPercent)
+    : 80
+}
+
 export interface ContextReportInput {
   readonly pct: number | null
   readonly window: number

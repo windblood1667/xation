@@ -41,6 +41,20 @@ test('输入为 0 时不显示 0% 上下文', () => {
   assert.equal(state.contextPct, null)
 })
 
+test('上下文危险线取压缩线与 85% 上限中更早的一条', () => {
+  const fallback = initialState('fullscreen')
+  assert.equal(fallback.contextDangerAt, 85)
+
+  const compact = applyEvent(fallback, { type: 'context.threshold', compactionPct: 72 })
+  assert.equal(compact.contextDangerAt, 72)
+
+  const limit = applyEvent(fallback, { type: 'context.threshold', compactionPct: 96 })
+  assert.equal(limit.contextDangerAt, 85)
+
+  const off = applyEvent(compact, { type: 'context.threshold', compactionPct: null })
+  assert.equal(off.contextDangerAt, 85)
+})
+
 test('transcript 开关会重置滚动位置', () => {
   let state = applyEvent(initialState('inline'), { type: 'transcript.scroll', scroll: 8 })
   state = applyEvent(state, { type: 'transcript', open: true })

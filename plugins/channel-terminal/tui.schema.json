@@ -4,9 +4,10 @@
   "type": "object",
   "additionalProperties": true,
   "properties": {
+    "language": { "enum": ["en", "zh-CN"] },
     "theme": {
-      "enum": ["claude", "mono"],
-      "description": "claude：暖橙品牌色；mono：单色高对比，适合无色终端"
+      "enum": ["margin-dark", "margin-light"],
+      "description": "margin-dark：深色编辑手稿；margin-light：浅色编辑手稿"
     },
     "spacing": {
       "enum": ["compact", "comfortable"],

@@ -1,5 +1,9 @@
+import { CONTEXT_LIMIT_PERCENT, contextDangerThreshold } from './format.ts'
+
 export type ViewMode = 'inline' | 'fullscreen'
 export type ViewRole = 'user' | 'assistant' | 'thinking' | 'tool' | 'system'
+
+export type ViewTone = 'info' | 'error' | 'success'
 
 export interface ViewMessage {
   readonly id: string
@@ -7,6 +11,7 @@ export interface ViewMessage {
   readonly text: string
   readonly title?: string
   readonly done: boolean
+  readonly tone?: ViewTone
 }
 
 export interface ViewStatus {
@@ -36,6 +41,8 @@ export interface ViewModal {
   readonly dangerLines?: readonly number[]
   readonly tabs?: readonly string[]
   readonly tabIndex?: number
+  // 弹窗内唯一的焦点来源。内容列表的 showSelection、标题前的 ▸ 和搜索光标
+  // 都由它派生，保证同一时间只有一个光标。
   readonly tabFocus?: 'tabs' | 'search' | 'content'
   readonly search?: string
   readonly searchActive?: boolean
@@ -87,6 +94,7 @@ export interface ViewState {
   readonly plugins: readonly string[]
   readonly cwd: string
   readonly contextPct: number | null
+  readonly contextDangerAt: number
   readonly effort: string | null
   readonly sessionTokens: number
   readonly setup: ViewSetup | null
@@ -107,7 +115,7 @@ export type ViewEvent =
   | { readonly type: 'thinking.delta'; readonly id: string; readonly text: string }
   | { readonly type: 'thinking.end'; readonly id: string }
   | { readonly type: 'tool'; readonly text: string; readonly title?: string }
-  | { readonly type: 'system'; readonly text: string }
+  | { readonly type: 'system'; readonly text: string; readonly tone?: ViewTone }
   | { readonly type: 'mode'; readonly mode: ViewMode }
   | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
   | { readonly type: 'input'; readonly text: string }
@@ -125,6 +133,7 @@ export type ViewEvent =
       readonly contextWindow: number
       readonly sessionTokens: number
     }
+  | { readonly type: 'context.threshold'; readonly compactionPct: number | null }
   | { readonly type: 'effort'; readonly effort: string | null }
   | { readonly type: 'setup'; readonly setup: ViewSetup | null }
   | { readonly type: 'transcript'; readonly open: boolean }
@@ -151,6 +160,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     plugins: [],
     cwd: '',
     contextPct: null,
+    contextDangerAt: CONTEXT_LIMIT_PERCENT,
     effort: null,
     sessionTokens: 0,
     setup: null,
@@ -240,7 +250,13 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
         ...state,
         messages: [
           ...state.messages,
-          { id: `system-${state.messages.length}`, role: 'system', text: event.text, done: true },
+          {
+            id: `system-${state.messages.length}`,
+            role: 'system',
+            text: event.text,
+            done: true,
+            ...(event.tone === undefined ? {} : { tone: event.tone }),
+          },
         ],
       }
     case 'mode':
@@ -273,6 +289,11 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
         sessionTokens: event.sessionTokens,
         status: { ...state.status, tokens: event.outputTokens },
       }
+    case 'context.threshold':
+      return {
+        ...state,
+        contextDangerAt: contextDangerThreshold(event.compactionPct),
+      }
     case 'effort':
       return { ...state, effort: event.effort }
     case 'setup':
@@ -282,7 +303,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
     case 'transcript.scroll':
       return { ...state, transcriptScroll: Math.max(0, event.scroll) }
     case 'expand.tools':
-      return { ...state, expandTools: event.expanded }
+      return { ...state, expandTools: event.expanded, expandedCards: [] }
     case 'focus.card':
       return { ...state, focusCard: Math.min(Math.max(-1, event.index), state.messages.length - 1) }
     case 'card.toggle':

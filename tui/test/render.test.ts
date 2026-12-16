@@ -2,8 +2,9 @@ import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createRenderer } from '../src/render.ts'
-import { CLAUDE_COLORS, MONO_COLORS } from '../src/theme.ts'
+import { MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS, CLAUDE_COLORS, createTheme, MONO_COLORS } from '../src/theme.ts'
 import { applyEvent, initialState } from '../src/store.ts'
+import { selectRows } from '../src/select.ts'
 import { wrap } from '../src/wrap.ts'
 
 process.env['COLORTERM'] = 'truecolor'
@@ -291,7 +292,7 @@ test('statusline: pi 的四模式颜色', () => {
     ['manual', '\x1b[38;2;160;160;160m'],
     ['acceptEdits', '\x1b[38;2;198;120;221m'],
     ['plan', '\x1b[38;2;97;175;239m'],
-    ['auto', '\x1b[38;2;217;119;87m'],
+    ['auto', '\x1b[38;2;205;130;110m'],
   ]
 
   for (const [mode, code] of cases) {
@@ -304,20 +305,14 @@ test('statusline: pi 的四模式颜色', () => {
   }
 })
 
-test('statusline: pi 的 effort 颜色', () => {
-  const cases: Array<[string, string]> = [
-    ['low', '\x1b[38;2;158;203;255m'],
-    ['medium', '\x1b[38;2;229;192;123m'],
-    ['high', '\x1b[38;2;229;123;32m'],
-  ]
-
-  for (const [effort, code] of cases) {
+test('statusline: every effort uses the brand accent', () => {
+  for (const effort of [null, 'low', 'medium', 'high', 'xhigh', 'max'] as const) {
     const terminal = fakeTerminal(80, 18)
-    const renderer = createRenderer(terminal, { color: true })
+    const renderer = createRenderer(terminal, { color: true, colors: MARGIN_DARK_COLORS })
     let state = initialState('fullscreen')
     state = applyEvent(state, { type: 'effort', effort })
     renderer.render(state)
-    assert.ok(terminal.output().includes(code), `${effort} 缺少 ${code}`)
+    assert.ok(terminal.output().includes('\x1b[38;2;165;168;255m'), `${effort ?? 'off'} 缺少品牌色`)
   }
 })
 
@@ -362,24 +357,21 @@ test('statusline: hover 模式时变亮', () => {
   assert.ok(terminal.output().includes('\x1b[1m'))
 })
 
-test('statusline: xhigh 与 max effort 使用独立颜色', () => {
-  const cases: Array<[string, string]> = [
-    ['xhigh', '\x1b[38;2;198;120;221m'],
-    ['max', '\x1b[38;2;224;108;117m'],
-  ]
-  for (const [effort, code] of cases) {
+test('statusline: splash appears only from high upward', () => {
+  const splash = '\x1b[38;2;238;240;255m'
+  for (const effort of ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const) {
     const terminal = fakeTerminal(80, 18)
-    const renderer = createRenderer(terminal, { color: true })
+    const renderer = createRenderer(terminal, { color: true, colors: MARGIN_DARK_COLORS })
     let state = initialState('fullscreen')
-    state = applyEvent(state, { type: 'effort', effort })
+    state = applyEvent(state, { type: 'effort', effort: effort === 'off' ? null : effort })
     renderer.render(state)
-    assert.ok(terminal.output().includes(code), `${effort} 缺少 ${code}`)
+    assert.equal(terminal.output().includes(splash), effort === 'high' || effort === 'xhigh' || effort === 'max', effort)
   }
 })
 
 test('statusline: high effort 的扫描高亮随帧移动', () => {
   const terminal = resizableTerminal(80, 18)
-  const renderer = createRenderer(terminal, { color: true })
+  const renderer = createRenderer(terminal, { color: true, colors: MARGIN_DARK_COLORS })
   let state = initialState('fullscreen')
   state = applyEvent(state, { type: 'effort', effort: 'high' })
   renderer.render(state)
@@ -387,9 +379,16 @@ test('statusline: high effort 的扫描高亮随帧移动', () => {
   terminal.reset()
   state = applyEvent(state, { type: 'animation.frame', frame: 1 })
   renderer.render(state)
-  const output = terminal.output()
-  assert.ok(output.includes('\x1b[38;2;229;123;32m'))
-  assert.ok(output.includes('\x1b[38;2;255;193;107m'))
+  const first = terminal.output()
+  assert.ok(first.includes('\x1b[38;2;165;168;255m'))
+  assert.ok(first.includes('\x1b[38;2;238;240;255m'))
+
+  terminal.reset()
+  state = applyEvent(state, { type: 'animation.frame', frame: 2 })
+  renderer.render(state)
+  const second = terminal.output()
+  assert.notEqual(first, second)
+  assert.ok(second.includes('\x1b[38;2;238;240;255m'))
 })
 
 test('fullscreen: Working 行有流光高亮', () => {
@@ -535,6 +534,55 @@ test('panel: 搜索行可见且可点', () => {
   assert.equal(found, true)
 })
 
+test('search: 聚焦空搜索时占位符保持暗色，光标在占位符之前', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: ['A', 'B'],
+      search: '',
+      searchActive: true,
+      searchPlaceholder: '搜索设置',
+      pinned: 3,
+      reserve: 1,
+    },
+  })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  const cursor = raw.indexOf('\x1b[7m')
+  const placeholder = raw.indexOf('搜索设置')
+  assert.ok(raw.includes('\x1b[2m搜索设置'))
+  assert.ok(cursor >= 0)
+  assert.ok(placeholder > cursor)
+})
+
+test('search: 有输入时文字保持默认色，光标跟在文字后', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: ['A', 'B'],
+      search: 'mcp',
+      searchActive: true,
+      searchPlaceholder: '搜索设置',
+      pinned: 3,
+      reserve: 1,
+    },
+  })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  assert.ok(raw.includes('mcp\x1b[7m'))
+  assert.ok(!raw.includes('\x1b[2mmcp'))
+})
+
 test('fullscreen: welcome box appears when there are no messages', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)
@@ -567,7 +615,7 @@ test('fullscreen: accent color is emitted when color is enabled', () => {
   const renderer = createRenderer(terminal, { color: true })
   renderer.render(initialState('fullscreen'))
 
-  assert.ok(terminal.output().includes('\x1b[38;2;217;119;87m'))
+  assert.ok(terminal.output().includes('\x1b[38;2;205;130;110m'))
 })
 
 test('fullscreen: working line shows elapsed time and tokens', () => {
@@ -613,8 +661,9 @@ test('fullscreen: finished turn appends a worked summary line', () => {
   renderer.render(state)
 
   const visible = stripControl(terminal.output())
-  assert.ok(visible.includes('- Worked for 3m 4s, took 3465 tok.'))
-  assert.ok(terminal.output().includes('\x1b[2mWorked for 3m 4s, took 3465 tok.\x1b[0m'))
+  assert.ok(visible.includes('· Worked for 3m 4s, took 3465 tok.'))
+  assert.ok(terminal.output().includes('\x1b[38;2;110;110;110mWorked for 3m 4s, took \x1b[39m'))
+  assert.ok(terminal.output().includes('\x1b[38;2;205;130;110m3465 tok\x1b[39m'))
 })
 
 function rowOf(raw: string, text: string): number {
@@ -699,6 +748,65 @@ test('statusline: 宽屏显示上下文、effort、token、模型', () => {
   assert.ok(visible.includes('m'))
 })
 
+test('statusline: tok 与 ctx 正常状态统一使用品牌色', () => {
+  const terminal = fakeTerminal(80, 16)
+  const renderer = createRenderer(terminal, { color: true, colors: MARGIN_DARK_COLORS })
+  renderer.render(statusState())
+
+  const raw = terminal.output()
+  assert.ok(raw.includes(`\x1b[${MARGIN_DARK_COLORS.accent}mctx 42%`))
+  assert.ok(raw.includes(`\x1b[${MARGIN_DARK_COLORS.accent}m1234 tok`))
+  assert.ok(!raw.includes(`\x1b[${MARGIN_DARK_COLORS.red}mctx 42%`))
+  assert.ok(!raw.includes(`\x1b[${MARGIN_DARK_COLORS.splash}mctx 42%`))
+})
+
+test('statusline: ctx 达到压缩线后整段随机速度加亮变暗，不使用错误红', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: true, colors: MARGIN_DARK_COLORS })
+  let state = statusState()
+  state = applyEvent(state, { type: 'context.threshold', compactionPct: 80 })
+  state = applyEvent(state, {
+    type: 'usage',
+    inputTokens: 800,
+    outputTokens: 30,
+    contextWindow: 1000,
+    sessionTokens: 1234,
+  })
+
+  const accent = `\x1b[${MARGIN_DARK_COLORS.accent}m`
+  const splash = `\x1b[${MARGIN_DARK_COLORS.splash}m`
+  const red = `\x1b[${MARGIN_DARK_COLORS.red}m`
+  const phases: Array<'bright' | 'dim'> = []
+  for (let frame = 0; frame < 18; frame += 1) {
+    terminal.reset()
+    state = applyEvent(state, { type: 'animation.frame', frame })
+    renderer.render(state)
+    const output = terminal.output()
+    assert.ok(!output.includes(red), `frame ${frame} 不应出现错误红`)
+    assert.ok(output.includes(`${accent}1234 tok`))
+    if (output.includes(`\x1b[1m${splash}ctx 80%`)) {
+      phases.push('bright')
+    } else {
+      assert.ok(output.includes(`\x1b[2m${accent}ctx 80%`), `frame ${frame} 缺少加亮或变暗状态`)
+      phases.push('dim')
+    }
+  }
+
+  assert.ok(phases.includes('bright'))
+  assert.ok(phases.includes('dim'))
+  const runs: Array<{ readonly phase: 'bright' | 'dim'; length: number }> = []
+  for (const phase of phases) {
+    const last = runs.at(-1)
+    if (last?.phase === phase) last.length += 1
+    else runs.push({ phase, length: 1 })
+  }
+  const durations = runs.slice(0, -1).map((run) => run.length)
+  assert.ok(
+    new Set(durations).size >= 2,
+    `亮暗持续时间应随机变化：${runs.map((run) => `${run.phase}:${run.length}`).join(',')}`,
+  )
+})
+
 test('statusline: 变窄时按上下文→effort→token→模型丢项', () => {
   const narrow = fakeTerminal(32, 16)
   const narrowRenderer = createRenderer(narrow)
@@ -732,7 +840,7 @@ test('statusline: 点模式与模型返回热区', () => {
   assert.equal(renderer.hit(2, 14), null)
 })
 
-test('settings: 选中行带指针与反色', () => {
+test('settings: 选中行带指针与底色', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal)
 
@@ -744,7 +852,7 @@ test('settings: 选中行带指针与反色', () => {
   renderer.render(state)
 
   const raw = terminal.output()
-  assert.ok(raw.includes('\x1b[7m'))
+  assert.ok(raw.includes('\x1b[48;2;48;34;29m'))
   assert.ok(stripControl(raw).includes('> 间距'))
 })
 
@@ -1082,6 +1190,25 @@ test('list hit: 命令候选、设置和 setup 都能用鼠标点选', () => {
   )
 })
 
+test('suggestions: 候选使用新的选中底色，输入框光标保持可见', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'input', text: '/' })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  assert.ok(raw.includes('\x1b[48;2;48;34;29m'))
+  assert.ok(raw.includes('\x1b[7m'))
+
+  const plain = fakeTerminal(80, 18)
+  const plainRenderer = createRenderer(plain, { color: true })
+  let plainState = initialState('fullscreen')
+  plainState = applyEvent(plainState, { type: 'input', text: 'hello' })
+  plainRenderer.render(plainState)
+  assert.ok(plain.output().includes('\x1b[7m'))
+})
+
 test('suggestions: 候选超过窗口时随选中项滚动', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal)
@@ -1169,6 +1296,32 @@ test('ask: 行内 keepInput 选择器保留输入行', () => {
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('选择模式'))
   assert.ok(visible.includes('> /mode'))
+})
+
+test('ask: 行内询问隐藏主输入硬件光标，关闭后恢复', () => {
+  const terminal = fakeTerminal(60, 12)
+  const renderer = createRenderer(terminal)
+  let state = initialState()
+  state = applyEvent(state, { type: 'input', text: '/mode' })
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '选择模式',
+      options: ['manual', 'plan'],
+      allowInput: false,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+      keepInput: true,
+    },
+  })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[?25l'))
+
+  state = applyEvent(state, { type: 'ask', ask: null })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[?25h'))
 })
 
 test('ask: 选项后带可输入行，并返回点击热区', () => {
@@ -1300,7 +1453,7 @@ test('panel: 80×20 下弹窗不会挤掉输入框', () => {
   assert.ok(stripControl(terminal.output()).includes('╭'))
 })
 
-test('panel: 内容聚焦时标题显示 ▸，标签聚焦时不显示', () => {
+test('panel: 内容聚焦且无可选项时只显示一个 ▸，标签聚焦时不显示', () => {
   const content = fakeTerminal(80, 18)
   const contentRenderer = createRenderer(content, { color: false })
   let contentState = initialState('fullscreen')
@@ -1316,7 +1469,8 @@ test('panel: 内容聚焦时标题显示 ▸，标签聚焦时不显示', () => 
     },
   })
   contentRenderer.render(contentState)
-  assert.ok(stripControl(content.output()).includes('▸ — 状态 —'))
+  const visible = stripControl(content.output())
+  assert.ok(visible.includes('▸ — 状态 —'))
 
   const tabs = fakeTerminal(80, 18)
   const tabsRenderer = createRenderer(tabs, { color: false })
@@ -1334,6 +1488,24 @@ test('panel: 内容聚焦时标题显示 ▸，标签聚焦时不显示', () => 
   })
   tabsRenderer.render(tabsState)
   assert.ok(!stripControl(tabs.output()).includes('▸'))
+
+  const selected = fakeTerminal(80, 18)
+  const selectedRenderer = createRenderer(selected, { color: false })
+  let selectedState = initialState('fullscreen')
+  selectedState = applyEvent(selectedState, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: ['> 行 0', '  行 1'],
+      tabs: ['通用'],
+      tabIndex: 0,
+      tabFocus: 'content',
+      selectCount: 2,
+      pinned: 2,
+    },
+  })
+  selectedRenderer.render(selectedState)
+  assert.ok(!stripControl(selected.output()).includes('▸'))
 })
 
 test('panel: 搜索聚焦且无结果时只显示搜索光标，不显示 ▸', () => {
@@ -1404,15 +1576,226 @@ test('scrollbar: scrolling 模式在停止滚动 5 秒后消失', () => {
     state = applyEvent(state, { type: 'scroll', scroll: 3 })
     terminal.reset()
     renderer.render(state)
-    assert.ok(terminal.output().includes('█') || terminal.output().includes('│'))
+    const marks = [...terminal.output().matchAll(/\x1b\[\d+;80H([^\x1b])/g)].map(
+      (match) => match[1],
+    )
+    assert.ok(marks.some((mark) => mark === '█' || mark === '│'))
 
     terminal.reset()
     mock.timers.tick(5_100)
-    assert.ok(!terminal.output().includes('█'))
-    assert.ok(!terminal.output().includes('│'))
+    const cleared = [...terminal.output().matchAll(/\x1b\[\d+;80H([^\x1b])/g)].map(
+      (match) => match[1],
+    )
+    assert.ok(cleared.every((mark) => mark === ' '))
   } finally {
     mock.timers.reset()
   }
+})
+
+test('panel: 标题与状态栏使用 surface 底色', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: '设置', lines: ['内容'], pinned: 1, reserve: 0 },
+  })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[48;2;32;24;21m'))
+  assert.ok(stripControl(terminal.output()).includes('— 设置 —'))
+})
+
+test('tabs: 标签聚焦时当前项使用更强的底色', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '状态',
+      lines: ['内容'],
+      tabs: ['概览', '版本'],
+      tabIndex: 0,
+      tabFocus: 'tabs',
+      pinned: 2,
+    },
+  })
+  renderer.render(state)
+  assert.ok(terminal.output().includes('\x1b[48;2;48;34;29m'))
+})
+
+test('settings: 内容聚焦时选中行只有一个指针', () => {
+  const theme = createTheme(false)
+  const rows = selectRows(
+    {
+      options: [
+        { label: '响铃', description: 'on' },
+        { label: '滚动条', description: 'overflow' },
+      ],
+      index: 0,
+      showSelection: true,
+      width: 40,
+    },
+    theme,
+  )
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: rows.map((row) => row.text),
+      selectCount: rows.length,
+      tabs: ['通用', '回顾'],
+      tabIndex: 0,
+      tabFocus: 'content',
+      search: '',
+      searchActive: false,
+      searchPlaceholder: '搜索设置',
+      pinned: 3,
+      reserve: 1,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  const index = visible.indexOf('响铃')
+  assert.ok(index >= 0)
+  const before = visible.slice(Math.max(0, index - 10), index)
+  assert.equal((before.match(/>/g) ?? []).length, 1)
+})
+
+test('settings: 标签聚焦时内容行完全失活，不再用加粗当第二个光标', () => {
+  const theme = createTheme(true, CLAUDE_COLORS, true)
+  const rows = selectRows(
+    {
+      options: [
+        { label: '自动回顾', description: 'on' },
+        { label: '回顾模型', description: 'current' },
+      ],
+      index: 0,
+      showSelection: false,
+      width: 40,
+    },
+    theme,
+  )
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: rows.map((row) => row.text),
+      selectCount: rows.length,
+      tabs: ['通用', '回顾'],
+      tabIndex: 1,
+      tabFocus: 'tabs',
+      search: '',
+      searchActive: false,
+      searchPlaceholder: '搜索设置',
+      pinned: 3,
+      reserve: 1,
+    },
+  })
+  renderer.render(state)
+
+  const output = terminal.output()
+  assert.ok(!output.includes('\x1b[1m'))
+  const visible = stripControl(output)
+  const index = visible.indexOf('自动回顾')
+  assert.ok(index >= 0)
+  const before = visible.slice(Math.max(0, index - 10), index)
+  assert.equal((before.match(/>/g) ?? []).length, 0)
+})
+
+test('modal: 弹窗打开时输入框不再绘制第二个光标', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: '状态', lines: ['内容'], pinned: 1 },
+  })
+  renderer.render(state)
+
+  assert.ok(!terminal.output().includes('\x1b[7m'))
+  assert.ok(stripControl(terminal.output()).includes('— 状态 —'))
+})
+
+test('tabs: 内容聚焦时当前标签只保留强调色，不再出现第二个光标', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '状态',
+      lines: ['内容'],
+      tabs: ['概览', '版本'],
+      tabIndex: 0,
+      tabFocus: 'content',
+      pinned: 2,
+    },
+  })
+  renderer.render(state)
+
+  const output = terminal.output()
+  const marker = output.indexOf('\x1b[38;2;205;130;110m 概览 ')
+  assert.ok(marker >= 0)
+  const before = output.slice(Math.max(0, marker - 20), marker)
+  assert.ok(!before.includes('\x1b[1m'))
+  assert.ok(!before.includes('48;2;'))
+  assert.ok(stripControl(output).includes('▸ — 状态 —'))
+})
+
+test('statusline: 整行使用 surface 底色', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  renderer.render(initialState('fullscreen'))
+  assert.ok(terminal.output().includes('\x1b[48;2;32;24;21m'))
+})
+
+test('cards: 工具卡片使用左侧竖线与标题底色', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'tool', text: '输出', title: 'read' })
+  renderer.render(state)
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('│ read'))
+  assert.ok(terminal.output().includes('\x1b[48;2;32;24;21m'))
+})
+
+test('cards: 卡片聚焦时不再同时显示输入框光标', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'tool', text: '输出', title: 'read' })
+  state = applyEvent(state, { type: 'focus.card', index: 0 })
+  renderer.render(state)
+
+  assert.ok(terminal.output().includes('\x1b[48;2;48;34;29m'))
+  assert.ok(!terminal.output().includes('\x1b[7m'))
+})
+
+test('messages: 错误与成功使用独立前缀颜色', () => {
+  const errorTerminal = fakeTerminal(60, 18)
+  const errorRenderer = createRenderer(errorTerminal, { color: true })
+  let errorState = initialState('fullscreen')
+  errorState = applyEvent(errorState, { type: 'system', text: '出错了', tone: 'error' })
+  errorRenderer.render(errorState)
+  assert.ok(errorTerminal.output().includes('\x1b[38;2;224;108;117m! '))
+  assert.ok(stripControl(errorTerminal.output()).includes('! 出错了'))
+
+  const successTerminal = fakeTerminal(60, 18)
+  const successRenderer = createRenderer(successTerminal, { color: true })
+  let successState = initialState('fullscreen')
+  successState = applyEvent(successState, { type: 'system', text: '已完成', tone: 'success' })
+  successRenderer.render(successState)
+  assert.ok(successTerminal.output().includes('\x1b[38;2;126;198;153m✓ '))
+  assert.ok(stripControl(successTerminal.output()).includes('✓ 已完成'))
 })
 
 test('modal: 日历单元格可以用鼠标命中', () => {
@@ -1463,4 +1846,136 @@ test('hints: 底部提示不再出现“可用鼠标”', () => {
   })
   renderer.render(state)
   assert.ok(!stripControl(terminal.output()).includes('可用鼠标'))
+})
+
+for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
+  test(`timeline: ${colors.paper} hover, toggle and modal isolation`, () => {
+    const terminal = fakeTerminal(88, 28)
+    const renderer = createRenderer(terminal, { colors, layout: { language: 'en' } })
+    let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'check' })
+    state = applyEvent(state, { type: 'tool', title: 'Read', text: 'detail' })
+    state = applyEvent(state, { type: 'assistant.delta', id: 'reply', text: 'Ready' })
+    renderer.render(state)
+    assert.ok(terminal.output().includes(`\x1b[${colors.paper}m`))
+    assert.ok(stripControl(terminal.output()).includes('Agent'))
+    assert.ok(stripControl(terminal.output()).includes('◆ Ready'))
+    const row = Array.from({length: 28}, (_, i) => i + 1).find(y => renderer.hitCard(10, y) === 'tool-1')
+    assert.ok(row)
+    renderer.hover(10, row)
+    assert.ok(terminal.output().includes(colors.surfaceStrong))
+    state = applyEvent(state, { type: 'expand.tools', expanded: true })
+    renderer.render(state)
+    assert.ok(terminal.output().includes('detail'))
+    const before = terminal.output().length
+    state = applyEvent(state, { type: 'card.toggle', id: 'tool-1' })
+    renderer.render(state)
+    assert.ok(terminal.output().slice(before).includes('Click to expand'))
+    renderer.render(applyEvent(state, { type: 'modal', modal: {title: 'Settings', lines: []} }))
+    assert.equal(renderer.hitCard(10, row), null)
+    renderer.close()
+  })
+}
+
+test('Margin: real empty workspace and input baseline survive startup notices', () => {
+  for (const colors of [MARGIN_LIGHT_COLORS, MARGIN_DARK_COLORS]) {
+    const terminal = fakeTerminal(120, 40)
+    const renderer = createRenderer(terminal, { colors, layout: { language: 'en', prompt: 'Enter >' } })
+    let state = applyEvent(initialState('fullscreen'), { type: 'cwd', text: '/work/studio' })
+    state = applyEvent(state, { type: 'system', text: 'Notice' })
+    renderer.render(state)
+    const text = stripControl(terminal.output())
+    for (const label of ['studio', 'Ready', 'Project', '/settings', 'Notice', 'Enter Send']) assert.ok(text.includes(label), label)
+    assert.ok(!text.includes('╭') && !text.includes('Enter >'))
+    renderer.close()
+  }
+})
+
+test('Margin: input starts at the rule inset without a role label in both states', () => {
+  for (const language of ['en', 'zh-CN'] as const) {
+    for (const busy of [false, true]) {
+      const terminal = fakeTerminal(100, 30)
+      const renderer = createRenderer(terminal, {
+        colors: MARGIN_DARK_COLORS, color: false, layout: { language, prompt: 'Enter >' },
+      })
+      renderer.render({ ...initialState('fullscreen'), input: 'draft', cursor: 5, busy })
+      const row = terminal.output().split(/\x1b\[\d+;1H/).find(line => line.includes('draft'))
+      assert.ok(row)
+      assert.ok(stripControl(row).startsWith('   draft'), JSON.stringify(row))
+      renderer.close()
+    }
+  }
+})
+
+test('Margin: input top and bottom rules both use the brand accent', () => {
+  const terminal = fakeTerminal(100, 30)
+  const renderer = createRenderer(terminal, {
+    colors: MARGIN_DARK_COLORS,
+    color: true,
+    layout: { language: 'en', prompt: 'Enter >' },
+  })
+  renderer.render({ ...initialState('fullscreen'), input: 'draft', cursor: 5 })
+
+  const measure = 100 - 1 - 2 * 3
+  const accentRule = `\x1b[${MARGIN_DARK_COLORS.accent}m${'─'.repeat(measure)}`
+  const faintRule = `\x1b[${MARGIN_DARK_COLORS.faint}m${'─'.repeat(measure)}`
+  const output = terminal.output()
+  assert.equal(output.split(accentRule).length - 1, 2)
+  assert.equal(output.split(faintRule).length - 1, 1)
+  renderer.close()
+})
+
+test('statusbar: clicking the model hit targets the model control', () => {
+  const terminal = fakeTerminal(100, 30)
+  const renderer = createRenderer(terminal, { colors: MARGIN_DARK_COLORS, color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'status', status: { model: 'deepseek-flash' } })
+  renderer.render(state)
+  // The welcome panel also shows the model. Only the status row is actionable.
+  const rows = [...terminal.output().matchAll(/\x1b\[(\d+);1H\x1b\[K([^\x1b]*)/g)]
+  const status = rows.find(row => row[2]?.includes('manual') && row[2].includes('deepseek-flash'))
+  assert.ok(status?.[2])
+  const y = Number(status[1])
+  const x = status[2].indexOf('deepseek-flash') + 1
+  assert.equal(renderer.hit(x, y), 'model')
+  assert.equal(renderer.hit(x + 13, y), 'model')
+  assert.equal(renderer.hit(x - 1, y), null)
+  assert.equal(renderer.hit(90, y), 'model')
+  renderer.close()
+})
+
+test('completion keeps the insertion cursor while browsing matches', () => {
+  for (const colors of [MARGIN_LIGHT_COLORS, MARGIN_DARK_COLORS]) {
+    for (const columns of [32, 100]) {
+      const terminal = fakeTerminal(columns, 30)
+      const renderer = createRenderer(terminal, { colors, color: true, fullRepaint: true })
+      for (const input of ['/', '/m']) {
+        for (const completionIndex of [0, 1]) {
+          const before = terminal.output().length
+          renderer.render({ ...initialState('fullscreen'), input, cursor: input.length, completionIndex })
+          const frame = terminal.output().slice(before)
+          assert.ok(stripControl(frame).includes('/model') || stripControl(frame).includes('/help'))
+          assert.ok(frame.includes(input + '\x1b[7m '), JSON.stringify(frame.slice(-800)))
+        }
+      }
+      renderer.close()
+    }
+  }
+})
+
+test('system notices start at column one outside the agent timeline', () => {
+  for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
+    const terminal = fakeTerminal(100, 32)
+    const renderer = createRenderer(terminal, { colors, color: false, layout: { language: 'en' } })
+    let state = applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'a', text: 'Answer' })
+    state = applyEvent(state, { type: 'system', text: 'Notice\ncontinued' })
+    state = applyEvent(state, { type: 'system', tone: 'success', text: 'Done' })
+    state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
+    renderer.render(state)
+    const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map(row => row.trimEnd())
+    for (const expected of ['· Notice', '  continued', '✓ Done', '! Failed']) {
+      assert.ok(rows.includes(expected), expected)
+    }
+    assert.ok(rows.some(row => row.startsWith('   Agent') && row.includes('◆ Answer')))
+    renderer.close()
+  }
 })

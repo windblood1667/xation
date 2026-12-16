@@ -1,6 +1,5 @@
 import readline from 'node:readline'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -11,11 +10,13 @@ import {
   applyEvent,
   applyKey,
   clampSelect,
-  CLAUDE_COLORS,
+  MARGIN_DARK_COLORS,
+  MARGIN_LIGHT_COLORS,
   colorEnabled,
   commandSuggestions,
   COMMANDS,
   completeCommand,
+  contextTone,
   createEditor,
   createInlineInput,
   createRenderer,
@@ -25,11 +26,12 @@ import {
   formatTokens,
   initialState,
   inlineInputKey,
-  MONO_COLORS,
   moveSelect,
+  padToWidth,
   parseKeys,
   readMode,
   selectRows,
+  textWidth,
   writeMode,
 } from '../../tui/src/index.ts'
 import type {
@@ -37,6 +39,7 @@ import type {
   Key,
   ListHit,
   Renderer,
+  Theme,
   ThemeColors,
   ViewEvent,
   ViewMessage,
@@ -54,11 +57,15 @@ import { installGit, installLocal, listInstalled, removePlugin } from './marketp
 import { createTurnView } from './view.ts'
 import { initProjectMemory } from './init.ts'
 import { loadRecap, saveRecap } from './recap.ts'
-import { requestRecap } from './recap-model.ts'
+import { createRecapRequest } from './recap-request.ts'
 import { filterPanelLines, panelKeyAction } from './panel-focus.ts'
 import type { PanelFocus } from './panel-focus.ts'
-import { buildContextReport } from './context-report.ts'
-import type { ContextReport } from './context-report.ts'
+import { buildContextReport, compactionLinePercent } from './context-report.ts'
+import type { AutocompactSettings, ContextReport } from './context-report.ts'
+import { createUsagePanel } from './usage-panel.ts'
+import { paintContextInfoLine, paintInfoLine } from './info-line.ts'
+import { createWorkspaceSwitch } from './workspace.ts'
+import { messageOf } from './message.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
@@ -107,12 +114,6 @@ type StorageAction =
   | { readonly type: 'clear' }
   | { readonly type: 'convert'; readonly sessionId: string }
 
-interface WorkspaceSwitch {
-  readonly ok: boolean
-  readonly message: string
-  readonly workspace?: string
-}
-
 const REWIND_ACTIONS: ReadonlyArray<{ readonly label: string; readonly mode: RewindMode }> = [
   { label: '对话 + 文件', mode: 'both' },
   { label: '只回退对话', mode: 'conversation' },
@@ -135,10 +136,6 @@ interface PluginStatus {
   readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
   readonly reason?: string
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function copyText(text: string): void {
@@ -188,14 +185,6 @@ function mcpSource(
   }) as { readonly name?: unknown; readonly info?: unknown } | undefined
 }
 
-function expandHome(target: string): string {
-  if (target === '~') return os.homedir()
-  if (target.startsWith('~/') || target.startsWith('~\\')) {
-    return path.join(os.homedir(), target.slice(2))
-  }
-  return target
-}
-
 function openExternal(url: string): void {
   if (!/^https?:\/\//.test(url)) return
   const command =
@@ -219,6 +208,10 @@ const DEFAULT_EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high']
 
 function isEffortLevel(value: unknown): value is EffortLevel {
   return typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
+}
+
+function effortHasSplash(value: EffortLevel | null): boolean {
+  return value === 'high' || value === 'xhigh' || value === 'max'
 }
 
 function parseEffort(value: string | undefined): EffortLevel | null {
@@ -294,67 +287,9 @@ diagnostics = runtime.client('diagnostics')
 model = runtime.client('chat-model')
 jobs = runtime.client('jobs')
 
-interface UsageCalendarCell {
-  readonly date: string
-  readonly row: number
-  readonly col: number
-}
+const switchWorkspace = createWorkspaceSwitch(loop, tools, policy, jobs)
+const generateRecapText = createRecapRequest(settings, loop)
 
-interface UsageCalendarPanel {
-  readonly title: string
-  readonly lines: readonly string[]
-  readonly hint: string
-  readonly cells: readonly UsageCalendarCell[]
-}
-
-interface UsageDetailPanel {
-  readonly title: string
-  readonly lines: readonly string[]
-  readonly hint: string
-}
-
-const usageCalendar = runtime.has('usage-calendar')
-  ? runtime.client('usage-calendar')
-  : null
-
-function usageLines(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null
-  return value.every((line): line is string => typeof line === 'string') ? value : null
-}
-
-function asUsageCalendarPanel(value: unknown): UsageCalendarPanel | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
-  const panel = value as Record<string, unknown>
-  const lines = usageLines(panel['lines'])
-  if (typeof panel['title'] !== 'string' || typeof panel['hint'] !== 'string' || lines === null) {
-    return null
-  }
-  if (!Array.isArray(panel['cells'])) return null
-  const cells: UsageCalendarCell[] = []
-  for (const raw of panel['cells']) {
-    if (raw === null || typeof raw !== 'object') return null
-    const cell = raw as Record<string, unknown>
-    if (
-      typeof cell['date'] !== 'string' ||
-      typeof cell['row'] !== 'number' ||
-      typeof cell['col'] !== 'number'
-    ) {
-      return null
-    }
-    cells.push({ date: cell['date'], row: cell['row'], col: cell['col'] })
-  }
-  return { title: panel['title'], lines, hint: panel['hint'], cells }
-}
-
-function asUsageDetailPanel(value: unknown): UsageDetailPanel | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
-  const panel = value as Record<string, unknown>
-  const lines = usageLines(panel['lines'])
-  if (typeof panel['title'] !== 'string' || typeof panel['hint'] !== 'string' || lines === null) {
-    return null
-  }
-  return { title: panel['title'], lines, hint: panel['hint'] }
-}
 mode = String(await policy.call('getMode', {}))
 try {
   const listed = (await policy.call('modes', {})) as string[]
@@ -455,11 +390,7 @@ async function turn(
     readonly options: readonly string[]
     readonly allowInput: boolean
   }) => void,
-  autocompact: {
-    readonly mode?: string
-    readonly percent?: string
-    readonly tokens?: string
-  } | null,
+  autocompact: AutocompactSettings | null,
   signal?: AbortSignal,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
@@ -508,91 +439,6 @@ async function turn(
         sessionTokens: chunk.sessionTokens ?? 0,
       })
     }
-  }
-}
-
-async function generateRecapText(): Promise<string | null> {
-  const stored = (await settings.call('all', {})) as Record<string, string>
-  if ((stored['recap.provider'] ?? 'current') !== 'endpoint') {
-    return (await loop.call('recap', {})) as string | null
-  }
-
-  const records = (await loop.call('history', {})) as SessionRecord[]
-  if (records.length === 0) return null
-  return requestRecap(
-    {
-      baseUrl: stored['recap.baseUrl'] ?? '',
-      model: stored['recap.model'] ?? '',
-      apiKey: stored['recap.apiKey'] ?? '',
-    },
-    records,
-  )
-}
-
-async function switchWorkspace(target: string): Promise<WorkspaceSwitch> {
-  const previous = process.env['XATION_WORKSPACE'] ?? process.cwd()
-  const resolved = path.resolve(previous, expandHome(target))
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-    return {
-      ok: false,
-      message: `目录不存在：${resolved}；/cd 到一个已存在的目录`,
-    }
-  }
-
-  const real = fs.realpathSync(resolved)
-  const clients = [
-    ['循环', loop],
-    ['工具', tools],
-    ['策略', policy],
-    ['任务', jobs],
-  ] as const
-  const results = await Promise.allSettled(
-    clients.map(([, client]) => client.call('setWorkspace', { path: real })),
-  )
-  const failed = results.flatMap((result, index) => {
-    if (result.status === 'fulfilled') return []
-    const name = clients[index]?.[0] ?? '未知'
-    return [`${name}：${messageOf(result.reason)}`]
-  })
-
-  if (failed.length > 0) {
-    await Promise.allSettled(
-      clients.map(([, client]) => client.call('setWorkspace', { path: previous })),
-    )
-    return {
-      ok: false,
-      message: `工作区切换失败：${failed.join('；')}。已尝试回到 ${previous}`,
-    }
-  }
-
-  const warnings: string[] = []
-  const toolResult = results[1]
-  if (toolResult?.status === 'fulfilled') {
-    const value = toolResult.value as { warnings?: unknown }
-    if (Array.isArray(value.warnings)) {
-      warnings.push(...value.warnings.filter((item): item is string => typeof item === 'string'))
-    }
-  }
-
-  try {
-    process.chdir(real)
-  } catch (error) {
-    await Promise.allSettled(
-      clients.map(([, client]) => client.call('setWorkspace', { path: previous })),
-    )
-    return {
-      ok: false,
-      message: `无法进入 ${real}：${messageOf(error)}。已尝试回到 ${previous}`,
-    }
-  }
-
-  process.env['XATION_WORKSPACE'] = real
-  return {
-    ok: true,
-    message: `工作区已切换到 ${real}（会话不变${isTrusted(real) ? '' : '；新目录未信任，写入前会询问'}）${
-      warnings.length > 0 ? `\n工具提醒：${warnings.join('；')}` : ''
-    }`,
-    workspace: real,
   }
 }
 
@@ -1372,7 +1218,7 @@ function runInteractive(): void {
 
   function colors(): ThemeColors {
     return {
-      ...(tuiConfig.theme === 'mono' ? MONO_COLORS : CLAUDE_COLORS),
+      ...(tuiConfig.theme === 'margin-light' ? MARGIN_LIGHT_COLORS : MARGIN_DARK_COLORS),
       ...(customColors ?? {}),
     }
   }
@@ -1425,12 +1271,12 @@ function runInteractive(): void {
   let contextOpen = false
   let contextIndex = 0
   let contextTexts: string[] = []
-  let usageOpen = false
-  let usageYear = new Date().getFullYear()
-  let usageMonth = new Date().getMonth() + 1
-  let usageSelected = ''
-  let usageView: 'month' | 'day' = 'month'
-  let usageCells: readonly UsageCalendarCell[] = []
+  const usage = createUsagePanel(
+    runtime.has('usage-calendar') ? runtime.client('usage-calendar') : null,
+    set,
+    () => createTheme(colorEnabled(), colors()),
+    () => tuiConfig.panelHeight,
+  )
   let settingsTab = 0
   let sessionsOpen = false
   let sessionIndex = 0
@@ -1440,6 +1286,10 @@ function runInteractive(): void {
   let sessionSearchActive = false
   let providerOpen = false
   let providerIndex = 0
+  let choosingModel = false
+  let modelFilter = ''
+  let modelChoices: string[] = []
+  let pickerScroll = 0
   let providerPresets: Preset[] = []
   let rewindOpen = false
   let rewindIndex = 0
@@ -1507,6 +1357,7 @@ function runInteractive(): void {
       panelHeight: tuiConfig.panelHeight,
       scrollbar: tuiConfig.scrollbar,
       mouse: true,
+      language: tuiConfig.language,
     },
   })
 
@@ -1525,6 +1376,7 @@ function runInteractive(): void {
         panelHeight: tuiConfig.panelHeight,
         scrollbar: tuiConfig.scrollbar,
         mouse: true,
+        language: tuiConfig.language,
       },
     })
   }
@@ -1546,10 +1398,15 @@ function runInteractive(): void {
     renderer.render(state)
   }
 
+  function setError(text: string): void {
+    set({ type: 'system', text, tone: 'error' })
+  }
+
   let animationFrame = 0
   setInterval(() => {
     if (state.mode !== 'fullscreen' || state.setup !== null) return
-    if (active === null && effort !== 'high') return
+    const contextDanger = state.contextPct !== null && state.contextPct >= state.contextDangerAt
+    if (active === null && !effortHasSplash(effort) && !contextDanger) return
     if (!colorEnabled()) return
     animationFrame = (animationFrame + 1) % 100_000
     set({ type: 'animation.frame', frame: animationFrame })
@@ -1633,6 +1490,10 @@ function runInteractive(): void {
           sessionInput += usage.inputTokens
           sessionOutput += usage.outputTokens
           reported += usage.outputTokens
+          set({
+            type: 'context.threshold',
+            compactionPct: compactionLinePercent(autocompact, usage.contextWindow),
+          })
           set(usage)
           if (reported > 0) {
             tokens = reported
@@ -1664,7 +1525,7 @@ function runInteractive(): void {
         return
       }
 
-      set({ type: 'system', text: `出错了：${message}` })
+      setError(`出错了：${message}`)
     } finally {
       clearInterval(ticker)
       if (askData !== null) closeAsk()
@@ -1841,55 +1702,59 @@ function runInteractive(): void {
     }
   }
 
+  const english = () => tuiConfig.language === 'en'
+
   function settingItems(): SettingItem[] {
     const recapProvider = settingsValues['recap.provider'] ?? 'current'
     const provider = settingsValues['approver.provider'] ?? 'current'
     return [
-      { key: 'notify', label: '响铃', kind: 'boolean' },
-      { key: 'scrollOnSend', label: '发送后回到底部', kind: 'boolean' },
+      { key: 'theme', label: english() ? 'Theme' : '主题', kind: 'choice', values: ['margin-dark', 'margin-light'] },
+      { key: 'language', label: english() ? 'Language' : '语言', kind: 'choice', values: ['en', 'zh-CN'] },
+      { key: 'notify', label: english() ? 'Notifications' : '响铃', kind: 'boolean' },
+      { key: 'scrollOnSend', label: english() ? 'Scroll on send' : '发送后回到底部', kind: 'boolean' },
       {
         key: 'panelHeight',
-        label: '弹窗行数',
+        label: english() ? 'Panel height' : '弹窗行数',
         kind: 'choice',
         values: ['6', '8', '12', '16'],
       },
       {
         key: 'scrollbar',
-        label: '滚动条',
+        label: english() ? 'Scrollbar' : '滚动条',
         kind: 'choice',
         values: ['always', 'overflow', 'scrolling', 'hidden'],
       },
       {
         key: 'suggestionLimit',
-        label: '补全条数',
+        label: english() ? 'Suggestions' : '补全条数',
         kind: 'choice',
         values: ['4', '6', '8', '12', '16'],
       },
-      { key: 'recap.enabled', label: '自动回顾', kind: 'boolean' },
+      { key: 'recap.enabled', label: english() ? 'Auto recap' : '自动回顾', kind: 'boolean' },
       {
         key: 'recap.provider',
-        label: '回顾模型',
+        label: english() ? 'Recap model' : '回顾模型',
         kind: 'choice',
         values: ['current', 'endpoint'],
       },
       ...(recapProvider === 'endpoint'
         ? [
-            { key: 'recap.baseUrl' as const, label: '回顾地址', kind: 'text' as const },
-            { key: 'recap.model' as const, label: '回顾模型名', kind: 'text' as const },
-            { key: 'recap.apiKey' as const, label: '回顾密钥', kind: 'secret' as const },
+            { key: 'recap.baseUrl' as const, label: english() ? 'Endpoint' : '回顾地址', kind: 'text' as const },
+            { key: 'recap.model' as const, label: english() ? 'Model' : '回顾模型名', kind: 'text' as const },
+            { key: 'recap.apiKey' as const, label: english() ? 'API key' : '回顾密钥', kind: 'secret' as const },
           ]
         : []),
       {
         key: 'approver.provider',
-        label: '审批器',
+        label: english() ? 'Approver' : '审批器',
         kind: 'choice',
         values: ['current', 'endpoint', 'allow-all', 'ask'],
       },
       ...(provider === 'endpoint'
         ? [
-            { key: 'approver.baseUrl' as const, label: '审批器地址', kind: 'text' as const },
-            { key: 'approver.model' as const, label: '审批器模型', kind: 'text' as const },
-            { key: 'approver.apiKey' as const, label: '审批器密钥', kind: 'secret' as const },
+            { key: 'approver.baseUrl' as const, label: english() ? 'Endpoint' : '审批器地址', kind: 'text' as const },
+            { key: 'approver.model' as const, label: english() ? 'Model' : '审批器模型', kind: 'text' as const },
+            { key: 'approver.apiKey' as const, label: english() ? 'API key' : '审批器密钥', kind: 'secret' as const },
           ]
         : []),
       ...settingsSchema,
@@ -1897,21 +1762,21 @@ function runInteractive(): void {
   }
 
   function settingsTabs(): readonly string[] {
-    return ['通用', '回顾', '审批', '插件']
+    return english() ? ['General', 'Recap', 'Approvals', 'Plugins'] : ['通用', '回顾', '审批', '插件']
   }
 
   function settingsItemsForTab(): SettingItem[] {
     const all = settingItems()
     if (settingsTab === 0) {
       return all.filter((item) =>
-        ['notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key),
+        ['theme', 'language', 'notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key),
       )
     }
     if (settingsTab === 1) return all.filter((item) => item.key.startsWith('recap.'))
     if (settingsTab === 2) return all.filter((item) => item.key.startsWith('approver.'))
     return all.filter(
       (item) =>
-        !['notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key) &&
+        !['theme', 'language', 'notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key) &&
         !item.key.startsWith('recap.') &&
         !item.key.startsWith('approver.'),
     )
@@ -1928,6 +1793,7 @@ function runInteractive(): void {
   }
 
   function settingValue(item: SettingItem): string {
+    if (item.key === 'theme' || item.key === 'language') return tuiConfig[item.key]
     if (item.key === 'notify') return tuiConfig.notify
     if (item.key === 'scrollOnSend') return tuiConfig.scrollOnSend
     if (item.key === 'panelHeight') return String(tuiConfig.panelHeight)
@@ -1952,6 +1818,8 @@ function runInteractive(): void {
     settingsIndex = clampSelect(settingsIndex, items.length)
     const theme = createTheme(colorEnabled(), colors())
     const editing = settingsEdit
+    const labelWidth = Math.max(0, ...items.map((item) => textWidth(item.label)))
+    const currentLabel = padToWidth(items[settingsIndex]?.label ?? '', labelWidth)
     const input =
       editing === null
         ? undefined
@@ -1962,33 +1830,37 @@ function runInteractive(): void {
                 : editing.input.value,
             cursor: editing.input.cursor,
             placeholder: '',
-            prefix: `${items[settingsIndex]?.label.padEnd(8) ?? ''} `,
+            prefix: `${currentLabel}  `,
           }
     const rows = selectRows(
       {
         options: items.map((item) => ({
-          label: `${item.label.padEnd(8, ' ')} ${settingDisplay(item)}`,
+          label: padToWidth(item.label, labelWidth),
+          description: settingDisplay(item),
         })),
         index: settingsIndex,
         showSelection: settingsFocus === 'content',
+        width: Math.max(1, terminal.columns - 3),
         ...(input === undefined ? {} : { input, inputIndex: settingsIndex }),
       },
       theme,
     )
     const lines = [
       ...rows.map((row) => row.text),
-      editing !== null
-        ? 'Enter 保存 · Esc 取消'
-        : settingsFocus === 'tabs'
-          ? '←→ 标签 · ↓ 搜索 · Enter 列表 · Esc 关闭'
-          : settingsFocus === 'search'
-            ? '输入筛选 · ↑ 标签 · ↓ 列表 · Esc 返回'
-            : '↑↓ 选择 · ←→ 改值 · Enter 编辑 · ↑ 搜索 · Esc 关闭',
+      theme.faint(
+        editing !== null
+          ? english() ? 'Enter Save · Esc Cancel' : 'Enter 保存 · Esc 取消'
+          : settingsFocus === 'tabs'
+            ? english() ? 'Esc Close · ←→ Tabs · ↓ Search' : '←→ 标签 · ↓ 搜索 · Enter 列表 · Esc 关闭'
+            : settingsFocus === 'search'
+              ? english() ? 'Esc Back · ↑ Tabs · ↓ List' : '输入筛选 · ↑ 标签 · ↓ 列表 · Esc 返回'
+              : english() ? 'Esc Close · Enter Edit · ←→ Change' : '↑↓ 选择 · ←→ 改值 · Enter 编辑 · ↑ 搜索 · Esc 关闭',
+      ),
     ]
     set({
       type: 'modal',
       modal: {
-        title: '设置',
+        title: english() ? 'Settings' : '设置',
         lines,
         selectCount: items.length,
         tabs: settingsTabs(),
@@ -1996,7 +1868,7 @@ function runInteractive(): void {
         tabFocus: settingsFocus,
         search: settingsSearch,
         searchActive: settingsFocus === 'search',
-        searchPlaceholder: '搜索设置',
+        searchPlaceholder: english() ? 'Search settings' : '搜索设置',
         pinned: 3,
         reserve: 1,
         ensureVisible: settingsIndex,
@@ -2010,7 +1882,7 @@ function runInteractive(): void {
       settingsValues = (await settings.call('all', {})) as Record<string, string>
     } catch (error) {
       settingsValues = {}
-      set({ type: 'system', text: `读取设置失败：${messageOf(error)}` })
+      setError(`读取设置失败：${messageOf(error)}`)
     }
 
     settingsSchema = []
@@ -2061,7 +1933,7 @@ function runInteractive(): void {
         }
       }
     } catch (error) {
-      set({ type: 'system', text: `读取插件配置失败：${messageOf(error)}` })
+      setError(`读取插件配置失败：${messageOf(error)}`)
     }
 
     providerOpen = false
@@ -2081,7 +1953,28 @@ function runInteractive(): void {
   }
 
   function infoLines(text: string | undefined): string[] {
-    return filterPanelLines((text ?? '没有内容').split('\n'), infoSearch)
+    return filterPanelLines((text ?? '（暂无内容）').split('\n'), infoSearch)
+  }
+
+  function paintedInfoLines(text: string | undefined, theme: Theme): string[] {
+    return infoLines(text).map((line) => paintInfoLine(line, theme))
+  }
+
+  function paintContextBar(line: string, theme: Theme): string {
+    let filled = 0
+    let empty = 0
+    for (const character of line) {
+      if (character === '█') filled += 1
+      else if (character === '░') empty += 1
+    }
+    if (filled + empty === 0) return paintInfoLine(line, theme)
+    const pct = state.contextPct
+    const tone = pct === null ? theme.muted : contextTone(theme, pct, state.contextDangerAt)
+    const filledText = '█'.repeat(filled)
+    const paintedFill = pct !== null && pct >= state.contextDangerAt
+      ? theme.bold(tone(filledText))
+      : tone(filledText)
+    return `${paintedFill}${theme.faint('░'.repeat(empty))}`
   }
 
   function infoHint(): string {
@@ -2189,12 +2082,13 @@ function runInteractive(): void {
   function statusModal(): void {
     const tabs = ['概览', '版本']
     statusIndex = clampSelect(statusIndex, tabs.length)
-    const detail = statusTexts[statusIndex] ?? '没有内容'
+    const detail = statusTexts[statusIndex] ?? '（暂无内容）'
+    const theme = createTheme(colorEnabled(), colors())
     set({
       type: 'modal',
       modal: {
         title: '状态',
-        lines: [...infoLines(detail), infoHint()],
+        lines: [...paintedInfoLines(detail, theme), theme.faint(infoHint())],
         tabs,
         tabIndex: statusIndex,
         tabFocus: infoFocus,
@@ -2258,12 +2152,13 @@ function runInteractive(): void {
   function pluginsModal(): void {
     const tabs = ['已安装', '运行', '错误']
     pluginsIndex = clampSelect(pluginsIndex, tabs.length)
-    const detail = pluginsTexts[pluginsIndex] ?? '没有内容'
+    const detail = pluginsTexts[pluginsIndex] ?? '（暂无内容）'
+    const theme = createTheme(colorEnabled(), colors())
     set({
       type: 'modal',
       modal: {
         title: '插件',
-        lines: [...infoLines(detail), infoHint()],
+        lines: [...paintedInfoLines(detail, theme), theme.faint(infoHint())],
         tabs,
         tabIndex: pluginsIndex,
         tabFocus: infoFocus,
@@ -2286,8 +2181,8 @@ function runInteractive(): void {
       pluginsTexts = [
         installed.length > 0
           ? installed.map((plugin) => `${plugin.name}@${plugin.version}`).join('\n')
-          : '没有安装插件',
-        details.length > 0 ? details.join('\n') : '没有运行中的插件',
+          : '（暂无插件）',
+        details.length > 0 ? details.join('\n') : '（暂无运行中的插件）',
         failed.length > 0
           ? failed
               .map(
@@ -2295,7 +2190,7 @@ function runInteractive(): void {
                   `${plugin.name} ${plugin.state}${(plugin.reason ?? '').length > 0 ? `\n  ${plugin.reason}` : ''}`,
               )
               .join('\n')
-          : '没有异常插件',
+          : '（暂无异常插件）',
       ]
       if (pluginsOpen) pluginsModal()
     } catch (error) {
@@ -2340,12 +2235,13 @@ function runInteractive(): void {
   function mcpModal(): void {
     const tabs = ['服务器', '工具', '配置', '警告']
     mcpIndex = clampSelect(mcpIndex, tabs.length)
-    const detail = mcpTexts[mcpIndex] ?? '没有内容'
+    const detail = mcpTexts[mcpIndex] ?? '（暂无内容）'
+    const theme = createTheme(colorEnabled(), colors())
     set({
       type: 'modal',
       modal: {
         title: 'MCP',
-        lines: [...infoLines(detail), infoHint()],
+        lines: [...paintedInfoLines(detail, theme), theme.faint(infoHint())],
         tabs,
         tabIndex: mcpIndex,
         tabFocus: infoFocus,
@@ -2366,9 +2262,9 @@ function runInteractive(): void {
       if (entry === undefined) {
         mcpTexts = [
           'MCP 插件没有安装；安装 tool-mcp',
-          '没有 MCP 工具',
-          '没有配置文件',
-          '没有警告',
+          '（暂无 MCP 工具）',
+          '（暂无配置文件）',
+          '（暂无警告）',
         ]
       } else {
         const info = (entry.info ?? {}) as {
@@ -2392,10 +2288,10 @@ function runInteractive(): void {
             ? configured
                 .map((name) => `${connected.has(name) ? '✓' : '✗'} ${name}`)
                 .join('\n')
-            : '没有配置服务器',
-          toolsList.length > 0 ? toolsList.join('\n') : '没有 MCP 工具',
-          files.length > 0 ? files.join('\n') : '没有配置文件',
-          warnings.length > 0 ? warnings.join('\n') : '没有警告',
+            : '（暂无服务器）',
+          toolsList.length > 0 ? toolsList.join('\n') : '（暂无 MCP 工具）',
+          files.length > 0 ? files.join('\n') : '（暂无配置文件）',
+          warnings.length > 0 ? warnings.join('\n') : '（暂无警告）',
         ]
       }
       if (mcpOpen) mcpModal()
@@ -2441,12 +2337,20 @@ function runInteractive(): void {
   function contextModal(): void {
     const tabs = ['占用', '明细']
     contextIndex = clampSelect(contextIndex, tabs.length)
-    const detail = contextTexts[contextIndex] ?? '没有内容'
+    const detail = contextTexts[contextIndex] ?? '（暂无内容）'
+    const theme = createTheme(colorEnabled(), colors())
+    const lines = infoLines(detail).map((line, index) =>
+      contextIndex === 0 && index === 0
+        ? paintContextBar(line, theme)
+        : contextIndex === 0
+          ? paintContextInfoLine(line, theme, state.contextPct, state.contextDangerAt)
+          : paintInfoLine(line, theme),
+    )
     set({
       type: 'modal',
       modal: {
         title: '上下文',
-        lines: [...infoLines(detail), infoHint()],
+        lines: [...lines, theme.faint(infoHint())],
         tabs,
         tabIndex: contextIndex,
         tabFocus: infoFocus,
@@ -2511,161 +2415,6 @@ function runInteractive(): void {
         void loadContext()
       },
     })
-  }
-
-  function setUsageModal(panel: UsageCalendarPanel): void {
-    usageCells = panel.cells
-    const selectedRow = panel.cells.find((cell) => cell.date === usageSelected)?.row ?? 0
-    set({
-      type: 'scroll',
-      scroll: Math.max(0, selectedRow - Math.max(1, tuiConfig.panelHeight) + 1),
-    })
-    set({
-      type: 'modal',
-      modal: {
-        title: panel.title,
-        lines: [...panel.lines, panel.hint],
-        pinned: 1,
-        reserve: 1,
-        cells: panel.cells.map((cell, index) => ({
-          index,
-          row: cell.row,
-          start: 2 + cell.col * 4,
-          end: 2 + cell.col * 4 + 3,
-        })),
-      },
-    })
-  }
-
-  async function loadUsageMonth(): Promise<void> {
-    if (usageCalendar === null) {
-      set({
-        type: 'system',
-        text: '没有安装用量日历插件；安装 usage-calendar 后可用 /usage',
-      })
-      return
-    }
-    try {
-      const raw = await usageCalendar.call('calendar', {
-        year: usageYear,
-        month: usageMonth,
-        selected: usageSelected,
-      })
-      const panel = asUsageCalendarPanel(raw)
-      if (panel === null) throw new Error('日历插件返回的形状不对')
-      setUsageModal(panel)
-      usageOpen = true
-    } catch (error) {
-      set({ type: 'system', text: `读取用量日历失败：${messageOf(error)}` })
-    }
-  }
-
-  async function openUsage(): Promise<void> {
-    if (usageCalendar === null) {
-      set({
-        type: 'system',
-        text: '没有安装用量日历插件；安装 usage-calendar 后可用 /usage',
-      })
-      return
-    }
-    panelScrollBefore = state.scroll
-    const now = new Date()
-    usageYear = now.getFullYear()
-    usageMonth = now.getMonth() + 1
-    usageSelected = `${usageYear}-${String(usageMonth).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    usageView = 'month'
-    set({ type: 'scroll', scroll: 0 })
-    await loadUsageMonth()
-  }
-
-  async function openUsageDay(date: string): Promise<void> {
-    if (usageCalendar === null) return
-    try {
-      const raw = await usageCalendar.call('details', { date })
-      const panel = asUsageDetailPanel(raw)
-      if (panel === null) throw new Error('明细插件返回的形状不对')
-      usageView = 'day'
-      usageSelected = date
-      set({
-        type: 'modal',
-        modal: {
-          title: panel.title,
-          lines: [...panel.lines, panel.hint],
-          pinned: 1,
-          reserve: 1,
-        },
-      })
-    } catch (error) {
-      set({ type: 'system', text: `读取用量明细失败：${messageOf(error)}` })
-    }
-  }
-
-  function moveUsageSelection(days: number): void {
-    const [yearPart, monthPart, dayPart] = usageSelected.split('-')
-    const year = Number(yearPart)
-    const month = Number(monthPart)
-    const day = Number(dayPart)
-    if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return
-    const next = new Date(year, month - 1, day)
-    next.setDate(next.getDate() + days)
-    if (next.getFullYear() !== usageYear || next.getMonth() + 1 !== usageMonth) return
-    usageSelected = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`
-    void loadUsageMonth()
-  }
-
-  function shiftUsageMonth(delta: number): void {
-    const next = new Date(usageYear, usageMonth - 1 + delta, 1)
-    usageYear = next.getFullYear()
-    usageMonth = next.getMonth() + 1
-    usageSelected = `${usageYear}-${String(usageMonth).padStart(2, '0')}-01`
-    void loadUsageMonth()
-  }
-
-  function closeUsage(): void {
-    usageOpen = false
-    set({ type: 'modal', modal: null })
-    set({ type: 'scroll', scroll: panelScrollBefore })
-  }
-
-  function handleUsageKey(key: Key): void {
-    if (usageView === 'day') {
-      if (key.type === 'escape') {
-        usageView = 'month'
-        void loadUsageMonth()
-      }
-      return
-    }
-    if (key.type === 'escape') {
-      closeUsage()
-      return
-    }
-    if (key.type === 'left') {
-      moveUsageSelection(-1)
-      return
-    }
-    if (key.type === 'right') {
-      moveUsageSelection(1)
-      return
-    }
-    if (key.type === 'up') {
-      moveUsageSelection(-7)
-      return
-    }
-    if (key.type === 'down') {
-      moveUsageSelection(7)
-      return
-    }
-    if (key.type === 'pageup' || (key.type === 'text' && key.text === '[')) {
-      shiftUsageMonth(-1)
-      return
-    }
-    if (key.type === 'pagedown' || (key.type === 'text' && key.text === ']')) {
-      shiftUsageMonth(1)
-      return
-    }
-    if (key.type === 'enter') {
-      void openUsageDay(usageSelected)
-    }
   }
 
   function selectPanelTab(index: number): boolean {
@@ -2746,14 +2495,17 @@ function runInteractive(): void {
         options: sessionVisible.map((summary) => ({ label: sessionLabel(summary) })),
         index: sessionIndex,
         showSelection: !sessionSearchActive,
+        width: Math.max(1, terminal.columns - 3),
       },
       theme,
     )
     const lines = [
       ...rows.map((row) => row.text),
-      sessionSearchActive
-        ? '输入筛选 · ↓ 列表 · Esc 返回'
-        : '↑↓ 选择 · Enter 恢复 · / 搜索 · Esc 关闭',
+      theme.faint(
+        sessionSearchActive
+          ? '输入筛选 · ↓ 列表 · Esc 返回'
+          : '↑↓ 选择 · Enter 恢复 · / 搜索 · Esc 关闭',
+      ),
     ]
     set({
       type: 'modal',
@@ -2788,7 +2540,7 @@ function runInteractive(): void {
       settingsOpen = false
       sessionsModal()
     } catch (error) {
-      set({ type: 'system', text: `读取会话失败：${messageOf(error)}` })
+      setError(`读取会话失败：${messageOf(error)}`)
     }
   }
 
@@ -2842,7 +2594,7 @@ function runInteractive(): void {
       saveRecap(xationHome(), id, messages, text)
       set({ type: 'system', text: `回顾：${text}` })
     } catch (error) {
-      set({ type: 'system', text: `自动回顾失败：${messageOf(error)}` })
+      setError(`自动回顾失败：${messageOf(error)}`)
     }
   }
 
@@ -2879,7 +2631,7 @@ function runInteractive(): void {
       set({ type: 'system', text: `已恢复会话 ${data.id}` })
       showStoredRecap(data.id)
     } catch (error) {
-      set({ type: 'system', text: `恢复失败：${messageOf(error)}` })
+      setError(`恢复失败：${messageOf(error)}`)
     }
   }
 
@@ -2945,10 +2697,14 @@ function runInteractive(): void {
       {
         options: rewindChoices.map((choice) => ({ label: rewindLabel(choice.record) })),
         index: rewindIndex,
+        width: Math.max(1, terminal.columns - 3),
       },
       theme,
     )
-    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 继续 · Esc 关闭']
+    const lines = [
+      ...rows.map((row) => row.text),
+      theme.faint('↑↓ 选择 · Enter 继续 · Esc 关闭'),
+    ]
     set({
       type: 'modal',
       modal: {
@@ -2986,7 +2742,7 @@ function runInteractive(): void {
       providerOpen = false
       rewindModal()
     } catch (error) {
-      set({ type: 'system', text: `读取会话失败：${messageOf(error)}` })
+      setError(`读取会话失败：${messageOf(error)}`)
     }
   }
 
@@ -3006,10 +2762,14 @@ function runInteractive(): void {
       {
         options: REWIND_ACTIONS.map((action) => ({ label: action.label })),
         index: rewindActionIndex,
+        width: Math.max(1, terminal.columns - 3),
       },
       theme,
     )
-    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 执行 · Esc 返回']
+    const lines = [
+      ...rows.map((row) => row.text),
+      theme.faint('↑↓ 选择 · Enter 执行 · Esc 返回'),
+    ]
     set({
       type: 'modal',
       modal: {
@@ -3119,7 +2879,7 @@ function runInteractive(): void {
 
       set({ type: 'system', text: messages.join('\n') })
     } catch (error) {
-      set({ type: 'system', text: `回退失败：${messageOf(error)}` })
+      setError(`回退失败：${messageOf(error)}`)
     }
   }
 
@@ -3147,7 +2907,7 @@ function runInteractive(): void {
         text: `已开始新会话 ${result.id}${storage === undefined ? '' : `（${storageLabel(storage)}）`}`,
       })
     } catch (error) {
-      set({ type: 'system', text: `新建会话失败：${messageOf(error)}` })
+      setError(`新建会话失败：${messageOf(error)}`)
     }
   }
 
@@ -3169,7 +2929,7 @@ function runInteractive(): void {
           : `会话 ${sessionId} 已经使用 ${storageLabel(result.to)}`,
       })
     } catch (error) {
-      set({ type: 'system', text: `转换失败：${messageOf(error)}` })
+      setError(`转换失败：${messageOf(error)}`)
     }
   }
 
@@ -3187,10 +2947,14 @@ function runInteractive(): void {
       {
         options: storageChoices.map((name) => ({ label: storageLabel(name) })),
         index: storageIndex,
+        width: Math.max(1, terminal.columns - 3),
       },
       theme,
     )
-    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 确认 · Esc 取消']
+    const lines = [
+      ...rows.map((row) => row.text),
+      theme.faint('↑↓ 选择 · Enter 确认 · Esc 取消'),
+    ]
     set({
       type: 'modal',
       modal: {
@@ -3233,7 +2997,7 @@ function runInteractive(): void {
       providerOpen = false
       storageModal()
     } catch (error) {
-      set({ type: 'system', text: `读取存储列表失败：${messageOf(error)}` })
+      setError(`读取存储列表失败：${messageOf(error)}`)
     }
   }
 
@@ -3303,7 +3067,7 @@ function runInteractive(): void {
         ].join('\n'),
       })
     } catch (error) {
-      set({ type: 'system', text: `读取存储列表失败：${messageOf(error)}` })
+      setError(`读取存储列表失败：${messageOf(error)}`)
     }
   }
 
@@ -3328,23 +3092,70 @@ function runInteractive(): void {
     await doConvert(sessionId, storage)
   }
 
+  function visibleModels(): string[] {
+    return modelChoices.filter(name => name.toLowerCase().includes(modelFilter.toLowerCase()))
+  }
+
+  function openModels(): void {
+    if (providerOpen) return
+    pickerScroll = state.scroll
+    modelFilter = ''
+    modelChoices = [...new Set([modelName, ...modelChoices].filter(Boolean))]
+    providerIndex = 0
+    choosingModel = true
+    providerOpen = true
+    set({ type: 'scroll', scroll: 0 })
+    providerModal()
+  }
+
+  function closePicker(): void {
+    providerOpen = false
+    choosingModel = false
+    set({ type: 'modal', modal: null })
+    set({ type: 'scroll', scroll: pickerScroll })
+  }
+
+  function modelModal(): void {
+    const theme = createTheme(colorEnabled(), colors())
+    const options = visibleModels().map(name => ({
+      label: name, description: name === modelName ? (english() ? 'Current' : '当前') : '',
+    }))
+    if (modelFilter.trim() && !modelChoices.includes(modelFilter.trim())) {
+      options.push({ label: modelFilter.trim(), description: english() ? 'Use model ID' : '使用模型名' })
+    }
+    options.push({ label: english() ? 'Manage providers' : '管理提供商', description: '/provider' })
+    const rows = selectRows({ options, index: providerIndex, width: Math.max(1, terminal.columns - 3) }, theme)
+    const hint = english() ? 'Esc Close · Type model ID · Enter Select' : 'Esc 关闭 · 输入模型名 · Enter 选择'
+    set({ type: 'modal', modal: {
+      title: english() ? 'Models' : '模型', search: modelFilter, searchActive: true,
+      searchPlaceholder: english() ? 'Search or enter a model ID' : '搜索或输入模型名',
+      lines: [...rows.map(row => row.text), theme.faint(hint)], selectCount: options.length,
+      pinned: 2, reserve: 1, ensureVisible: providerIndex,
+    } })
+  }
+
   function providerModal(): void {
+    if (choosingModel) return modelModal()
     const theme = createTheme(colorEnabled(), colors())
     const rows = selectRows(
       {
         options: providerPresets.map((preset) => ({
-          label: preset.label,
-          description: preset.baseUrl.length > 0 ? `${preset.baseUrl}  ${preset.model}` : '',
+          label: preset.model || (english() ? 'Custom connection' : '自定义连接'),
+          description: preset.model ? `${preset.label}  ${preset.baseUrl}` : '',
         })),
         index: providerIndex,
+        width: Math.max(1, terminal.columns - 3),
       },
       theme,
     )
-    const lines = [...rows.map((row) => row.text), '↑↓ 选择 · Enter 选择 · Esc 关闭']
+    const lines = [
+      ...rows.map((row) => row.text),
+      theme.faint(english() ? 'Esc Close · Enter Select · ↑↓ Navigate' : '↑↓ 选择 · Enter 选择 · Esc 关闭'),
+    ]
     set({
       type: 'modal',
       modal: {
-        title: '提供商',
+        title: english() ? 'Providers' : '提供商',
         lines,
         selectCount: providerPresets.length,
         pinned: 1,
@@ -3356,22 +3167,25 @@ function runInteractive(): void {
   }
 
   async function openProviderPicker(): Promise<void> {
+    pickerScroll = state.scroll
+    choosingModel = false
     try {
       const presets = (await setup.call('presets', {})) as Preset[]
       providerPresets =
         Array.isArray(presets) && presets.length > 0
           ? presets
           : [{ id: 'custom', label: '自定义', baseUrl: '', model: '' }]
-      providerIndex = 0
+      providerIndex = Math.max(0, providerPresets.findIndex(item => item.model === modelName))
       settingsOpen = false
       sessionsOpen = false
       providerModal()
     } catch (error) {
-      set({ type: 'system', text: `读取提供商失败：${messageOf(error)}` })
+      setError(`读取提供商失败：${messageOf(error)}`)
     }
   }
 
   async function applyProvider(preset: Preset): Promise<void> {
+    modelChoices = []
     try {
       await settings.call('set', { key: 'model.baseUrl', value: preset.baseUrl })
       await settings.call('set', { key: 'model.model', value: preset.model })
@@ -3385,7 +3199,7 @@ function runInteractive(): void {
         text: `已选择提供商 ${preset.label}；/connect 设置密钥`,
       })
     } catch (error) {
-      set({ type: 'system', text: `保存提供商失败：${messageOf(error)}` })
+      setError(`保存提供商失败：${messageOf(error)}`)
     }
   }
 
@@ -3413,6 +3227,7 @@ function runInteractive(): void {
       await settings.call('set', { key: 'model.baseUrl', value: baseUrl.trim() })
       await settings.call('set', { key: 'model.apiKey', value: apiKey.trim() })
       await settings.call('set', { key: 'model.model', value: modelValue.trim() })
+      modelChoices = []
       modelName = modelValue.trim()
       set({ type: 'status', status: { model: modelName } })
       await refreshEffortLevels()
@@ -3423,15 +3238,23 @@ function runInteractive(): void {
       set({ type: 'system', text: '连接成功，模型配置已保存' })
     } catch (error) {
       await settings.call('set', { key: 'model.verified', value: 'false' }).catch(() => undefined)
-      set({ type: 'system', text: `连接失败：${messageOf(error)}` })
+      setError(`连接失败：${messageOf(error)}`)
     }
   }
 
   function chooseProvider(index: number): void {
+    if (choosingModel) {
+      const names = visibleModels()
+      if (modelFilter.trim() && !modelChoices.includes(modelFilter.trim())) names.push(modelFilter.trim())
+      const name = names[index]
+      closePicker()
+      if (name === undefined) void openProviderPicker()
+      else if (name !== modelName) void submit(`/model ${name}`)
+      return
+    }
     const preset = providerPresets[clampSelect(index, providerPresets.length)]
     if (preset === undefined) return
-    providerOpen = false
-    set({ type: 'modal', modal: null })
+    closePicker()
     if (preset.id === 'custom' || preset.baseUrl.length === 0) {
       void connectFlow({ baseUrl: preset.baseUrl, model: preset.model })
       return
@@ -3441,12 +3264,17 @@ function runInteractive(): void {
 
   function handleProviderKey(key: Key): void {
     if (key.type === 'escape') {
-      providerOpen = false
-      set({ type: 'modal', modal: null })
+      closePicker()
       return
     }
-    if (key.type === 'up' || key.type === 'down') {
-      providerIndex = moveSelect(providerIndex, key.type === 'up' ? -1 : 1, providerPresets.length)
+    if (choosingModel && (key.type === 'text' || key.type === 'backspace')) {
+      modelFilter = key.type === 'text' ? modelFilter + key.text : modelFilter.slice(0, -1)
+      providerIndex = 0
+      providerModal()
+      return
+    }
+    if (key.type === 'up' || key.type === 'down' || key.type === 'wheel') {
+      providerIndex = moveSelect(providerIndex, (key.type === 'wheel' ? key.direction : key.type) === 'up' ? -1 : 1, state.modal?.selectCount ?? 0)
       providerModal()
       return
     }
@@ -3457,7 +3285,7 @@ function runInteractive(): void {
     try {
       applyTuiConfig(patch)
     } catch (error) {
-      set({ type: 'system', text: `保存失败：${messageOf(error)}` })
+      setError(`保存失败：${messageOf(error)}`)
     }
   }
 
@@ -3466,7 +3294,7 @@ function runInteractive(): void {
       await settings.call('set', { key, value })
       settingsValues[key] = value
     } catch (error) {
-      set({ type: 'system', text: `保存设置失败：${messageOf(error)}` })
+      setError(`保存设置失败：${messageOf(error)}`)
     }
   }
 
@@ -3488,6 +3316,16 @@ function runInteractive(): void {
       if (values.length === 0) return
       const current = values.indexOf(settingValue(item))
       const next = values[(current + delta + values.length) % values.length] ?? values[0] ?? ''
+      if (item.key === 'theme' && (next === 'margin-dark' || next === 'margin-light')) {
+        saveSetting({ theme: next })
+        settingsModal()
+        return
+      }
+      if (item.key === 'language' && (next === 'en' || next === 'zh-CN')) {
+        saveSetting({ language: next })
+        settingsModal()
+        return
+      }
       if (item.key === 'suggestionLimit') {
         saveSetting({ suggestionLimit: Number(next) })
         settingsModal()
@@ -3663,6 +3501,22 @@ function runInteractive(): void {
     if (key.type === 'right' || key.type === 'enter') void activateSetting()
   }
 
+  async function selectStatusValue(target: 'mode' | 'effort'): Promise<void> {
+    const permission = target === 'mode'
+    const current = permission ? mode : effort ?? 'off'
+    const values = permission ? modes : ['off', ...effortLevels]
+    const label = permission ? (english() ? 'Permissions' : '权限模式') : (english() ? 'Reasoning' : '思考强度')
+    const options = [current, ...values.filter(value => value !== current)]
+    try {
+      const choice = await chooseOption(`${label} · ${current}`, options, '')
+      if (choice === null || choice === current || !values.includes(choice)) return
+      if (permission) await applyMode(choice)
+      else if (choice === 'off' || isEffortLevel(choice)) await saveEffort(choice === 'off' ? null : choice, false)
+    } catch (error) {
+      setError(`${label}: ${messageOf(error)} · /${target}`)
+    }
+  }
+
   async function cycleMode(): Promise<void> {
     const index = modes.indexOf(mode)
     const next = modes[(index + 1) % modes.length] ?? mode
@@ -3679,14 +3533,6 @@ function runInteractive(): void {
     set({ type: 'status', status: { mode } })
   }
 
-  async function cycleEffort(): Promise<void> {
-    const order: Array<EffortLevel | 'off'> = ['off', ...effortLevels]
-    const current: EffortLevel | 'off' = effort ?? 'off'
-    const index = order.indexOf(current)
-    const next = order[(index + 1) % order.length] ?? 'off'
-    await saveEffort(next === 'off' ? null : next, false)
-  }
-
   async function saveEffort(
     value: EffortLevel | null,
     announce = true,
@@ -3699,7 +3545,7 @@ function runInteractive(): void {
         set({ type: 'system', text: value === null ? 'effort 已关闭' : `effort 已设为 ${value}` })
       }
     } catch (error) {
-      set({ type: 'system', text: `保存失败：${messageOf(error)}` })
+      setError(`保存失败：${messageOf(error)}`)
     }
   }
 
@@ -3789,6 +3635,7 @@ function runInteractive(): void {
     const normalized = arg.trim().toLowerCase()
     if (normalized === 'off') {
       await settings.call('set', { key: 'autocompact.mode', value: 'off' })
+      set({ type: 'context.threshold', compactionPct: null })
       set({ type: 'system', text: '自动压缩已关闭' })
       return
     }
@@ -3798,7 +3645,7 @@ function runInteractive(): void {
     if (percentMatch !== null) {
       const percent = Number(percentMatch[1])
       if (!Number.isFinite(percent) || percent <= 0 || percent >= 100) {
-        set({ type: 'system', text: '百分比要在 1 到 99 之间' })
+        setError('百分比要在 1 到 99 之间')
         return
       }
       if (window <= 0) {
@@ -3810,6 +3657,7 @@ function runInteractive(): void {
       }
       await settings.call('set', { key: 'autocompact.mode', value: 'percent' })
       await settings.call('set', { key: 'autocompact.percent', value: String(percent) })
+      set({ type: 'context.threshold', compactionPct: percent })
       set({ type: 'system', text: `自动压缩已设为上下文 ${percent}%` })
       return
     }
@@ -3818,11 +3666,15 @@ function runInteractive(): void {
     if (tokenMatch !== null) {
       const tokens = Number(tokenMatch[1])
       if (!Number.isFinite(tokens) || tokens <= 0) {
-        set({ type: 'system', text: 'token 数要大于 0' })
+        setError('token 数要大于 0')
         return
       }
       await settings.call('set', { key: 'autocompact.mode', value: 'tokens' })
       await settings.call('set', { key: 'autocompact.tokens', value: String(tokens) })
+      set({
+        type: 'context.threshold',
+        compactionPct: window > 0 ? (tokens / window) * 100 : null,
+      })
       set({ type: 'system', text: `自动压缩已设为 ${tokens} token` })
       return
     }
@@ -3911,7 +3763,8 @@ function runInteractive(): void {
 
     const runtime = process.execPath
     lines.push(fs.existsSync(runtime) ? `✓ 运行时：${runtime}` : `✗ 运行时不存在：${runtime}`)
-    return lines
+    const theme = createTheme(colorEnabled(), colors())
+    return lines.map((line) => paintInfoLine(line, theme))
   }
 
   async function submit(text: string): Promise<void> {
@@ -3951,7 +3804,7 @@ function runInteractive(): void {
         return
       }
 
-      set({ type: 'system', text: `未知视图：${arg}；/tui fullscreen 或 /tui classic` })
+      setError(`未知视图：${arg}；/tui fullscreen 或 /tui classic`)
       return
     }
 
@@ -4085,7 +3938,7 @@ function runInteractive(): void {
         }
         set({ type: 'system', text: `回顾：${recap}` })
       } catch (error) {
-        set({ type: 'system', text: `回顾失败：${messageOf(error)}` })
+        setError(`回顾失败：${messageOf(error)}`)
       }
       return
     }
@@ -4114,7 +3967,7 @@ function runInteractive(): void {
           (entry) => entry.id === arg || entry.label === arg,
         )
         if (preset === undefined) {
-          set({ type: 'system', text: `没有这个提供商：${arg}；/provider 查看列表` })
+          setError(`没有这个提供商：${arg}；/provider 查看列表`)
           return
         }
         if (preset.id === 'custom' || preset.baseUrl.length === 0) {
@@ -4123,7 +3976,7 @@ function runInteractive(): void {
         }
         await applyProvider(preset)
       } catch (error) {
-        set({ type: 'system', text: `读取提供商失败：${messageOf(error)}` })
+        setError(`读取提供商失败：${messageOf(error)}`)
       }
       return
     }
@@ -4144,27 +3997,32 @@ function runInteractive(): void {
     }
 
     if (text === '/usage') {
-      await openUsage()
+      await usage.open(state.scroll)
       return
     }
 
     if (text === '/model') {
-      await openProviderPicker()
+      openModels()
       return
     }
 
     if (text.startsWith('/model ')) {
       const name = text.slice('/model'.length).trim()
+      if (process.env['XATION_MODEL']) {
+        setError(english() ? 'Model pinned by XATION_MODEL. Unset it before switching.' : '环境变量 XATION_MODEL 已固定模型，取消后再切换。')
+        return
+      }
       if (name.length === 0) return
       try {
         await settings.call('set', { key: 'model.model', value: name })
+        modelChoices = [...new Set([name, modelName, ...modelChoices].filter(Boolean))]
         modelName = name
         set({ type: 'status', status: { model: modelName } })
         await refreshEffortLevels()
         set({ type: 'effort', effort })
         set({ type: 'system', text: `模型已设为 ${name}` })
       } catch (error) {
-        set({ type: 'system', text: `切换模型失败：${messageOf(error)}` })
+        setError(`切换模型失败：${messageOf(error)}`)
       }
       return
     }
@@ -4175,7 +4033,7 @@ function runInteractive(): void {
       try {
         await applyMode(choice)
       } catch (error) {
-        set({ type: 'system', text: messageOf(error) })
+        setError(messageOf(error))
       }
       return
     }
@@ -4197,7 +4055,7 @@ function runInteractive(): void {
         return
       }
       if (!isEffortLevel(arg)) {
-        set({ type: 'system', text: `未知 effort：${arg}；/effort off|${EFFORT_LEVELS.join('|')}` })
+        setError(`未知 effort：${arg}；/effort off|${EFFORT_LEVELS.join('|')}`)
         return
       }
       if (!effortLevels.includes(arg)) {
@@ -4227,7 +4085,7 @@ function runInteractive(): void {
         if (output.length > 0) set({ type: 'system', text: output })
         set({ type: 'status', status: { mode } })
       } catch (error) {
-        set({ type: 'system', text: `出错了：${messageOf(error)}` })
+        setError(`出错了：${messageOf(error)}`)
       }
       return
     }
@@ -4435,6 +4293,10 @@ function runInteractive(): void {
     }
     return new Promise((resolve) => {
       localAskResolve = (value) => {
+        if (!command) {
+          resolve(value)
+          return
+        }
         editor = createEditor(editor.history)
         set({ type: 'input', text: '' })
         set({ type: 'cursor', cursor: 0 })
@@ -4616,7 +4478,7 @@ function runInteractive(): void {
       return
     }
     if (providerOpen) {
-      if (hit.index < providerPresets.length && providerIndex !== hit.index) {
+      if (hit.index < (state.modal?.selectCount ?? 0) && providerIndex !== hit.index) {
         providerIndex = hit.index
         providerModal()
       }
@@ -4641,15 +4503,14 @@ function runInteractive(): void {
   function handleKey(key: Key): void {
     if (key.type === 'ctrl-d') shutdown()
 
+    if (key.type === 'mouse' && key.button !== 0) return
     if (key.type === 'move') {
       if (inputFocused()) {
         renderer.clearHover()
         return
       }
       const listHit = renderer.hitList(key.x, key.y)
-      const card = renderer.hitCard(key.x, key.y)
       if (listHit !== null) hoverList(listHit)
-      else if (card !== null) hoverCard(card)
       renderer.hover(key.x, key.y)
       return
     }
@@ -4704,13 +4565,7 @@ function runInteractive(): void {
           return
         }
       }
-      if (usageOpen && usageView === 'month') {
-        const cell = renderer.hitCell(key.x, key.y)
-        if (cell !== null && usageCells[cell] !== undefined) {
-          void openUsageDay(usageCells[cell].date)
-          return
-        }
-      }
+      if (usage.active && usage.click(renderer.hitCell(key.x, key.y))) return
       const listHit = renderer.hitList(key.x, key.y)
       if (listHit !== null) {
         handleListClick(listHit)
@@ -4724,6 +4579,7 @@ function runInteractive(): void {
       }
       const card = renderer.hitCard(key.x, key.y)
       if (card !== null) {
+        hoverCard(card)
         set({ type: 'card.toggle', id: card })
         return
       }
@@ -4732,14 +4588,17 @@ function runInteractive(): void {
         set({ type: 'scroll', scroll: 0 })
         return
       }
-      if (target === 'mode') void cycleMode()
-      if (target === 'model') void openSettings()
-      if (target === 'effort') void cycleEffort()
+      if (active !== null && (target === 'mode' || target === 'effort' || target === 'model')) {
+        set({ type: 'system', text: english() ? 'Finish or stop the current turn before switching.' : '请等待当前轮次结束或停止生成后再切换。' })
+        return
+      }
+      if (target === 'mode' || target === 'effort') void selectStatusValue(target)
+      if (target === 'model') openModels()
       return
     }
 
-    if (usageOpen) {
-      handleUsageKey(key)
+    if (usage.active) {
+      usage.key(key)
       return
     }
 
@@ -4778,6 +4637,7 @@ function runInteractive(): void {
       return
     }
 
+    if (providerOpen && key.type === 'wheel') return handleProviderKey(key)
     if (key.type === 'wheel') {
       if (state.transcript) {
         const step = 3

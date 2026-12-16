@@ -1,6 +1,7 @@
 {
   "$schema": "./tui.schema.json",
-  "theme": "claude",
+  "language": "en",
+  "theme": "margin-dark",
   "spacing": "comfortable",
   "banner": "on",
   "prompt": "> ",

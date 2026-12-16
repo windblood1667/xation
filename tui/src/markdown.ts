@@ -73,8 +73,8 @@ function renderTable(
   }
 
   const out = [theme.bold(line(header))]
-  out.push(theme.gray(`├${Array.from({ length: columns }, () => '─'.repeat(width + 2)).join('┼')}┤`))
-  for (const row of rows) out.push(theme.gray(line(row)))
+  out.push(theme.faint(`├${Array.from({ length: columns }, () => '─'.repeat(width + 2)).join('┼')}┤`))
+  for (const row of rows) out.push(theme.muted(line(row)))
   return out
 }
 
@@ -192,8 +192,8 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
               : theme.gray
         : null
       out.push(tone === null
-        ? `│ ${highlightCode(body, fence ?? '', theme)}`
-        : tone(`│ ${body}`))
+        ? `${theme.faint('│ ')}${highlightCode(body, fence ?? '', theme)}`
+        : `${theme.faint('│ ')}${tone(body)}`)
     }
     code = []
   }
@@ -206,7 +206,7 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
     if (fenceMatch !== null) {
       if (fence === null) {
         fence = fenceMatch[1]?.trim() ?? ''
-        if (fence.length > 0) out.push(theme.dim(`  ${fence}`))
+        if (fence.length > 0) out.push(theme.faint(`  ${fence}`))
       } else {
         flushCode()
         fence = null

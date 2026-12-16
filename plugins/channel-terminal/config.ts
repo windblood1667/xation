@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url'
 import { xationHome } from '../../sdk/src/index.ts'
 import type { ThemeColors } from '../../tui/src/index.ts'
 
-export type TuiTheme = 'claude' | 'mono'
+export type TuiTheme = 'margin-dark' | 'margin-light'
 export type TuiSpacing = 'compact' | 'comfortable'
 export type TuiBanner = 'on' | 'off'
 export type TuiNotify = 'on' | 'off'
 export type TuiScrollbar = 'always' | 'hidden' | 'overflow' | 'scrolling'
 
 export interface TuiConfig {
+  readonly language: 'en' | 'zh-CN'
   readonly theme: TuiTheme
   readonly spacing: TuiSpacing
   readonly banner: TuiBanner
@@ -35,7 +36,8 @@ export interface LoadedTuiConfig {
 }
 
 export const DEFAULT_TUI_CONFIG: TuiConfig = {
-  theme: 'claude',
+  language: 'en',
+  theme: 'margin-dark',
   spacing: 'comfortable',
   banner: 'on',
   prompt: '> ',
@@ -51,7 +53,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   bindings: {},
 }
 
-const THEMES: readonly TuiTheme[] = ['claude', 'mono']
+const THEMES: readonly TuiTheme[] = ['margin-dark', 'margin-light']
 const SPACINGS: readonly TuiSpacing[] = ['compact', 'comfortable']
 const BANNERS: readonly TuiBanner[] = ['on', 'off']
 const NOTIFY: readonly TuiNotify[] = ['on', 'off']
@@ -157,6 +159,7 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
   const warnings: string[] = []
 
   const config: TuiConfig = {
+    language: pickEnum(source, 'language', ['en', 'zh-CN'] as const, 'en', warnings),
     theme: pickEnum(source, 'theme', THEMES, DEFAULT_TUI_CONFIG.theme, warnings),
     spacing: pickEnum(source, 'spacing', SPACINGS, DEFAULT_TUI_CONFIG.spacing, warnings),
     banner: pickEnum(source, 'banner', BANNERS, DEFAULT_TUI_CONFIG.banner, warnings),
@@ -249,16 +252,33 @@ const COLOR_KEYS: readonly (keyof ThemeColors)[] = [
   'purple',
   'sky',
   'highlight',
+  'splash',
   'muted',
+  'faint',
   'reversed',
+  'surface',
+  'surfaceStrong',
+  'cell1',
+  'cell2',
+  'cell3',
+  'cell4',
 ]
 
-function colorCode(value: string): string | null {
+const BACKGROUND_KEYS: ReadonlySet<keyof ThemeColors> = new Set([
+  'surface',
+  'surfaceStrong',
+  'cell1',
+  'cell2',
+  'cell3',
+  'cell4',
+])
+
+function colorCode(value: string, background: boolean): string | null {
   if (/^#[0-9a-fA-F]{6}$/.test(value)) {
     const red = Number.parseInt(value.slice(1, 3), 16)
     const green = Number.parseInt(value.slice(3, 5), 16)
     const blue = Number.parseInt(value.slice(5, 7), 16)
-    return `38;2;${red};${green};${blue}`
+    return `${background ? '48' : '38'};2;${red};${green};${blue}`
   }
   if (/^[0-9;]+$/.test(value)) return value
   return null
@@ -284,9 +304,14 @@ export function loadThemeFile(file: string): {
     for (const key of COLOR_KEYS) {
       const raw = record[key]
       if (raw === undefined) continue
-      const code = typeof raw === 'string' ? colorCode(raw) : null
+      const background = BACKGROUND_KEYS.has(key)
+      const code = typeof raw === 'string' ? colorCode(raw, background) : null
       if (code === null) {
         warnings.push(`${key} 需要 #RRGGBB 或 ANSI 代码`)
+        continue
+      }
+      if (background && !code.startsWith('48')) {
+        warnings.push(`${key} 是背景色，需要 #RRGGBB 或 48;… 代码`)
         continue
       }
       colors[key] = code

@@ -15,14 +15,14 @@ import {
   tuiConfigPath,
 } from '../config.ts'
 
-test('config.theme.claude: keeps the warm brand palette', () => {
-  const { config } = parseTuiConfig({ theme: 'claude' })
-  assert.equal(config.theme, 'claude')
+test('config.theme.margin-dark: keeps the dark editorial palette', () => {
+  const { config } = parseTuiConfig({ theme: 'margin-dark' })
+  assert.equal(config.theme, 'margin-dark')
 })
 
-test('config.theme.mono: switches to the monochrome palette', () => {
-  const { config } = parseTuiConfig({ theme: 'mono' })
-  assert.equal(config.theme, 'mono')
+test('config.theme.margin-light: switches to the light editorial palette', () => {
+  const { config } = parseTuiConfig({ theme: 'margin-light' })
+  assert.equal(config.theme, 'margin-light')
 })
 
 test('config.spacing.compact: messages have no blank line', () => {
@@ -159,6 +159,33 @@ test('config.themeFile.custom: 读取十六进制颜色', () => {
   }
 })
 
+test('config.themeFile.background: 背景键转成底色序列并拒绝前景码', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-theme-bg-'))
+  const file = join(dir, 'theme.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      surface: '#112233',
+      surfaceStrong: '#445566',
+      cell1: '48;5;236',
+      cell2: '38;2;1;2;3',
+      faint: '#6e6e6e',
+    }),
+  )
+
+  try {
+    const theme = loadThemeFile(file)
+    assert.equal(theme.colors?.surface, '48;2;17;34;51')
+    assert.equal(theme.colors?.surfaceStrong, '48;2;68;85;102')
+    assert.equal(theme.colors?.cell1, '48;5;236')
+    assert.equal(theme.colors?.cell2, undefined)
+    assert.equal(theme.colors?.faint, '38;2;110;110;110')
+    assert.ok(theme.warning?.includes('cell2'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('config.themeFile.empty: 默认使用内置主题', () => {
   const { config } = parseTuiConfig({})
   assert.equal(config.themeFile, '')
@@ -213,14 +240,14 @@ test('tuiConfigPath points at the plugin-owned file', () => {
 test('saveTuiConfig writes the patch and keeps unknown keys', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xation-tui-save-'))
   const file = join(dir, 'tui.json')
-  writeFileSync(file, JSON.stringify({ theme: 'claude', extra: 'keep-me' }))
+  writeFileSync(file, JSON.stringify({ theme: 'margin-dark', extra: 'keep-me' }))
 
   try {
-    const saved = saveTuiConfig({ theme: 'mono' }, pathToFileURL(file))
-    assert.equal(saved.theme, 'mono')
+    const saved = saveTuiConfig({ theme: 'margin-light' }, pathToFileURL(file))
+    assert.equal(saved.theme, 'margin-light')
 
     const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-    assert.equal(raw['theme'], 'mono')
+    assert.equal(raw['theme'], 'margin-light')
     assert.equal(raw['extra'], 'keep-me')
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -245,4 +272,16 @@ test('config.suggestionLimit.short: 命令补全一次少显示几条', () => {
 test('config.suggestionLimit.long: 命令补全一次多显示几条', () => {
   const { config } = parseTuiConfig({ suggestionLimit: 16 })
   assert.equal(config.suggestionLimit, 16)
+})
+
+test('config.language.en: English and dark by default', () => {
+  const { config } = parseTuiConfig({})
+  assert.equal(config.language, 'en')
+  assert.equal(config.theme, 'margin-dark')
+})
+test('config.language.zh-CN: legacy palette is rejected', () => {
+  const { config, warning } = parseTuiConfig({ language: 'zh-CN', theme: 'mono' })
+  assert.equal(config.language, 'zh-CN')
+  assert.equal(config.theme, 'margin-dark')
+  assert.ok(warning?.includes('theme'))
 })

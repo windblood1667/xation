@@ -80,3 +80,14 @@ export function truncate(text: string, width: number): string {
 
   return `${result}…`
 }
+
+export function padToWidth(text: string, width: number): string {
+  const missing = width - textWidth(text)
+  return missing > 0 ? `${text}${' '.repeat(missing)}` : text
+}
+
+const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI, '')
+}

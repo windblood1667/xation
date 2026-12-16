@@ -31,23 +31,31 @@ export interface ToolEvent {
   readonly name?: unknown
 }
 
+export type CalendarIntensity = 0 | 1 | 2 | 3 | 4
+
 export interface CalendarCell {
   readonly date: string
+  readonly day: number
   readonly row: number
   readonly col: number
+  readonly intensity: CalendarIntensity
 }
 
 export interface CalendarPanel {
   readonly title: string
-  readonly lines: readonly string[]
   readonly hint: string
+  readonly weekdays: readonly string[]
+  readonly summary: string
+  readonly empty: boolean
   readonly cells: readonly CalendarCell[]
+  readonly warning?: string
 }
 
 export interface DetailPanel {
   readonly title: string
   readonly lines: readonly string[]
   readonly hint: string
+  readonly warning?: string
 }
 
 const EMPTY_DAY: DayUsage = {
@@ -160,13 +168,13 @@ export function recordTool(home: string, event: ToolEvent): void {
   saveMonth(home, year, month, { days: { ...monthUsage.days, [key]: updated } })
 }
 
-function density(total: number, max: number): string {
-  if (total <= 0 || max <= 0) return '·'
+function intensity(total: number, max: number): CalendarIntensity {
+  if (total <= 0 || max <= 0) return 0
   const ratio = total / max
-  if (ratio <= 0.25) return '░'
-  if (ratio <= 0.5) return '▒'
-  if (ratio <= 0.75) return '▓'
-  return '█'
+  if (ratio <= 0.25) return 1
+  if (ratio <= 0.5) return 2
+  if (ratio <= 0.75) return 3
+  return 4
 }
 
 function daysInMonth(year: number, month: number): number {
@@ -177,12 +185,7 @@ function dayDate(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
-export function buildCalendar(
-  usage: MonthUsage,
-  year: number,
-  month: number,
-  selected: string,
-): CalendarPanel {
+export function buildCalendar(usage: MonthUsage, year: number, month: number): CalendarPanel {
   const totals = Object.values(usage.days).map((day) => day.input + day.output)
   const max = totals.length === 0 ? 0 : Math.max(...totals)
   const totalInput = Object.values(usage.days).reduce((sum, day) => sum + day.input, 0)
@@ -194,37 +197,25 @@ export function buildCalendar(
 
   const firstWeekday = (new Date(year, month - 1, 1).getDay() + 6) % 7
   const count = daysInMonth(year, month)
-  const lines: string[] = ['一  二  三  四  五  六  日  ']
   const cells: CalendarCell[] = []
 
   for (let week = 0; week < 6; week += 1) {
-    let row = ''
     for (let col = 0; col < 7; col += 1) {
       const day = week * 7 + col - firstWeekday + 1
-      if (day < 1 || day > count) {
-        row += '    '
-        continue
-      }
+      if (day < 1 || day > count) continue
       const date = dayDate(year, month, day)
       const value = usage.days[date]
       const total = value === undefined ? 0 : value.input + value.output
-      const mark = date === selected ? '*' : density(total, max)
-      row += `${String(day).padStart(2, '0')}${mark} `
-      cells.push({ date, row: week + 1, col })
+      cells.push({ date, day, row: week + 1, col, intensity: intensity(total, max) })
     }
-    lines.push(row)
   }
 
-  lines.push(
-    `本月：输入 ${totalInput} tok · 输出 ${totalOutput} tok · 工具 ${totalTools} 次`,
-  )
-  if (Object.keys(usage.days).length === 0) {
-    lines.unshift('这个月还没有用量记录')
-  }
   return {
     title: `用量日历 ${monthKey(year, month)}`,
-    lines,
     hint: '←→↑↓ 选日 · Enter 明细 · [ ] 换月 · Esc 关闭',
+    weekdays: ['一', '二', '三', '四', '五', '六', '日'],
+    summary: `本月 · 输入 ${totalInput} tok · 输出 ${totalOutput} tok · 工具 ${totalTools} 次`,
+    empty: Object.keys(usage.days).length === 0,
     cells,
   }
 }
@@ -238,7 +229,7 @@ export function buildDetails(usage: MonthUsage, date: string): DetailPanel {
   if (day === undefined) {
     return {
       title: `用量明细 ${date}`,
-      lines: ['这一天没有记录'],
+      lines: ['（这一天没有记录）'],
       hint: 'Esc 返回日历',
     }
   }

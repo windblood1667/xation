@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildContextReport } from '../context-report.ts'
+import { buildContextReport, compactionLinePercent } from '../context-report.ts'
 
 const base = {
   pct: 50,
@@ -45,4 +45,12 @@ test('context-report: 自动压缩支持 token 与关闭', () => {
     autocompact: { mode: 'off', percent: 80, tokens: 120000 },
   })
   assert.ok(off.occupancy.some((line) => line.includes('关闭')))
+})
+
+test('context-report: 危险压缩线按实际百分比或 token 阈值换算', () => {
+  assert.equal(compactionLinePercent(null, 100_000), 80)
+  assert.equal(compactionLinePercent({ mode: 'off', percent: '70', tokens: '50000' }, 100_000), null)
+  assert.equal(compactionLinePercent({ mode: 'percent', percent: '72' }, 100_000), 72)
+  assert.equal(compactionLinePercent({ mode: 'tokens', tokens: '50000' }, 100_000), 50)
+  assert.equal(compactionLinePercent({ mode: 'tokens', tokens: '50000' }, 0), null)
 })

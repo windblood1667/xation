@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { clampSelect, moveSelect, selectRows, selectWindow } from '../src/select.ts'
-import { createTheme } from '../src/theme.ts'
+import { CLAUDE_COLORS, createTheme } from '../src/theme.ts'
+import { stripAnsi, textWidth } from '../src/wrap.ts'
 
 const theme = createTheme(false)
 const options = [
@@ -78,4 +79,97 @@ test('select: 输入行可以替换指定选项并带前缀', () => {
   assert.match(rows[1]?.text ?? '', /^> B value/)
   assert.equal(rows[0]?.text, '  A')
   assert.equal(rows[2]?.text, '  C')
+})
+
+test('select: 有宽度时选中行铺底色并补满宽度', () => {
+  const painted = createTheme(true, CLAUDE_COLORS, true)
+  const [row] = selectRows({ options: [{ label: 'A' }], index: 0, width: 10 }, painted)
+  assert.ok(row?.text.includes('\x1b[48;2;48;34;29m'))
+  assert.equal(textWidth(stripAnsi(row?.text ?? '')), 10)
+  assert.equal(stripAnsi(row?.text ?? ''), '> A       ')
+})
+
+test('select: 悬停行用更浅的底色', () => {
+  const painted = createTheme(true, CLAUDE_COLORS, true)
+  const rows = selectRows(
+    { options: [{ label: 'A' }, { label: 'B' }], index: 0, hoverIndex: 1, width: 10 },
+    painted,
+  )
+  assert.ok(rows[1]?.text.includes('\x1b[48;2;32;24;21m'))
+  assert.equal(textWidth(stripAnsi(rows[1]?.text ?? '')), 10)
+})
+
+test('select: 选中行描述在底色上改用 muted', () => {
+  const painted = createTheme(true, CLAUDE_COLORS, true)
+  const [row] = selectRows(
+    { options: [{ label: 'A', description: '说明' }], index: 0, width: 12 },
+    painted,
+  )
+  assert.ok(row?.text.includes('\x1b[38;2;160;160;160m'))
+  assert.equal(stripAnsi(row?.text ?? ''), '> A  说明   ')
+})
+
+test('select: showSelection=false 时当前项完全退化为普通行，不再有第二个光标', () => {
+  const painted = createTheme(true, CLAUDE_COLORS, true)
+  const [row] = selectRows(
+    { options: [{ label: 'A' }], index: 0, showSelection: false, width: 10 },
+    painted,
+  )
+  assert.ok(!row?.text.includes('\x1b[48;2;'))
+  assert.ok(!row?.text.includes('\x1b[1m'))
+  assert.ok(!row?.text.includes('\x1b[7m'))
+  assert.equal(stripAnsi(row?.text ?? ''), '  A')
+})
+
+test('select: showSelection=false 时悬停也不显示第二个光标', () => {
+  const painted = createTheme(true, CLAUDE_COLORS, true)
+  const rows = selectRows(
+    {
+      options: [{ label: 'A' }, { label: 'B' }],
+      index: 0,
+      hoverIndex: 1,
+      showSelection: false,
+      width: 10,
+    },
+    painted,
+  )
+  assert.ok(!rows[1]?.text.includes('\x1b[48;2;'))
+  assert.ok(!rows[1]?.text.includes('\x1b[1m'))
+  assert.equal(stripAnsi(rows[1]?.text ?? ''), '  B')
+})
+
+test('select: showSelection=false 时输入行也隐藏光标', () => {
+  const painted = createTheme(true, CLAUDE_COLORS, true)
+  const rows = selectRows(
+    {
+      options: [{ label: 'A' }],
+      index: 1,
+      input: { value: 'x', cursor: 0, placeholder: '' },
+      showSelection: false,
+      width: 10,
+    },
+    painted,
+  )
+  assert.ok(!rows[1]?.text.includes('\x1b[7m'))
+  assert.ok(!rows[1]?.text.includes('\x1b[48;2;'))
+  assert.equal(stripAnsi(rows[1]?.text ?? ''), '  x')
+})
+
+test('select: 输入行保留光标并铺底色', () => {
+  const painted = createTheme(true, CLAUDE_COLORS, true)
+  const rows = selectRows(
+    {
+      options: [{ label: 'A' }],
+      index: 1,
+      input: { value: 'x', cursor: 0, placeholder: '' },
+      width: 10,
+    },
+    painted,
+  )
+  const row = rows[1]
+  assert.ok(row?.text.includes('\x1b[48;2;48;34;29m'))
+  assert.ok(row?.text.includes('\x1b[7m'))
+  assert.ok(row?.text.includes('\x1b[27m'))
+  assert.ok(!row?.text.includes('\x1b[0m'))
+  assert.equal(textWidth(stripAnsi(row?.text ?? '')), 10)
 })
