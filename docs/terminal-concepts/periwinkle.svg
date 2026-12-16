@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660">
+<rect width="1200" height="660" fill="#7175FF"/>
+<defs><g id="mark" fill="currentColor">
+  <path d="M0 0H26L46 26 30 45Z M106 0H80L60 26 76 45Z M0 106H26L46 80 30 61Z M106 106H80L60 80 76 61Z"/>
+  <path d="M53 25 79 53 53 81 27 53Z"/>
+</g></defs>
+<g font-family="Menlo,Consolas,monospace" fill="#111122">
+<use href="#mark" x="60" y="102" color="#111122"/>
+<text x="199" y="191" font-family="Helvetica Neue,Arial,sans-serif" font-size="102" font-weight="bold" letter-spacing="-4">Xation</text>
+<text x="1140" y="140" text-anchor="end" font-size="24" letter-spacing="4">PERIWINKLE</text><text x="1140" y="196" text-anchor="end" font-size="48">#7175FF</text>
+<path fill="#151519" d="M0 312H600V660H0Z"/><path fill="#F8F8FA" d="M600 312H1200V660H600Z"/>
+<g font-size="24"><g fill="#A5A8FF"><text x="54" y="374">DARK</text><text x="546" y="374" text-anchor="end">#A5A8FF</text><rect x="54" y="404" width="492" height="50"/><text x="54" y="519">You</text><text x="54" y="578">Agent</text><path d="M174 561l10 10-10 10-10-10Z"/></g>
+<g fill="#5054D8"><text x="654" y="374">LIGHT</text><text x="1146" y="374" text-anchor="end">#5054D8</text><rect x="654" y="404" width="492" height="50"/><text x="654" y="519">You</text><text x="654" y="578">Agent</text><path d="M774 561l10 10-10 10-10-10Z"/></g>
+<g fill="#EEEEF4"><text x="204" y="519">List my plugins.</text><text x="204" y="578">14 plugins active.</text></g><g fill="#252532"><text x="804" y="519">List my plugins.</text><text x="804" y="578">14 plugins active.</text></g></g></g></svg>

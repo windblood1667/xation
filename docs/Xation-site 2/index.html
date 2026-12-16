@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xation — A modular agent harness</title>
+<meta name="description" content="Build a local-first agent from independent plugins. Explore the Xation terminal, change models, and run the offline demo.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="site.js"></script>
+<link rel="stylesheet" href="maple.css">
+<script defer src="motion.js"></script><script defer src="intro.js"></script>
+</head>
+<body id="top">
+<dialog id="intro" aria-label="Xation brand film: Light, Live, Life">
+<canvas aria-hidden="true"></canvas><button type="button">Skip intro ↗</button>
+</dialog>
+<header><div class="wrap bar"><a href="#top" aria-label="Xation home"><img src="xation.svg" width="131" height="27" alt="Xation"></a>
+<nav><button id="replay" type="button">▷ Play intro</button><a href="#terminal">Terminal</a><a href="#plugins">Plugins</a><a href="#guide">Quickstart</a></nav>
+<a class="small button" href="#guide">Get started <span aria-hidden="true">↗</span></a></div></header>
+<main>
+<section class="hero wrap">
+<div class="intro"><div class="kicker"><i></i> Local-first agent harness</div>
+<h1>Your agent,<br><em>piece by piece.</em></h1>
+<p>Choose the model, tools, and memory. Even the agent loop is a plugin. Run them together in your terminal.</p>
+<div class="actions"><a class="button" href="#guide">Get started <span aria-hidden="true">→</span></a><a class="textlink" href="#terminal"><b aria-hidden="true">›_</b> Explore the CLI</a></div>
+</div>
+<figure>
+<svg class="drawing" viewBox="0 0 560 490" role="img" aria-label="Exploded view of the Xation mark on three layered modules">
+<defs>
+<pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle r="1.1" cx="2" cy="2" fill="#b9bcef"/></pattern>
+<radialGradient id="fade"><stop offset=".48" stop-color="white"/><stop offset="1"/></radialGradient><mask id="vignette"><rect width="560" height="490" fill="url(#fade)"/></mask>
+<linearGradient id="side"><stop stop-color="#8f96ff"/><stop offset=".48" stop-color="#5958df"/><stop offset=".53" stop-color="#4341c6"/><stop offset="1" stop-color="#6566ec"/></linearGradient>
+<linearGradient id="lid" x2=".78" y2="1"><stop stop-color="#b5baff"/><stop offset=".48" stop-color="#7e81ff"/><stop offset="1" stop-color="#5655e8"/></linearGradient>
+<linearGradient id="glass" x2=".55" y2="1"><stop stop-color="#eceeff"/><stop offset=".42" stop-color="#b0b5ff"/><stop offset="1" stop-color="#e7e9ff"/></linearGradient>
+<filter id="shadow" x="-50%" y="-70%" width="200%" height="240%"><feGaussianBlur stdDeviation="14"/></filter>
+<path id="plane" d="M95 156 Q74 144 95 132 L259 40 Q280 28 301 40 L465 132 Q486 144 465 156 L301 248 Q280 260 259 248Z"/>
+<path id="edge" d="M84.5 144V161Q84.5 167 95 173L259 265Q280 277 301 265L465 173Q475.5 167 475.5 161V144L280 247Z"/>
+<g id="layer"><use href="#edge" fill="url(#side)"/><use href="#plane" fill="url(#glass)" stroke="#8e94ff"/><use href="#plane" transform="translate(28 14.4) scale(.9)" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M101 166l153 86M306 252l153-86" stroke="white" opacity=".7"/></g>
+</defs>
+<rect width="560" height="490" fill="url(#dots)" mask="url(#vignette)"/>
+<g fill="none" stroke="#a1a5e3" stroke-dasharray="4 6"><path d="M23 110L535 397 M23 397L535 110 M280 1V477 M85 144V335 M475 144V335"/></g>
+<path d="M48 75h14m-7-7v14M498 75h14m-7-7v14M48 415h14m-7-7v14M498 415h14m-7-7v14" stroke="#8086ca"/>
+<use href="#plane" y="198" fill="#5854d8" filter="url(#shadow)" opacity=".26"/>
+<g transform="translate(0 176)"><use href="#layer"/><use href="#plane" fill="#4a4bd1" transform="translate(42 4) scale(.85)" filter="url(#shadow)" opacity=".65"/></g>
+<g class="middle"><use href="#layer"/><use href="#plane" fill="#4444d9" transform="translate(42 4) scale(.85)" filter="url(#shadow)" opacity=".63"/></g>
+<g class="top"><use href="#edge" fill="url(#side)"/><use href="#plane" fill="url(#lid)" stroke="#d2d4ff" stroke-width="1.6"/><use href="#plane" transform="translate(8.4 4.32) scale(.97)" stroke="white" opacity=".4" fill="none"/>
+<g transform="translate(280 144) scale(1.65 .94) translate(-53 -53)" fill="white" fill-rule="evenodd"><path d="M0 0 26 0 46 26 30 45Z M0 106 26 106 46 80 30 61Z M106 0 80 0 60 26 76 45Z M106 106 80 106 60 80 76 61Z M53 27 79 53 53 79 27 53Z M-1 53 15 46 23 53 15 60Z M83 53 91 46 107 53 91 60Z M53 38.7 38.7 53 53 67.3 67.3 53Z"/></g></g>
+</svg>
+<figcaption><button type="button" id="stack" aria-pressed="false"><span aria-hidden="true">⊞</span> <span id="stack-label">Assemble layers</span></button></figcaption>
+</figure></section>
+<section class="wrap demo" id="terminal" aria-label="Interactive terminal example">
+<div class="window"><div class="toolbar"><span class="traffic" aria-hidden="true">● ● ●</span><span>~/studio &nbsp; / &nbsp; xation</span><span class="preview">PREVIEW</span></div>
+<div class="console"><div class="line"><strong>You</strong><span id="prompt"></span></div><div class="line"><strong>Agent</strong><div id="result" aria-live="polite"></div></div></div>
+<div class="commands" aria-label="Preview a command"><button>/plugins</button><button>/model</button><button>/storage</button><span>Choose a command ↑</span></div></div>
+</section>
+<section class="wrap split" id="plugins"><div><div class="kicker">01 &nbsp; / &nbsp; Architecture</div><h2>One small core.<br><em>Independent parts.</em></h2></div>
+<div class="list"><details open><summary>Model</summary><p>Switch between OpenAI-compatible and Anthropic plugins, or use the local echo model for an offline test.</p></details><details><summary>Tools</summary><p>Connect file tools and MCP servers through one tool hub. Each plugin runs in a separate process.</p></details><details><summary>Memory</summary><p>Keep a linear history or install tree storage for branching conversations. With both installed, use <code>/convert</code> to switch formats.</p></details><details><summary>Agent loop</summary><p>The conversation loop decides when to call tools and how to continue a turn. The Go core manages processes and dependencies without choosing that behavior.</p></details></div></section>
+<section class="wrap split" id="guide"><div><div class="kicker">02 &nbsp; / &nbsp; Quickstart</div><h2>Try it <em>offline.</em></h2></div><div><h3>Run from source</h3><p>From a local checkout on macOS or Linux, use Node.js 24+, Go 1.27+ and pnpm. Install dependencies first, then run the echo demo without an API key.</p><div class="snippet"><code>pnpm install<br>pnpm demo</code><button id="copy">Copy</button></div><p class="note">On Windows, use <code>npm install</code> and <code>npm run demo</code> with Git Bash installed.</p></div></section>
+</main><footer class="wrap"><img src="xation.svg" width="111" alt="Xation"><a href="#top">Back to top ↑</a></footer>
+</body></html>

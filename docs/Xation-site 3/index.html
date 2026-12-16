@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Compose a local-first coding agent from independent plugins. Explore the terminal, swap components and try the offline demo.">
+  <title>Xation — A modular agent harness</title>
+  <link rel="icon" href="mark.svg">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="maple.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+  <script defer src="motion.js"></script>
+  <script defer src="intro.js"></script>
+</head>
+<body id="top">
+<dialog id="intro" aria-label="Xation brand film: Light, Live, Life">
+  <canvas aria-hidden="true"></canvas><button type="button">Skip intro ↗</button>
+</dialog>
+<header class="bar wrap">
+  <a href="#top" aria-label="Xation home"><img src="xation.svg" alt="Xation" width="126" height="26"></a>
+  <nav><a href="#terminal">Playground</a><a href="#plugins">Architecture</a><a href="#guide">Quickstart</a></nav>
+  <div class="preferences" role="group" aria-label="Color theme">
+    <button data-mode="light" aria-label="Light" title="Light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+    <button data-mode="dark" aria-label="Dark" title="Dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></svg></button>
+    <button data-mode="system" aria-label="Follow system" title="Follow system"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></svg></button>
+  </div>
+</header>
+<main>
+  <section class="hero">
+    <svg id="wave" viewBox="0 0 1600 520" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div class="eyebrow"><img src="mark.svg" width="19" alt=""> Local-first agent harness</div>
+    <h1>Your agent<span>.</span> <br>Your <em>way.</em></h1>
+    <p>Swap models, connect tools, even replace the agent loop. <br>Run it all from one terminal.</p>
+    <div class="actions"><a class="primary" href="#guide">Get started <span>→</span></a><button id="replay"><svg viewBox="0 0 20 20"><path d="M5 3 16 10 5 17Z"/></svg>Play intro</button></div>
+  </section>
+  <section class="terminal" id="terminal" aria-label="Interactive terminal preview">
+    <div class="toolbar"><span class="dots" aria-hidden="true">● ● ●</span><span>~/studio &nbsp; / &nbsp; xation</span><small>DEMO</small></div>
+    <div class="screen">
+      <div class="line"><strong>You</strong><span id="prompt">/plugins</span></div>
+      <div class="line"><strong>Agent</strong><div id="result" aria-live="polite"></div></div>
+    </div>
+    <form id="command"><label for="entry">›</label><input id="entry" aria-label="Demo command" autocomplete="off" spellcheck="false" placeholder="Try /model or /storage"><button type="submit" aria-label="Run demo command">↵</button></form>
+    <div class="commands"><button>/plugins</button><button>/model</button><button>/storage</button><button>/help</button><span>Simulated CLI · No API key</span></div>
+  </section>
+  <section class="wrap section" id="plugins">
+    <div class="eyebrow">01 &nbsp; / &nbsp; Architecture</div>
+    <h2>Even the loop is a plugin<span>.</span></h2>
+    <div class="grid">
+      <div class="layers" role="group" aria-label="Inspect a plugin">
+        <button>Model</button><button>Tools</button><button>Memory</button><button>Agent loop</button>
+      </div>
+      <div class="explanation" aria-live="polite"><code id="component"></code><h3 id="title"></h3><p id="description"></p></div>
+    </div>
+  </section>
+  <section class="wrap section" id="guide">
+    <div class="eyebrow">02 &nbsp; / &nbsp; Quickstart</div>
+    <h2>Start with an echo<span>.</span></h2>
+    <p>From a local checkout, install dependencies with Node.js 24+ and Go 1.27+. The demo then runs offline, without a model key.</p>
+    <div class="systems"><button>macOS / Linux</button><button>Windows</button></div>
+    <div class="snippet"><code></code><button id="copy">Copy</button></div>
+    <p id="requirement"></p>
+  </section>
+</main>
+<footer class="wrap"><img src="xation.svg" width="106" alt="Xation"><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>
