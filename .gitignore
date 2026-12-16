@@ -9,3 +9,4 @@ dist/
 /kernel/xation
 dist/
 .cache/
+._*
