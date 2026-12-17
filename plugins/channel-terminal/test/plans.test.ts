@@ -24,7 +24,8 @@ test('plans: 非法名字被拒绝', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xation-plans-'))
 
   try {
-    assert.throws(() => savePlan('../escape', 'x', dir), /计划名不合法/)
+    assert.throws(() => savePlan('../escape', 'x', dir, 'zh-CN'), /计划名不合法/)
+    assert.throws(() => savePlan('../escape', 'x', dir, 'en'), /Invalid plan name/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

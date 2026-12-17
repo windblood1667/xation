@@ -15,51 +15,84 @@ function call(tools: Tools, input: Parameters<Tools['call']>[0]): string {
 
 function workspace(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-cmd-'))
-  fs.writeFileSync(path.join(dir, 'hello.txt'), '你好', 'utf8')
   return fs.realpathSync(dir)
 }
 
-test('允许列表内的命令能跑', () => {
+test('shell 字符串命令能执行', () => {
+  const tool = createCommandTool(workspace())
+  const output = call(tool, { name: 'run', args: { command: 'echo hello from shell' } })
+  assert.match(output, /hello from shell/)
+})
+
+test('结构化命令能执行并返回输出', () => {
+  const tool = createCommandTool(workspace())
+  const output = call(tool, {
+    name: 'run',
+    args: {
+      command: process.execPath,
+      args: ['-e', 'process.stdout.write("结构化输出")'],
+    },
+  })
+  assert.equal(output, '结构化输出')
+})
+
+test('命令可以写入工作区', () => {
   const root = workspace()
   const tool = createCommandTool(root)
 
-  if (process.platform === 'win32') {
-    assert.match(
-      call(tool, { name: 'run', args: { command: 'git', args: ['--version'] } }),
-      /git version/,
-    )
-    return
-  }
+  const output = call(tool, {
+    name: 'run',
+    args: {
+      command: process.execPath,
+      args: ['-e', 'require("node:fs").writeFileSync("created.txt","ok")'],
+    },
+  })
 
-  assert.equal(call(tool, { name: 'run', args: { command: 'pwd' } }).trim(), root)
-  assert.equal(call(tool, { name: 'run', args: { command: 'cat', args: ['hello.txt'] } }), '你好')
+  assert.equal(output, '命令执行成功（无输出）')
+  assert.equal(fs.readFileSync(path.join(root, 'created.txt'), 'utf8'), 'ok')
 })
 
-test('命令不在允许列表就被拒绝', () => {
+test('非零退出码带回输出和退出码', () => {
   const tool = createCommandTool(workspace())
-  assert.throws(() => call(tool, { name: 'run', args: { command: 'rm' } }), /允许列表/)
+  const output = call(tool, {
+    name: 'run',
+    args: {
+      command: process.execPath,
+      args: [
+        '-e',
+        'process.stderr.write("失败原因"); process.exit(3)',
+      ],
+    },
+  })
+
+  assert.match(output, /失败原因/)
+  assert.match(output, /退出码 3/)
 })
 
-test('绝对路径与 .. 被拒绝', () => {
-  const tool = createCommandTool(workspace())
-  const command = process.platform === 'win32' ? 'git' : 'cat'
-  const prefix = process.platform === 'win32' ? ['status'] : []
-
+test('超时会失败并说明下一步', () => {
+  const tool = createCommandTool(workspace(), { timeoutMs: 100 })
   assert.throws(
-    () => call(tool, { name: 'run', args: { command, args: [...prefix, '/etc/passwd'] } }),
-    /越界/,
+    () =>
+      call(tool, {
+        name: 'run',
+        args: {
+          command: process.execPath,
+          args: ['-e', 'setTimeout(() => {}, 5000)'],
+        },
+      }),
+    /命令超时.*下一步/,
+  )
+})
+
+test('command 为空或 args 不是字符串数组时拒绝', () => {
+  const tool = createCommandTool(workspace())
+  assert.throws(
+    () => call(tool, { name: 'run', args: { command: '   ' } }),
+    /command.*下一步/,
   )
   assert.throws(
-    () => call(tool, { name: 'run', args: { command, args: [...prefix, '../secret'] } }),
-    /越界/,
-  )
-})
-
-test('git 的写子命令被拒绝', () => {
-  const tool = createCommandTool(workspace())
-  assert.throws(
-    () => call(tool, { name: 'run', args: { command: 'git', args: ['push'] } }),
-    /不在允许列表/,
+    () => call(tool, { name: 'run', args: { command: 'echo', args: [1] } }),
+    /字符串数组.*下一步/,
   )
 })
 
@@ -71,7 +104,12 @@ test('切换工作区后命令工具使用新目录', () => {
   assert.deepEqual(tool.setWorkspace(next), { workspace: next })
   assert.equal(tool.currentWorkspace(), next)
 
-  if (process.platform !== 'win32') {
-    assert.equal(call(tool, { name: 'run', args: { command: 'pwd' } }).trim(), next)
-  }
+  const actual = call(tool, {
+    name: 'run',
+    args: {
+      command: process.execPath,
+      args: ['-e', 'process.stdout.write(process.cwd())'],
+    },
+  })
+  assert.equal(fs.realpathSync(actual), next)
 })

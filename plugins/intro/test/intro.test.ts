@@ -72,8 +72,16 @@ test('没有 providers.json 时只有自定义，不内置任何提供商', () =
 test('少填一项会被拒绝，并点名是哪一项', async () => {
   const intro = createIntro(memorySettings())
   await assert.rejects(
-    () => intro.submit({ 'model.baseUrl': 'https://a', 'model.apiKey': '', 'model.model': 'm' }),
+    () =>
+      intro.submit(
+        { 'model.baseUrl': 'https://a', 'model.apiKey': '', 'model.model': 'm' },
+        'zh-CN',
+      ),
     /API 密钥/,
+  )
+  await assert.rejects(
+    () => intro.submit({ 'model.baseUrl': 'https://a', 'model.apiKey': '', 'model.model': 'm' }),
+    /Missing API key/,
   )
 })
 
@@ -85,4 +93,15 @@ test('字段顺序固定，密钥标为敏感', () => {
     ['model.baseUrl', 'model.apiKey', 'model.model'],
   )
   assert.equal(fields[1]?.secret, true)
+})
+
+test('字段与自定义预设按界面语言切换', () => {
+  const intro = createIntro(memorySettings())
+  const english = intro.fields('en')
+  assert.deepEqual(
+    english.map((field) => field.label),
+    ['API endpoint', 'API key', 'Model'],
+  )
+  assert.equal(intro.presets('en').find((preset) => preset.id === 'custom')?.label, 'Custom')
+  assert.equal(intro.presets('zh-CN').find((preset) => preset.id === 'custom')?.label, '自定义')
 })

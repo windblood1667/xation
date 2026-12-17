@@ -1,3 +1,6 @@
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
+
 export type AutocompactMode = 'percent' | 'tokens' | 'off'
 
 export interface AutocompactSettings {
@@ -41,7 +44,11 @@ export interface ContextReport {
   readonly details: readonly string[]
 }
 
-export function buildContextReport(input: ContextReportInput): ContextReport {
+export function buildContextReport(
+  input: ContextReportInput,
+  language: TuiLanguage = 'en',
+): ContextReport {
+  const copy = terminalCopy(language)
   const estimate = (key: string): number => input.estimates[key] ?? 0
   const total =
     estimate('user') +
@@ -57,39 +64,46 @@ export function buildContextReport(input: ContextReportInput): ContextReport {
 
   const occupancy: string[] = []
   if (input.pct !== null && input.window > 0) {
-    occupancy.push(`上下文占用：${input.pct}%（窗口 ${input.window} tok）`)
-    occupancy.push(`已用：${used ?? 0} tok · 剩余：${remaining ?? 0} tok`)
+    occupancy.push(copy.contextReport.occupancy(input.pct, input.window))
+    occupancy.push(copy.contextReport.usedRemaining(used ?? 0, remaining ?? 0))
   } else if (input.window > 0) {
-    occupancy.push('上下文占用：未知（模型没有报告真实用量）')
-    occupancy.push(`窗口：${input.window} tok · 已用：未知`)
+    occupancy.push(copy.contextReport.occupancyUnknownReal)
+    occupancy.push(copy.contextReport.windowUsedUnknown(input.window))
   } else {
-    occupancy.push('上下文占用：未知（模型没有报告窗口）')
+    occupancy.push(copy.contextReport.occupancyUnknownWindow)
   }
 
   if (input.autocompact.mode === 'off') {
-    occupancy.push('自动压缩：关闭')
+    occupancy.push(copy.contextReport.autoOff)
   } else if (input.autocompact.mode === 'tokens') {
-    occupancy.push(`自动压缩：${input.autocompact.tokens} tok`)
+    occupancy.push(copy.contextReport.autoTokens(input.autocompact.tokens))
   } else if (input.window > 0) {
     occupancy.push(
-      `自动压缩：${input.autocompact.percent}%（约 ${Math.floor((input.window * input.autocompact.percent) / 100)} tok）`,
+      copy.contextReport.autoPercent(
+        input.autocompact.percent,
+        Math.floor((input.window * input.autocompact.percent) / 100),
+      ),
     )
   } else {
-    occupancy.push(`自动压缩：${input.autocompact.percent}%（窗口未知，不生效）`)
+    occupancy.push(copy.contextReport.autoPercentNoWindow(input.autocompact.percent))
   }
 
   const details: string[] = []
   details.push(
     input.pct === null
-      ? `按消息估算（真实用量缺失）：合计 ${total} tok`
-      : `按消息估算：合计 ${total} tok`,
+      ? copy.contextReport.estimateMissing(total)
+      : copy.contextReport.estimate(total),
   )
   details.push(
-    `  用户 ${estimate('user')} · 助手 ${estimate('assistant')} · 思考 ${estimate('thinking')}`,
+    copy.contextReport.breakdownA(
+      estimate('user'),
+      estimate('assistant'),
+      estimate('thinking'),
+    ),
   )
-  details.push(`  工具 ${estimate('tool')} · 系统 ${estimate('system')}`)
+  details.push(copy.contextReport.breakdownB(estimate('tool'), estimate('system')))
   details.push(
-    `会话累计：输入 ${input.sessionInput} tok · 输出 ${input.sessionOutput} tok`,
+    copy.contextReport.sessionTotal(input.sessionInput, input.sessionOutput),
   )
 
   return { occupancy, details }

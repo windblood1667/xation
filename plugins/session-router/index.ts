@@ -40,7 +40,7 @@ const ready = new Promise<Router>((resolve) => {
 const runtime = await serve({
   name: 'session-router',
   version: '0.1.0',
-  provides: { session: '1.0.0' },
+  provides: { session: '1.1.0' },
   optionalRequires: {
     'session-jsonl': '^1.0.0',
     'session-tree': '^1.0.0',

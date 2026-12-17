@@ -33,18 +33,30 @@ test('acceptEdits 放行修改，但执行仍要问', async () => {
   assert.equal(await decide('acceptEdits', 'execute'), 'ask')
 })
 
-test('auto 模式没有审批器时保持放行（兼容默认装配）', async () => {
-  assert.equal(await decide('auto', 'edit'), 'allow')
-  assert.equal(await decide('auto', 'execute'), 'allow')
+test('auto 模式没有审批器时转人工确认，不静默放行', async () => {
+  assert.equal(await decide('auto', 'edit'), 'ask')
+  assert.equal(await decide('auto', 'execute'), 'ask')
 })
 
-test('auto 模式把非只读操作交给审批器', async () => {
-  const policy = createPolicy('auto', () => EMPTY_RULES, async () => ({
-    decision: 'deny',
-    reason: '审批器拒绝',
-  }))
-  assert.equal((await policy.decide({ tool: { name: 'write', kind: 'edit' } })).decision, 'deny')
+test('auto 模式把非只读操作、参数与上下文交给审批器', async () => {
+  let seen = ''
+  const policy = createPolicy('auto', () => EMPTY_RULES, async (_tool, _kind, args, context) => {
+    seen = `${JSON.stringify(args)}|${context ?? ''}`
+    return { decision: 'deny', reason: '审批器拒绝' }
+  })
+  assert.equal(
+    (
+      await policy.decide({
+        tool: { name: 'write', kind: 'edit' },
+        args: { path: 'a.txt' },
+        context: '用户要求修改 a.txt',
+      })
+    ).decision,
+    'deny',
+  )
   assert.equal((await policy.decide({ tool: { name: 'read', kind: 'read' } })).decision, 'allow')
+  assert.match(seen, /a\.txt/)
+  assert.match(seen, /用户要求修改 a\.txt/)
 })
 
 test('本会话允许后不再询问', async () => {
@@ -52,6 +64,90 @@ test('本会话允许后不再询问', async () => {
   assert.equal((await policy.decide({ tool: { name: 'write', kind: 'edit' } })).decision, 'ask')
   policy.allowForSession('write')
   assert.equal((await policy.decide({ tool: { name: 'write', kind: 'edit' } })).decision, 'allow')
+})
+
+test('本会话允许命令时只放行相同参数，不放行全部 execute', async () => {
+  const policy = createPolicy('manual', () => EMPTY_RULES)
+  const allowed = { command: 'npm', args: ['test'] }
+
+  assert.equal(
+    (
+      await policy.decide({
+        tool: { name: 'run', kind: 'execute' },
+        args: allowed,
+      })
+    ).decision,
+    'ask',
+  )
+
+  policy.allowForSession({
+    name: 'run',
+    kind: 'execute',
+    args: allowed,
+    scope: 'session-a',
+  })
+
+  assert.equal(
+    (
+      await policy.decide({
+        tool: { name: 'run', kind: 'execute' },
+        args: { args: ['test'], command: 'npm' },
+        scope: 'session-a',
+      })
+    ).decision,
+    'allow',
+  )
+  assert.equal(
+    (
+      await policy.decide({
+        tool: { name: 'run', kind: 'execute' },
+        args: allowed,
+        scope: 'session-b',
+      })
+    ).decision,
+    'ask',
+  )
+  assert.equal(
+    (
+      await policy.decide({
+        tool: { name: 'run', kind: 'execute' },
+        args: { command: 'rm', args: ['-rf', 'dist'] },
+        scope: 'session-a',
+      })
+    ).decision,
+    'ask',
+  )
+})
+
+test('本会话允许修改时绑定当前会话与工作区', async () => {
+  const policy = createPolicy('manual', () => EMPTY_RULES)
+  policy.allowForSession({
+    name: 'write',
+    kind: 'edit',
+    args: { path: 'a.txt' },
+    scope: 'session-a',
+  })
+
+  assert.equal(
+    (
+      await policy.decide({
+        tool: { name: 'write', kind: 'edit' },
+        args: { path: 'b.txt' },
+        scope: 'session-a',
+      })
+    ).decision,
+    'allow',
+  )
+  assert.equal(
+    (
+      await policy.decide({
+        tool: { name: 'write', kind: 'edit' },
+        args: { path: 'b.txt' },
+        scope: 'session-b',
+      })
+    ).decision,
+    'ask',
+  )
 })
 
 test('未知模式被拒绝并给出可选值', () => {

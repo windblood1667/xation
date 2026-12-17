@@ -128,7 +128,10 @@ test('没有修改权限时，写工具不会被真的执行', async () => {
 
   const turn = createTurn(model, fakeTools(executions), fakePolicy('deny'), fakeSession(), fakeEvents()).turn
   const events = await collect(
-    turn({ text: '写文件' }, { signal: new AbortController().signal }),
+    turn(
+      { text: '写文件', language: 'zh-CN' },
+      { signal: new AbortController().signal },
+    ),
   )
 
   assert.deepEqual(executions, [])
@@ -188,6 +191,107 @@ test('用量被转发并累计，effort 透传给模型', async () => {  const s
       .sessionTokens,
     28,
   )
+})
+
+test('turn: 助手记录保存真实用量和本轮 Worked 收尾', async () => {
+  const appended: Array<Record<string, unknown>> = []
+  const session: Client = {
+    async call(method: string, payload?: unknown) {
+      if (method === 'append') {
+        appended.push((payload as { record: Record<string, unknown> }).record)
+        return { seq: appended.length - 1 }
+      }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const model = fakeModel(() => [
+    { type: 'text', text: '好' },
+    { type: 'usage', inputTokens: 10, outputTokens: 4, contextWindow: 1000 },
+    { type: 'done', reason: 'stop' },
+  ])
+  const loop = createTurn(model, fakeTools([]), fakePolicy('allow'), session, fakeEvents())
+
+  const events = await collect(loop.turn({ text: '一' }, { signal: new AbortController().signal }))
+  const assistant = appended.find((record) => record['role'] === 'assistant')
+  assert.ok(assistant)
+  assert.deepEqual(assistant['usage'], { inputTokens: 10, outputTokens: 4, contextWindow: 1000 })
+  const worked = assistant['worked'] as { durationMs?: unknown; tokens?: unknown } | undefined
+  assert.equal(worked?.tokens, 4)
+  assert.equal(typeof worked?.durationMs, 'number')
+  assert.ok((worked?.durationMs as number) >= 0)
+
+  const event = events.find(
+    (entry) => (entry as { type?: string }).type === 'worked',
+  ) as { durationMs?: number; tokens?: number } | undefined
+  assert.equal(event?.tokens, 4)
+  assert.equal(event?.durationMs, worked?.durationMs)
+})
+
+test('turn: 多步调用的用量逐条保存，Worked token 汇总整轮输出', async () => {
+  const appended: Array<Record<string, unknown>> = []
+  const seen: ModelRequest[] = []
+  const session: Client = {
+    async call(method: string, payload?: unknown) {
+      if (method === 'append') {
+        appended.push((payload as { record: Record<string, unknown> }).record)
+        return { seq: appended.length - 1 }
+      }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const model = fakeModel((request) => {
+    seen.push(request)
+    if (request.messages.some((message) => message.role === 'tool')) {
+      return [
+        { type: 'text', text: '最终回答' },
+        { type: 'usage', inputTokens: 20, outputTokens: 7, contextWindow: 2000 },
+        { type: 'done', reason: 'stop' },
+      ]
+    }
+    return [
+      { type: 'tool_call', call: { id: 'c1', name: 'read', args: { path: 'a' } } },
+      { type: 'usage', inputTokens: 10, outputTokens: 5, contextWindow: 1000 },
+      { type: 'done', reason: 'tool_calls' },
+    ]
+  })
+  const loop = createTurn(model, fakeTools([]), fakePolicy('allow'), session, fakeEvents())
+
+  const events = await collect(
+    loop.turn({ text: '读文件' }, { signal: new AbortController().signal }),
+  )
+  const assistants = appended.filter((record) => record['role'] === 'assistant')
+  assert.deepEqual(
+    assistants.map((record) => record['usage']),
+    [
+      { inputTokens: 10, outputTokens: 5, contextWindow: 1000 },
+      { inputTokens: 20, outputTokens: 7, contextWindow: 2000 },
+    ],
+  )
+  assert.equal(assistants[0]?.['worked'], undefined)
+  assert.equal(
+    (assistants[1]?.['worked'] as { tokens?: unknown } | undefined)?.tokens,
+    12,
+  )
+  assert.equal(
+    (events.find(
+      (entry) => (entry as { type?: string }).type === 'worked',
+    ) as { tokens?: number } | undefined)?.tokens,
+    12,
+  )
+  for (const request of seen) {
+    for (const message of request.messages) {
+      assert.equal(Object.hasOwn(message, 'usage'), false)
+      assert.equal(Object.hasOwn(message, 'worked'), false)
+    }
+  }
 })
 
 test('usage 与 tool 事件带会话和模型，供日历聚合', async () => {

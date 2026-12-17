@@ -12,7 +12,7 @@ const runtime = await serve({
     'chat-model': '^1.2.0',
     tool: '^1.1.0',
     policy: '^1.0.0',
-    session: '^1.0.0',
+    session: '^1.1.0',
     events: '^1.0.0',
   },
   methods: {

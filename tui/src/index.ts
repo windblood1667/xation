@@ -15,11 +15,19 @@ export type {
 export { applyEvent, initialState } from './store.ts'
 export { animateScan } from './animation.ts'
 export type { ScanAnimation } from './animation.ts'
-export type { ListHit, Renderer, Terminal } from './render.ts'
+export type {
+  ListHit,
+  Renderer,
+  ScrollbarHit,
+  ScrollbarTarget,
+  Terminal,
+} from './render.ts'
 export { createRenderer } from './render.ts'
 export type { RendererOptions, Theme } from './theme.ts'
 export type { LayoutOptions, ThemeColors } from './theme.ts'
 export { CLAUDE_COLORS, colorEnabled, createTheme, MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS, MONO_COLORS } from './theme.ts'
+export type { TuiCopy, TuiLanguage } from './copy.ts'
+export { copyFor } from './copy.ts'
 export { padToWidth, stripAnsi, textWidth, truncate, wrap } from './wrap.ts'
 export { renderMarkdown } from './markdown.ts'
 export {
@@ -32,8 +40,8 @@ export {
   paintMetricText,
   turnSummary,
 } from './format.ts'
-export type { Key } from './keys.ts'
-export { parseKeys } from './keys.ts'
+export type { Key, ParsedKeyChunk } from './keys.ts'
+export { parseKeyChunk, parseKeys } from './keys.ts'
 export type { EditorState, KeyResult } from './editor.ts'
 export { applyKey, createEditor } from './editor.ts'
 export type { InlineInput, InlineResult } from './inline.ts'
@@ -43,8 +51,8 @@ export type { SelectInput, SelectOption, SelectRow, SelectView } from './select.
 export { clampSelect, moveSelect, selectRows, selectWindow } from './select.ts'
 export type { CommandInfo } from './commands.ts'
 export {
-  COMMANDS,
   commandSuggestions,
+  commandsFor,
   completeCommand,
   isKnownCommand,
   matchingCommands,

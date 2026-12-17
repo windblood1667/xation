@@ -5,6 +5,7 @@ import type { LayoutOptions } from './theme.ts'
 import { formatDuration, formatTokens, paintMetricText } from './format.ts'
 import { renderMarkdown } from './markdown.ts'
 import { commandSuggestions, isKnownCommand } from './commands.ts'
+import { copyFor } from './copy.ts'
 import { animateScan } from './animation.ts'
 import { clampSelect, selectRows } from './select.ts'
 import { padToWidth, stripAnsi, textWidth, truncate, wrap } from './wrap.ts'
@@ -20,6 +21,20 @@ export interface ListHit {
   readonly index: number
 }
 
+export type ScrollbarTarget = 'content' | 'modal'
+
+export type ScrollbarHit =
+  | {
+      readonly kind: 'thumb'
+      readonly target: ScrollbarTarget
+      readonly grabOffset: number
+    }
+  | {
+      readonly kind: 'track'
+      readonly target: ScrollbarTarget
+      readonly scroll: number
+    }
+
 export interface Renderer {
   render(state: ViewState): void
   redraw(): void
@@ -33,7 +48,25 @@ export interface Renderer {
   hitCell(x: number, y: number): number | null
   hitTab(x: number, y: number): number | null
   hitSearch(x: number, y: number): boolean
+  hitAction(x: number, y: number): boolean
+  hitScrollbar(x: number, y: number): ScrollbarHit | null
+  dragScrollbar(target: ScrollbarTarget, y: number, grabOffset: number): number | null
   close(): void
+}
+
+interface ScrollbarSpan {
+  readonly target: ScrollbarTarget
+  readonly row: number
+  readonly height: number
+  readonly total: number
+  readonly offset: number
+}
+
+interface ScrollbarMetrics {
+  readonly thumb: number
+  readonly maxOffset: number
+  readonly travel: number
+  readonly thumbStart: number
 }
 
 const ENTER_FULLSCREEN = '\x1b[?1049h\x1b[?25l'
@@ -51,7 +84,14 @@ function paintModalLine(
   theme: Theme,
   width: number,
   hovered = false,
+  actionHovered = false,
 ): string {
+  if (actionHovered) {
+    const contentWidth = Math.max(1, width - 3)
+    const visible = truncate(stripAnsi(line).trimStart(), Math.max(1, contentWidth - 4))
+    return `  ${theme.selection(theme.bold(`▸ ${visible}`))}`
+  }
+
   // selectRows 已经补齐宽度并上好底色，这里只加两格缩进，避免双重处理。
   if (line.includes('\x1b')) return `  ${line}`
 
@@ -87,6 +127,8 @@ function rolePrefix(message: ViewMessage, theme: Theme): string {
       return theme.faint('│ ')
     case 'tool':
       return theme.magenta('│ ')
+    case 'worked':
+      return `${theme.faint('└ ')}${theme.accent('◆ ')}`
     case 'system':
       if (message.tone === 'error') return theme.red('! ')
       if (message.tone === 'success') return theme.green('✓ ')
@@ -185,12 +227,8 @@ export function createRenderer(
   let tabHits: Array<{ readonly index: number; readonly start: number; readonly end: number; readonly row: number }> = []
   let searchRow = 0
   let bottomRow = 0
-  let scrollbarSpans: Array<{
-    readonly row: number
-    readonly height: number
-    readonly total: number
-    readonly offset: number
-  }> = []
+  let actionRow = 0
+  let scrollbarSpans: ScrollbarSpan[] = []
   let scrollbarRows: number[] = []
   let lastScrollAt = 0
   let scrollbarTimer: ReturnType<typeof setTimeout> | null = null
@@ -263,7 +301,7 @@ export function createRenderer(
               input: {
                 value: ask.secret ? '*'.repeat(ask.value.length) : ask.value,
                 cursor: ask.cursor,
-                placeholder: '_Write your answer here...',
+                placeholder: copyFor(layout.language).placeholders.answer,
               },
             }
           : {}),
@@ -446,18 +484,28 @@ export function createRenderer(
   }
 
   function welcome(state: ViewState, width: number): string[] {
-    if (layout.language === 'en') return [theme.bold('  Workspace'), `  ${state.cwd || '.'}`, '', `  ${state.status.model || 'No model'} · ${state.plugins.length} plugins`, '', theme.faint('  / Commands · Tab Complete · Ctrl+E Expand')]
-    const model = state.status.model || '未设置模型'
+    const copy = copyFor(layout.language)
+    if (layout.language === 'en') {
+      return [
+        theme.bold(`  ${copy.workspace}`),
+        `  ${state.cwd || '.'}`,
+        '',
+        `  ${state.status.model || copy.welcome.noModel} · ${state.plugins.length} ${copy.welcome.pluginsLabel}`,
+        '',
+        theme.faint(`  ${copy.welcome.hint}`),
+      ]
+    }
+    const model = state.status.model || copy.welcome.noModel
     const meta =
       `${modeColor(theme, state.status.mode)} ${theme.faint('·')} ` +
-      `${theme.faint(`模型 ${model}`)} ${theme.faint('·')} ${theme.faint(`${state.plugins.length} 插件`)}`
+      `${theme.faint(`${copy.welcome.modelLabel} ${model}`)} ${theme.faint('·')} ${theme.faint(`${state.plugins.length} ${copy.welcome.pluginsLabel}`)}`
 
     return [
       `  ${theme.bold('xation')}`,
       `  ${meta}`,
       `  ${theme.faint(state.cwd || '.')}`,
       '',
-      `  ${theme.faint('Shift+Tab 循环模式 · Tab 补全命令 · Ctrl+E 展开过程')}`,
+      `  ${theme.faint(copy.welcome.hint)}`,
     ]
   }
 
@@ -482,19 +530,30 @@ export function createRenderer(
   } {
     const modeText = state.status.mode
     const paintedMode = modeColor(theme, modeText)
-    const left = ` ${hoverKey === 'mode' ? theme.bold(paintedMode) : paintedMode}`
+    const statusHover = state.modal === null && state.ask === null ? hoverKey : null
+    const left = ` ${statusHover === 'mode' ? theme.bold(paintedMode) : paintedMode}`
     const leftWidth = 1 + textWidth(modeText)
 
-    const candidates: Array<{
-      key: 'context' | 'effort' | 'tokens' | 'model'
+    type StatusItem = {
+      key: 'cwd' | 'context' | 'effort' | 'tokens' | 'model'
       text: string
       width: number
-    }> = []
+    }
+    const optional: StatusItem[] = []
+    const required: StatusItem[] = []
+
+    if (state.cwd.length > 0) {
+      optional.push({
+        key: 'cwd',
+        text: theme.accent(state.cwd),
+        width: textWidth(state.cwd),
+      })
+    }
 
     if (state.contextPct !== null) {
       const label = state.contextPct < 1 ? '<1' : String(state.contextPct)
       const text = `ctx ${label}%`
-      candidates.push({
+      required.push({
         key: 'context',
         text: paintContextStatus(state, text),
         width: textWidth(text),
@@ -511,49 +570,64 @@ export function createRenderer(
             highlight: (value) => theme.bold(theme.splash(value)),
           })
         : theme.accent(effortLabel)
-    candidates.push({
+    required.push({
       key: 'effort',
-      text: hoverKey === 'effort' ? theme.bold(paintedEffort) : paintedEffort,
+      text: statusHover === 'effort' ? theme.bold(paintedEffort) : paintedEffort,
       width: textWidth(effortLabel),
     })
 
     if (state.sessionTokens > 0) {
       const text = `${formatTokens(state.sessionTokens)} tok`
-      candidates.push({ key: 'tokens', text: theme.accent(text), width: textWidth(text) })
+      required.push({ key: 'tokens', text: theme.accent(text), width: textWidth(text) })
     }
 
     if (state.status.model.length > 0) {
       const label = truncate(state.status.model, 24)
       const painted = theme.cyan(label)
-      candidates.push({
+      required.push({
         key: 'model',
-        text: hoverKey === 'model' ? theme.bold(painted) : painted,
+        text: statusHover === 'model' ? theme.bold(painted) : painted,
         width: textWidth(label),
       })
     }
 
-    const included: Array<{ key: string; width: number }> = []
+    const included = new Set<StatusItem['key']>()
     let rightWidth = 0
+    let requiredFullyIncluded = true
 
-    for (const item of candidates) {
-      const extra = (included.length === 0 ? 0 : 3) + item.width
-      if (leftWidth + rightWidth + extra + 1 > width) break
-      included.push({ key: item.key, width: item.width })
+    for (const item of required) {
+      const extra = (included.size === 0 ? 0 : 3) + item.width
+      if (leftWidth + rightWidth + extra + 1 > width) {
+        requiredFullyIncluded = false
+        break
+      }
+      included.add(item.key)
       rightWidth += extra
     }
 
+    if (requiredFullyIncluded) {
+      for (const item of optional) {
+        const extra = (included.size === 0 ? 0 : 3) + item.width
+        if (leftWidth + rightWidth + extra + 1 > width) continue
+        included.add(item.key)
+        rightWidth += extra
+      }
+    }
+
+    // 工作区路径展示时固定排在右对齐区最左侧；
+    // 空间不足时优先保留上下文、思考强度、token 与模型，跳过路径。
+    const ordered = [...optional, ...required].filter((item) => included.has(item.key))
     const gap = Math.max(1, width - leftWidth - rightWidth)
     let right = ''
-    included.forEach((item, index) => {
+    ordered.forEach((item, index) => {
       if (index > 0) right += ' · '
-      const candidate = candidates.find((entry) => entry.key === item.key)
-      right += candidate?.text ?? ''
+      right += item.text
     })
 
     let cursor = leftWidth + gap
     let model: { start: number; end: number } | null = null
     let effort: { start: number; end: number } | null = null
-    included.forEach((item, index) => {
+    ordered.forEach((item, index) => {
       if (index > 0) cursor += 3
       if (item.key === 'model') model = { start: cursor, end: cursor + item.width }
       if (item.key === 'effort') effort = { start: cursor, end: cursor + item.width }
@@ -569,23 +643,38 @@ export function createRenderer(
   }
 
   function shortcutLine(state: ViewState, width: number): string {
+    const copy = copyFor(layout.language)
+    if (state.ask !== null && hoverKey === 'action') {
+      return ` ${theme.selection(theme.bold(truncate(`▸ ${copy.shortcuts.ask}`, width - 1)))}`
+    }
     if (state.modal !== null && layout.language === 'en') return ''
-    if (layout.language === 'en') return theme.faint(truncate(state.ask ? ' Enter Confirm · Esc Cancel' : state.busy ? ' Ctrl+C Stop' : state.input.startsWith('/') ? ' ↑↓ Select · Tab Complete' : ' Enter Send · / Commands · Ctrl+E Expand', width))
+    if (layout.language === 'en') {
+      const hint = state.ask
+        ? copy.shortcuts.ask
+        : state.busy
+          ? copy.shortcuts.busy
+          : state.input.startsWith('/')
+            ? copy.shortcuts.command
+            : copy.shortcuts.normal
+      return theme.faint(truncate(` ${hint}`, width))
+    }
     if (state.ask !== null) {
-      return ` ${theme.dim('↑↓ 选择 · ←→ 光标 · Enter 提交 · Esc 取消')}`
+      return ` ${theme.dim(copy.shortcuts.ask)}`
     }
 
-    const commandList = state.input.startsWith('/') ? commandSuggestions(state.input) : []
+    const commandList = state.input.startsWith('/')
+      ? commandSuggestions(state.input, Number.POSITIVE_INFINITY, layout.language)
+      : []
     const position =
       commandList.length > 0
         ? `${clampSelect(state.completionIndex, commandList.length) + 1}/${commandList.length} · `
         : ''
     const left = state.busy
-      ? 'Ctrl-C 中断'
+      ? copy.shortcuts.busy
       : state.input.startsWith('/')
-        ? `${position}↑↓ 选择 · Tab/Enter 补全`
-        : 'Enter 发送 · /help 命令'
-    const right = 'Shift+Tab 模式 · Ctrl+E 展开 · PgUp/PgDn 滚动'
+        ? `${position}${copy.shortcuts.command}`
+        : copy.shortcuts.normal
+    const right = copy.shortcuts.right
     const gap = width - textWidth(left) - textWidth(right) - 1
 
     return ` ${theme.faint(left)}${' '.repeat(Math.max(1, gap))}${theme.faint(right)}`
@@ -594,18 +683,19 @@ export function createRenderer(
   function setupLines(state: ViewState, width: number, height: number): string[] {
     const setup = state.setup
     if (setup === null) return []
+    const copy = copyFor(layout.language)
 
-    const lines: string[] = ['', `  ${theme.bold('xation')}`, `  ${theme.accent('连接模型')}`, '']
+    const lines: string[] = ['', `  ${theme.bold('xation')}`, `  ${theme.accent(copy.setup.title)}`, '']
     const rowWidth = Math.max(1, width - 2)
     let hint = ''
 
     if (setup.phase === 'trust') {
-      lines.push(`  ${theme.bold('是否信任这个目录？')}`, '')
+      lines.push(`  ${theme.bold(copy.setup.trustTitle)}`, '')
       if ((setup.message ?? '').length > 0) lines.push(`  ${theme.accent(setup.message ?? '')}`, '')
-      lines.push(`  ${theme.faint('信任后可以读取和修改这里的文件、执行命令。')}`, '')
+      lines.push(`  ${theme.faint(copy.setup.trustBody)}`, '')
       const rows = selectRows(
         {
-          options: [{ label: '是，信任并继续' }, { label: '否，退出' }],
+          options: [{ label: copy.setup.trustYes }, { label: copy.setup.trustNo }],
           index: setup.presetIndex,
           hoverIndex: hoverIndex('setup'),
           width: rowWidth,
@@ -616,11 +706,11 @@ export function createRenderer(
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
-      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
+      hint = copy.setup.selectConfirmExit
     }
 
     if (setup.phase === 'provider') {
-      lines.push(`  ${theme.bold('选择提供商')}`, '')
+      lines.push(`  ${theme.bold(copy.setup.chooseProvider)}`, '')
       const rows = selectRows(
         {
           options: setup.presets.map((preset) => ({ label: preset.label })),
@@ -635,11 +725,11 @@ export function createRenderer(
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
-      hint = '↑↓ 选择 · Enter 确认 · Esc 退出'
+      hint = copy.setup.selectConfirmExit
     }
 
     if (setup.phase === 'credentials') {
-      lines.push(`  ${theme.bold('填写连接信息')}  ${theme.faint(`${setup.fieldIndex + 1}/${setup.fields.length}`)}`, '')
+      lines.push(`  ${theme.bold(copy.setup.credentials)}  ${theme.faint(`${setup.fieldIndex + 1}/${setup.fields.length}`)}`, '')
       const labelWidth = Math.max(
         0,
         ...setup.fields.map((field) => textWidth(field.label)),
@@ -662,27 +752,27 @@ export function createRenderer(
         lines.push(`  ${theme.accent('> ')}${label}  ${before}${theme.reversed(at)}${after}`)
       })
       if (setup.message !== null) lines.push('', `  ${theme.faint(setup.message)}`)
-      hint = 'Enter 继续 · Esc 返回'
+      hint = copy.setup.continueBack
     }
 
     if (setup.phase === 'testing') {
-      lines.push(`  ${theme.bold('正在测试连接')}`, '')
+      lines.push(`  ${theme.bold(copy.setup.testing)}`, '')
       const frames = ['-', '\\', '|', '/']
       const frame = frames[Math.floor(Date.now() / 1000) % frames.length] ?? '-'
-      lines.push(`  ${theme.accent(`${frame} 发送一条最小请求…`)}`)
+      lines.push(`  ${theme.accent(`${frame} ${copy.setup.testingMessage}`)}`)
       if (setup.message !== null) lines.push('', `  ${theme.faint(setup.message)}`)
-      hint = '请稍等'
+      hint = copy.setup.wait
     }
 
     if (setup.phase === 'failed') {
-      lines.push(`  ${theme.red('连接失败')}`, '')
-      const detail = wrap(setup.message ?? '没有拿到模型回复', Math.max(10, width - 4))
+      lines.push(`  ${theme.red(copy.setup.failed)}`, '')
+      const detail = wrap(setup.message ?? copy.setup.failedDetail, Math.max(10, width - 4))
       for (const line of detail.slice(0, Math.max(1, height - 10))) {
         lines.push(`  ${theme.muted(line)}`)
       }
       const rows = selectRows(
         {
-          options: [{ label: '重试' }, { label: '修改' }],
+          options: [{ label: copy.setup.retry }, { label: copy.setup.edit }],
           index: setup.presetIndex,
           hoverIndex: hoverIndex('setup'),
           width: rowWidth,
@@ -693,7 +783,7 @@ export function createRenderer(
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
-      hint = '↑↓ 选择 · Enter 确认 · Esc 返回'
+      hint = copy.setup.selectConfirmBack
     }
 
     while (lines.length < height - 1) lines.push('')
@@ -703,8 +793,9 @@ export function createRenderer(
   }
 
   function transcriptLines(state: ViewState, width: number, height: number): string[] {
+    const copy = copyFor(layout.language)
     const lines: string[] = [
-      `  ${theme.bold('xation')}  ${theme.accent('转录')}  ${theme.faint(`${state.messages.length} 条`)}`,
+      `  ${theme.bold('xation')}  ${theme.accent(copy.transcript.title)}  ${theme.faint(copy.transcript.count(state.messages.length))}`,
       '',
     ]
     const body: string[] = []
@@ -730,7 +821,12 @@ export function createRenderer(
     const visible = body.slice(Math.max(0, end - bodyHeight), end)
     while (visible.length < bodyHeight) visible.unshift('')
     lines.push(...visible)
-    lines.push(`  ${theme.faint('↑↓ 滚动 · PgUp/PgDn 翻页 · Ctrl+O / Esc 返回')}`)
+    lines.push(
+      hoverKey === 'action'
+        ? `  ${theme.selection(theme.bold(`▸ ${copy.transcript.help}`))}`
+        : `  ${theme.faint(copy.transcript.help)}`,
+    )
+    actionRow = lines.length <= height ? lines.length : 0
 
     const final = lines.slice(0, height)
     return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
@@ -749,8 +845,10 @@ export function createRenderer(
     cellHits = []
     tabHits = []
     searchRow = 0
+    actionRow = 0
     scrollbarSpans = []
     bottomRow = 0
+    statusHits = { row: 0, mode: { start: 0, end: 0 }, model: null, effort: null }
     const tabSpans: Array<{
       readonly index: number
       readonly start: number
@@ -760,18 +858,11 @@ export function createRenderer(
     if (state.setup !== null) return setupLines(state, width, height)
     if (state.transcript) return transcriptLines(state, width, height)
     const editorial = theme.editorial && width >= 36 && height >= 12
-    const en = layout.language === 'en'
+    const copy = copyFor(layout.language)
     const inset = width >= 64 ? 3 : 1
     const space = ' '.repeat(inset)
     const measure = width - 2 * inset
-    const rule = space + theme.faint('─'.repeat(Math.max(1, measure)))
-    const folder = state.cwd.split(/[\\/]/).filter(Boolean).pop() || (en ? 'Workspace' : '工作区')
-    const activity = state.busy ? (en ? 'Working' : '处理中') : (en ? 'Ready' : '就绪')
-    const heading = truncate(folder, Math.max(1, measure - 14))
-    const lines: string[] = editorial ? [
-      space + theme.bold(heading) + ' '.repeat(Math.max(1, measure - textWidth(heading) - textWidth(activity))) + theme.accent(activity),
-      rule,
-    ] : ['']
+    const lines: string[] = ['']
     const bodyRow = lines.length + 1
 
     const hasBusyLine = state.busy
@@ -779,10 +870,11 @@ export function createRenderer(
     const suggestionLimit = Math.min(layout.suggestionLimit, capacity)
     const suggestions =
       state.modal === null && state.ask === null && suggestionLimit > 0
-        ? commandSuggestions(state.input)
+        ? commandSuggestions(state.input, Number.POSITIVE_INFINITY, layout.language)
         : []
     const visibleSuggestions = Math.min(suggestions.length, suggestionLimit)
     const ask = state.ask
+    const askQuestionLines = ask === null ? [] : ask.question.split('\n')
     const askHover = hoverIndex('ask')
     const askRows =
       ask === null
@@ -796,7 +888,7 @@ export function createRenderer(
                     input: {
                       value: ask.secret ? '*'.repeat(ask.value.length) : ask.value,
                       cursor: ask.cursor,
-                      placeholder: '_Write your answer here...',
+                      placeholder: copy.placeholders.answer,
                     },
                   }
                 : {}),
@@ -807,7 +899,14 @@ export function createRenderer(
             theme,
           )
     const keepInput = ask?.keepInput === true
-    const bottomHeight = ask === null ? 3 : (1 + askRows.length) + (keepInput ? 3 : 0)
+    const askGapAfterQuestion =
+      ask !== null && askQuestionLines.length > 0 && askRows.length > 0 ? 1 : 0
+    const askGapBeforeFooter = ask === null ? 0 : 1
+    const askSpacers = askGapAfterQuestion + askGapBeforeFooter
+    const bottomHeight =
+      ask === null
+        ? 3
+        : askQuestionLines.length + askRows.length + (keepInput ? 3 : 0) + askSpacers
     const modal = state.modal
     const panelLines: string[] = []
     if (modal !== null) {
@@ -849,7 +948,7 @@ export function createRenderer(
       const selectCount = modal.selectCount ?? 0
       const modalHover = hoverIndex('modal')
       if (modal.search !== undefined) {
-        const placeholder = modal.searchPlaceholder ?? '搜索'
+        const placeholder = modal.searchPlaceholder ?? copy.placeholders.search
         const hasText = modal.search.length > 0
         const active = modal.searchActive === true
         const body = active
@@ -862,6 +961,10 @@ export function createRenderer(
       }
       modal.lines.forEach((line, index) => {
         const mapped = modal.selectIndices?.[index] ?? index
+        const actionLine =
+          modal.dismissible === true &&
+          (modal.reserve ?? 0) > 0 &&
+          index === modal.lines.length - 1
         const start = panelLines.length
         panelLines.push(
           paintModalLine(
@@ -871,6 +974,7 @@ export function createRenderer(
             theme,
             width,
             modalHover !== undefined && mapped === modalHover,
+            actionLine && hoverKey === 'action',
           ),
         )
         if (index < selectCount) {
@@ -912,24 +1016,47 @@ export function createRenderer(
     const empty = state.messages.every(item => item.role === 'system')
     if (editorial && layout.banner && empty && !modal) {
       const entry = (label: string, value: string): string => space + theme.accent(padToWidth(label, 11)) + truncate(value, Math.max(1, measure - 11))
-      body.push('', entry(en ? 'Project' : '项目', state.cwd || '.'),
-        entry(en ? 'Model' : '模型', state.status.model || (en ? 'Not configured' : '未设置')),
-        entry(en ? 'Plugins' : '插件', String(state.plugins.length)), '')
-      if (baseHeight >= 12) body.push(entry(en ? 'Start' : '开始', en ? 'Describe a task or type / for commands.' : '输入任务，或按 / 查看命令。'),
-        entry('/settings', en ? 'Appearance and language' : '外观和语言'),
-        entry('/sessions', en ? 'Resume a conversation' : '恢复会话'), '')
+      body.push('', entry(copy.empty.project, state.cwd || '.'),
+        entry(copy.empty.model, state.status.model || copy.empty.notConfigured),
+        entry(copy.empty.plugins, String(state.plugins.length)), '')
+      if (baseHeight >= 12) body.push(entry(copy.empty.start, copy.empty.startHint),
+        entry(copy.empty.appearance, copy.empty.appearanceHint),
+        entry(copy.empty.sessions, copy.empty.sessionsHint), '')
     }
     if (!editorial && state.messages.length === 0 && layout.banner) {
       body = welcome(state, width)
     } else {
       state.messages.forEach((message, index) => {
-        const en = layout.language === 'en'
+        if (message.role === 'worked') {
+          const margin = width >= 64 ? 9 : 0
+          const gutter = ' '.repeat(margin)
+          const available = Math.max(
+            4,
+            width - margin - 4 - (editorial ? inset : 0),
+          )
+          const wrapped = wrap(message.text, available)
+          const paint = (line: string): string =>
+            paintMetricText(line, theme, theme.faint)
+
+          body.push(`${gutter}${theme.faint('│')}`)
+          wrapped.forEach((line, lineIndex) => {
+            if (lineIndex === 0) {
+              body.push(
+                `${gutter}${theme.faint('└ ')}${theme.accent('◆ ')}${paint(line)}`,
+              )
+              return
+            }
+            body.push(`${' '.repeat(margin + 4)}${paint(line)}`)
+          })
+          return
+        }
+
         const node = message.role !== 'user' && message.role !== 'system'
         const previous = state.messages[index - 1]?.role
         const chain = node && (previous === 'assistant' || previous === 'thinking' || previous === 'tool')
         const margin = message.role !== 'system' && width >= 64 ? 9 : 0
         const gutter = ' '.repeat(margin)
-        const label = message.role === 'user' ? (en ? 'You' : '你') : node && !chain ? (en ? 'Agent' : '助手') : ''
+        const label = message.role === 'user' ? copy.timeline.user : node && !chain ? copy.timeline.agent : ''
         const rail = gutter + (node ? theme.faint('│ ') : '  ')
         if (index > 0 && layout.spacing === 1) body.push(chain ? rail : '')
         const marker = node && margin ? theme.accent(message.role === 'assistant' ? '◆ ' : message.role === 'tool' ? '├ ' : '◇ ') : rolePrefix(message, theme)
@@ -950,16 +1077,16 @@ export function createRenderer(
         if (message.role === 'thinking') {
           const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools !== state.expandedCards.includes(message.id)
-          const detail = message.text.length === 0 ? (en ? 'No details' : '（没有思考内容）') : message.text
+          const detail = message.text.length === 0 ? copy.timeline.thinkingEmpty : message.text
           const lines = message.text.length === 0 ? 0 : message.text.split('\n').length
           const start = body.length
           if (!expanded) {
-            const header = `${prefix}${theme.faint(en ? `Thinking · ${lines} · Click to expand` : `思考 · ${lines} 行 · 点击或 Ctrl+E 展开`)}`
+            const header = `${prefix}${theme.faint(fillFormat(copy.timeline.thinkingCollapsed, { count: String(lines) }))}`
             body.push(paintBand(header, width, theme, focused))
             spans.push({ id: message.id, start, end: body.length })
             return
           }
-          const header = `${prefix}${theme.faint(en ? 'Thinking · Collapse' : '思考 · 点击收起')}`
+          const header = `${prefix}${theme.faint(copy.timeline.thinkingExpanded)}`
           body.push(paintBand(header, width, theme, focused))
           for (const line of detail.split('\n')) {
             body.push(`${rail}${theme.dim(truncate(line, available))}`)
@@ -971,18 +1098,18 @@ export function createRenderer(
         if (message.role === 'tool') {
           const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools !== state.expandedCards.includes(message.id)
-          const title = message.title ?? (en ? 'Tool' : '工具')
+          const title = message.title ?? copy.timeline.toolFallback
           const detail = message.text
           const start = body.length
           if (!expanded) {
             const lines = detail.split('\n').length
-            const header = `${prefix}${theme.bold(title)}${theme.faint(en ? ` · ${lines} · Click to expand` : ` · ${lines} 行 · 点击或 Ctrl+E 展开`)}`
+            const header = `${prefix}${theme.bold(title)}${theme.faint(fillFormat(copy.timeline.toolCollapsed, { count: String(lines) }))}`
             body.push(paintBand(header, width, theme, focused))
             spans.push({ id: message.id, start, end: body.length })
             return
           }
 
-          const header = `${prefix}${theme.bold(title)}${theme.faint(en ? ' · Collapse' : ' · 点击收起')}`
+          const header = `${prefix}${theme.bold(title)}${theme.faint(copy.timeline.toolExpanded)}`
           body.push(paintBand(header, width, theme, focused))
           for (const line of detail.split('\n')) {
             body.push(`${rail}${theme.dim(truncate(line, available))}`)
@@ -1015,6 +1142,7 @@ export function createRenderer(
     lines.push(...visible)
     if (modal === null) {
       scrollbarSpans.push({
+        target: 'content',
         row: lines.length - bodyHeight + 1,
         height: bodyHeight,
         total: body.length,
@@ -1046,8 +1174,10 @@ export function createRenderer(
         lines.push(bodyLines[bodyOffset + index] ?? '')
       }
       for (const line of footerLines) lines.push(line)
+      if (modal.dismissible === true && reserve > 0) actionRow = lines.length
 
       scrollbarSpans.push({
+        target: 'modal',
         row: bodyStartRow,
         height: panelBodyHeight,
         total: bodyLines.length,
@@ -1114,7 +1244,10 @@ export function createRenderer(
     }
 
     if (scrolled) {
-      const label = state.unread > 0 ? ` 回到底部 · ${state.unread} 条新内容 ` : ' 回到底部 '
+      const text = state.unread > 0
+        ? fillFormat(copy.backToBottomUnread, { count: String(state.unread) })
+        : copy.backToBottom
+      const label = ` ${text} `
       lines.push(`  ${hoverKey === 'bottom' ? theme.selection(theme.bold(label)) : theme.hover(label)}`)
       bottomRow = lines.length
     }
@@ -1140,7 +1273,8 @@ export function createRenderer(
     }
 
     if (ask !== null) {
-      lines.push(`  ${theme.bold(ask.question)}`)
+      for (const line of askQuestionLines) lines.push(`  ${theme.bold(line)}`)
+      if (askGapAfterQuestion > 0) lines.push('')
       for (const row of askRows) {
         lines.push(`  ${row.text}`)
         listHits.push({ area: 'ask', index: row.index, row: lines.length })
@@ -1172,46 +1306,99 @@ export function createRenderer(
       }
     }
 
+    if (askGapBeforeFooter > 0) lines.push('')
+
     const status = buildStatus(state, width)
     lines.push(status.line)
     const statusRow = lines.length
     statusHits = { row: statusRow, mode: status.mode, model: status.model, effort: status.effort }
 
     lines.push(editorial && modal ? '' : shortcutLine(state, width))
+    if (ask !== null && lines.length <= height) actionRow = lines.length
 
     const final = lines.slice(0, height)
     return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
   }
 
-  function scrollbarShown(total: number, height: number): boolean {
+  function scrollbarShown(span: ScrollbarSpan, includeHover = false): boolean {
     if (layout.scrollbar === 'hidden') return false
-    if (layout.scrollbar === 'always') return height > 0
-    if (total <= height) return false
+    if (layout.scrollbar === 'always') return span.height > 0
+    if (span.total <= span.height) return false
     if (layout.scrollbar === 'overflow') return true
+    if (includeHover && hoverKey === 'scrollbar') return true
     return Date.now() - lastScrollAt < 5_000
+  }
+
+  function scrollbarMetrics(span: ScrollbarSpan): ScrollbarMetrics {
+    const track = span.height
+    const thumb = Math.max(
+      1,
+      Math.min(track, Math.round((track * span.height) / Math.max(1, span.total))),
+    )
+    const maxOffset = Math.max(0, span.total - span.height)
+    const travel = Math.max(0, track - thumb)
+    const ratio = maxOffset === 0 ? 0 : span.offset / maxOffset
+    const thumbStart = travel === 0 ? 0 : clamp(Math.round(ratio * travel), 0, travel)
+    return { thumb, maxOffset, travel, thumbStart }
+  }
+
+  function scrollbarAt(
+    x: number,
+    y: number,
+  ): {
+    readonly span: ScrollbarSpan
+    readonly metrics: ScrollbarMetrics
+    readonly local: number
+    readonly onThumb: boolean
+  } | null {
+    if (mode !== 'fullscreen' || x !== terminal.columns) return null
+    for (const span of scrollbarSpans) {
+      if (y < span.row || y >= span.row + span.height) continue
+      if (!scrollbarShown(span, true)) continue
+      const metrics = scrollbarMetrics(span)
+      const local = y - span.row
+      return {
+        span,
+        metrics,
+        local,
+        onThumb: local >= metrics.thumbStart && local < metrics.thumbStart + metrics.thumb,
+      }
+    }
+    return null
+  }
+
+  function scrollForThumbStart(
+    span: ScrollbarSpan,
+    metrics: ScrollbarMetrics,
+    thumbStart: number,
+  ): number {
+    const topOffset =
+      metrics.travel === 0 || metrics.maxOffset === 0
+        ? 0
+        : clamp(
+            Math.round((thumbStart / metrics.travel) * metrics.maxOffset),
+            0,
+            metrics.maxOffset,
+          )
+    return span.target === 'content' ? metrics.maxOffset - topOffset : topOffset
   }
 
   function drawScrollbars(): void {
     const rows: number[] = []
     const columns = terminal.columns
+    const hovered = hoverKey === 'scrollbar'
+    const thumbCell = hovered ? theme.selection(theme.bold('█')) : theme.muted('█')
+    const trackCell = hovered ? theme.hover('│') : theme.faint('│')
     if (columns > 0) {
       for (const span of scrollbarSpans) {
-        if (!scrollbarShown(span.total, span.height)) continue
-        const track = span.height
-        const thumb = Math.max(
-          1,
-          Math.min(track, Math.round((track * span.height) / Math.max(1, span.total))),
-        )
-        const maxOffset = Math.max(1, span.total - span.height)
-        const start = Math.max(
-          0,
-          Math.min(track - thumb, Math.round((span.offset / maxOffset) * (track - thumb))),
-        )
-        for (let index = 0; index < track; index += 1) {
+        if (!scrollbarShown(span, true)) continue
+        const metrics = scrollbarMetrics(span)
+        for (let index = 0; index < span.height; index += 1) {
           const position = span.row + index
-          const isThumb = index >= start && index < start + thumb
+          const isThumb =
+            index >= metrics.thumbStart && index < metrics.thumbStart + metrics.thumb
           terminal.write(
-            `\x1b[${position};${columns}H${isThumb ? theme.muted('█') : theme.faint('│')}`,
+            `\x1b[${position};${columns}H${isThumb ? thumbCell : trackCell}`,
           )
           rows.push(position)
         }
@@ -1262,6 +1449,22 @@ export function createRenderer(
   function hoverTarget(x: number, y: number): string | null {
     if (mode !== 'fullscreen') return null
 
+    if (lastState !== null && lastState.ask !== null) {
+      for (const hit of listHits) {
+        if (hit.area === 'ask' && hit.row === y) return `ask:${hit.index}`
+      }
+      if (actionRow > 0 && y === actionRow) return 'action'
+      return null
+    }
+
+    if (scrollbarAt(x, y) !== null) return 'scrollbar'
+
+    if (actionRow > 0 && y === actionRow) return 'action'
+
+    for (const hit of cellHits) {
+      if (hit.row === y && x - 1 >= hit.start && x - 1 < hit.end) return `cell:${hit.index}`
+    }
+
     for (const hit of listHits) {
       if (hit.row === y) return `${hit.area}:${hit.index}`
     }
@@ -1281,7 +1484,12 @@ export function createRenderer(
 
     if (bottomRow > 0 && y === bottomRow) return 'bottom'
 
-    if (y === statusHits.row) {
+    if (
+      statusHits.row > 0 &&
+      lastState !== null &&
+      lastState.modal === null &&
+      y === statusHits.row
+    ) {
       if (column >= statusHits.mode.start && column < statusHits.mode.end) return 'mode'
       if (
         statusHits.model !== null &&
@@ -1423,7 +1631,15 @@ export function createRenderer(
     hit(x, y) {
       if (mode !== 'fullscreen') return null
       if (bottomRow > 0 && y === bottomRow) return 'bottom'
-      if (y !== statusHits.row) return null
+      if (
+        statusHits.row === 0 ||
+        y !== statusHits.row ||
+        lastState === null ||
+        lastState.modal !== null ||
+        lastState.ask !== null
+      ) {
+        return null
+      }
 
       const column = x - 1
       if (column >= statusHits.mode.start && column < statusHits.mode.end) return 'mode'
@@ -1493,6 +1709,46 @@ export function createRenderer(
     hitSearch(x, y) {
       if (mode !== 'fullscreen') return false
       return x > 0 && y === searchRow
+    },
+
+    hitAction(x, y) {
+      if (mode !== 'fullscreen' || actionRow === 0 || x < 1) return false
+      return y === actionRow
+    },
+
+    hitScrollbar(x, y) {
+      if (lastState !== null && lastState.ask !== null) return null
+      const hit = scrollbarAt(x, y)
+      if (hit === null) return null
+      if (hit.onThumb) {
+        return {
+          kind: 'thumb',
+          target: hit.span.target,
+          grabOffset: hit.local - hit.metrics.thumbStart,
+        }
+      }
+      const thumbStart = clamp(
+        hit.local - Math.floor(hit.metrics.thumb / 2),
+        0,
+        hit.metrics.travel,
+      )
+      return {
+        kind: 'track',
+        target: hit.span.target,
+        scroll: scrollForThumbStart(hit.span, hit.metrics, thumbStart),
+      }
+    },
+
+    dragScrollbar(target, y, grabOffset) {
+      const span = scrollbarSpans.find(
+        (entry) => entry.target === target && scrollbarShown(entry, true),
+      )
+      if (span === undefined) return null
+      const metrics = scrollbarMetrics(span)
+      const local = clamp(y - span.row, 0, Math.max(0, span.height - 1))
+      const clampedGrab = clamp(grabOffset, 0, Math.max(0, metrics.thumb - 1))
+      const thumbStart = clamp(local - clampedGrab, 0, metrics.travel)
+      return scrollForThumbStart(span, metrics, thumbStart)
     },
 
     close() {

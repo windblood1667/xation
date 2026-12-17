@@ -89,7 +89,7 @@
 | `/terminal-setup` | 不做；不同终端各自设置 |
 | `/autocompact` | 已做：off / 百分比 / token，统一 token 口径 |
 | `/advisor`、`/auto-mode-setup` | 审批器已在 `/settings`，分类器配置不单独开命令 |
-| `/keybindings`、`/keybindings-help` | 键位映射已有 `tui.json` 的 `bindings` |
+| `/keybindings`、`/keybindings-help` | 键位映射已有 `tui.json` 的 `bindings`（支持动作、特殊按键与命令） |
 | `/output-style` | 暂不做；和系统提示模板重叠 |
 
 ## 4. 不做：厂商、账号、云和内部调试

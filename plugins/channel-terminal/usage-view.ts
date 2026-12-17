@@ -1,5 +1,7 @@
 import type { Theme } from '../../tui/src/index.ts'
 import { padToWidth, paintMetricText } from '../../tui/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
 
 export type UsageIntensity = 0 | 1 | 2 | 3 | 4
 
@@ -33,7 +35,10 @@ export function renderUsageCalendar(
   theme: Theme,
   selected: string,
   today: string,
+  language: TuiLanguage = 'en',
+  hovered = '',
 ): string[] {
+  const copy = terminalCopy(language)
   const cells = new Map(panel.cells.map((cell) => [`${cell.row}:${cell.col}`, cell]))
   const lines: string[] = [panel.weekdays.map((label) => padToWidth(` ${label} `, 4)).join('')]
 
@@ -56,14 +61,16 @@ export function renderUsageCalendar(
       line +=
         cell.date === selected
           ? `${theme.selection(theme.bold(selectedText))} `
+          : cell.date === hovered
+            ? `${theme.hover(theme.bold(theme.accent(day)))} `
           : `${theme.cell(cell.intensity, foreground)} `
     }
     lines.push(line)
   }
 
   lines.push(paintMetricText(panel.summary, theme, theme.muted))
-  if (panel.empty) lines.push(theme.faint('（本月暂无用量）'))
-  lines.push(theme.faint('底色越深，用量越大'))
+  if (panel.empty) lines.push(theme.faint(copy.usage.noUsage))
+  lines.push(theme.faint(copy.usage.legend))
   if (panel.warning !== undefined) lines.push(theme.yellow(panel.warning))
   lines.push(panel.hint)
   return lines

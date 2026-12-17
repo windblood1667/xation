@@ -1,3 +1,14 @@
+export interface SessionUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly contextWindow: number
+}
+
+export interface SessionWorked {
+  readonly durationMs: number
+  readonly tokens: number
+}
+
 export interface SessionRecord {
   readonly role: 'system' | 'user' | 'assistant' | 'tool'
   readonly content: string
@@ -5,6 +16,8 @@ export interface SessionRecord {
   readonly toolCalls?: unknown
   readonly toolCallId?: string
   readonly toolName?: string
+  readonly usage?: SessionUsage
+  readonly worked?: SessionWorked
 }
 
 export interface SessionRef {

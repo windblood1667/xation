@@ -64,6 +64,14 @@ function stripControl(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
 }
 
+function renderedRows(terminal: ReturnType<typeof fakeTerminal>): string[] {
+  return terminal
+    .output()
+    .split(/\x1b\[\d+;1H\x1b\[K/)
+    .slice(1)
+    .map((line) => stripControl(line).trimEnd())
+}
+
 test('普通视图只追加新增文字，重复渲染不会写两遍', () => {
   const terminal = fakeTerminal()
   const renderer = createRenderer(terminal)
@@ -651,17 +659,22 @@ test('fullscreen: messages are separated by a blank line', () => {
   assert.equal(rowOf('第二句') - rowOf('第一句'), 2)
 })
 
-test('fullscreen: finished turn appends a worked summary line', () => {
-  const terminal = fakeTerminal(60, 16)
+test('fullscreen: worked summary branches from the end of the agent message', () => {
+  const terminal = fakeTerminal(80, 16)
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
   state = applyEvent(state, { type: 'user', text: '你好' })
-  state = applyEvent(state, { type: 'system', text: 'Worked for 3m 4s, took 3465 tok.' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '完成' })
+  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
+  state = applyEvent(state, { type: 'worked', text: 'Worked for 3m 4s, took 3465 tok.' })
   renderer.render(state)
 
   const visible = stripControl(terminal.output())
-  assert.ok(visible.includes('· Worked for 3m 4s, took 3465 tok.'))
+  assert.ok(visible.includes('         │'))
+  assert.ok(visible.includes('         └ ◆ Worked for 3m 4s, took 3465 tok.'))
+  assert.ok(rowOf(terminal.output(), '└ ◆ Worked') > rowOf(terminal.output(), '完成'))
+  assert.ok(terminal.output().includes('\x1b[38;2;205;130;110m◆ '))
   assert.ok(terminal.output().includes('\x1b[38;2;110;110;110mWorked for 3m 4s, took \x1b[39m'))
   assert.ok(terminal.output().includes('\x1b[38;2;205;130;110m3465 tok\x1b[39m'))
 })
@@ -748,16 +761,82 @@ test('statusline: 宽屏显示上下文、effort、token、模型', () => {
   assert.ok(visible.includes('m'))
 })
 
-test('statusline: tok 与 ctx 正常状态统一使用品牌色', () => {
+test('statusline: 完整工作区路径位于右对齐区最左侧并以圆点分隔', () => {
+  const terminal = fakeTerminal(120, 16)
+  const renderer = createRenderer(terminal, { color: false })
+  const cwd = '/Volumes/Netac US9/!Projects/Agent'
+  let state = applyEvent(statusState(), { type: 'cwd', text: cwd })
+  state = applyEvent(state, { type: 'user', text: 'hello' })
+  renderer.render(state)
+
+  const status = [...terminal.output().matchAll(/\x1b\[(\d+);1H\x1b\[K([^\x1b]*)/g)]
+    .find((row) => Number(row[1]) === terminal.rows - 1)?.[2] ?? ''
+  assert.ok(status.includes(`${cwd} · ctx 42% · high · 1234 tok · m`))
+})
+
+test('statusline: 完整工作区路径放不下时不挤掉 effort', () => {
+  const terminal = fakeTerminal(40, 16)
+  const renderer = createRenderer(terminal, { color: false })
+  const cwd = '/a/very/long/workspace/path/that/does/not/fit'
+  let state = applyEvent(statusState(), { type: 'cwd', text: cwd })
+  state = applyEvent(state, { type: 'user', text: 'hello' })
+  renderer.render(state)
+
+  const status = [...terminal.output().matchAll(/\x1b\[(\d+);1H\x1b\[K([^\x1b]*)/g)]
+    .find((row) => Number(row[1]) === terminal.rows - 1)?.[2] ?? ''
+  assert.ok(!status.includes(cwd))
+  assert.ok(status.includes('high'))
+})
+
+test('statusline: tok、ctx 与 cwd 正常状态统一使用品牌色', () => {
   const terminal = fakeTerminal(80, 16)
   const renderer = createRenderer(terminal, { color: true, colors: MARGIN_DARK_COLORS })
-  renderer.render(statusState())
+  const cwd = '/work/studio'
+  renderer.render(applyEvent(statusState(), { type: 'cwd', text: cwd }))
 
   const raw = terminal.output()
+  assert.ok(raw.includes(`\x1b[${MARGIN_DARK_COLORS.accent}m${cwd}`))
+  assert.ok(!raw.includes(`\x1b[${MARGIN_DARK_COLORS.muted}m${cwd}`))
   assert.ok(raw.includes(`\x1b[${MARGIN_DARK_COLORS.accent}mctx 42%`))
   assert.ok(raw.includes(`\x1b[${MARGIN_DARK_COLORS.accent}m1234 tok`))
   assert.ok(!raw.includes(`\x1b[${MARGIN_DARK_COLORS.red}mctx 42%`))
   assert.ok(!raw.includes(`\x1b[${MARGIN_DARK_COLORS.splash}mctx 42%`))
+})
+
+test('statusline: 弹窗打开时不可切换项目不再显示悬停反馈', () => {
+  const terminal = resizableTerminal(100, 24)
+  const renderer = createRenderer(terminal, {
+    color: true,
+    colors: MARGIN_DARK_COLORS,
+  })
+  let state = applyEvent(statusState(), { type: 'effort', effort: null })
+  state = applyEvent(state, { type: 'user', text: 'hello' })
+  renderer.render(state)
+
+  const statusRow = Array.from({ length: terminal.rows }, (_, index) => index + 1).find(
+    (y) => renderer.hit(2, y) === 'mode',
+  )
+  assert.ok(statusRow !== undefined)
+
+  terminal.reset()
+  renderer.hover(2, statusRow)
+  assert.ok(terminal.output().includes('\x1b[1m'))
+
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: '设置', lines: ['内容'], selectCount: 1 },
+  })
+  terminal.reset()
+  renderer.render(state)
+  assert.equal(renderer.hit(2, statusRow), null)
+
+  const prefix = `\x1b[${statusRow};1H\x1b[K`
+  const raw = terminal.output()
+  const start = raw.indexOf(prefix)
+  assert.ok(start >= 0)
+  const nextRow = raw.indexOf(`\x1b[${statusRow + 1};1H`, start + prefix.length)
+  const status = raw.slice(start + prefix.length, nextRow < 0 ? undefined : nextRow)
+  assert.ok(!status.includes('\x1b[1m'))
 })
 
 test('statusline: ctx 达到压缩线后整段随机速度加亮变暗，不使用错误红', () => {
@@ -974,6 +1053,35 @@ test('tool card: 点击卡片热区返回消息 id', () => {
   assert.equal(renderer.hitCard(5, 16), null)
 })
 
+test('cards: 悬停高亮随鼠标离开消失，键盘焦点独立保留', () => {
+  const terminal = resizableTerminal(88, 24)
+  const renderer = createRenderer(terminal, {
+    color: true,
+    colors: MARGIN_DARK_COLORS,
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: 'check' })
+  state = applyEvent(state, { type: 'tool', title: 'Read', text: 'detail' })
+  renderer.render(state)
+
+  const row = Array.from({ length: 24 }, (_, index) => index + 1).find(
+    (y) => renderer.hitCard(10, y) === 'tool-1',
+  )
+  assert.ok(row)
+
+  renderer.hover(10, row)
+  assert.ok(terminal.output().includes(`\x1b[${MARGIN_DARK_COLORS.surfaceStrong}m`))
+
+  terminal.reset()
+  renderer.clearHover()
+  assert.ok(!terminal.output().includes(`\x1b[${MARGIN_DARK_COLORS.surfaceStrong}m`))
+
+  terminal.reset()
+  state = applyEvent(state, { type: 'focus.card', index: 1 })
+  renderer.render(state)
+  assert.ok(terminal.output().includes(`\x1b[${MARGIN_DARK_COLORS.surfaceStrong}m`))
+})
+
 test('transcript: 全屏显示历史消息并支持滚动', () => {  const terminal = fakeTerminal(50, 10)
   const renderer = createRenderer(terminal)
 
@@ -1019,6 +1127,49 @@ test('setup: 信任目录页显示路径与两个选项', () => {  const termina
   assert.ok(visible.includes('> 是，信任并继续'))
   assert.ok(visible.includes('否，退出'))
   assert.ok(visible.includes('Enter 确认'))
+})
+
+test('fullscreen: 英文引导与转录使用统一词表', () => {
+  const setupTerminal = fakeTerminal(60, 18)
+  const setupRenderer = createRenderer(setupTerminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  setupRenderer.render(
+    applyEvent(initialState('fullscreen'), {
+      type: 'setup',
+      setup: {
+        phase: 'trust',
+        presets: [],
+        presetIndex: 0,
+        fields: [],
+        fieldIndex: 0,
+        message: '/work',
+      },
+    }),
+  )
+  const setupVisible = stripControl(setupTerminal.output())
+  assert.ok(setupVisible.includes('Connect model'))
+  assert.ok(setupVisible.includes('Trust this directory?'))
+  assert.ok(setupVisible.includes('Yes, trust and continue'))
+  setupRenderer.close()
+
+  const transcriptTerminal = fakeTerminal(60, 14)
+  const transcriptRenderer = createRenderer(transcriptTerminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  let transcriptState = applyEvent(initialState('fullscreen'), {
+    type: 'user',
+    text: 'hello',
+  })
+  transcriptState = applyEvent(transcriptState, { type: 'transcript', open: true })
+  transcriptRenderer.render(transcriptState)
+  const transcriptVisible = stripControl(transcriptTerminal.output())
+  assert.ok(transcriptVisible.includes('Transcript'))
+  assert.ok(transcriptVisible.includes('1 message'))
+  assert.ok(transcriptVisible.includes('Ctrl+O / Esc Back'))
+  transcriptRenderer.close()
 })
 
 test('setup: 失败页显示原因和重试提示', () => {  const terminal = fakeTerminal(60, 18)
@@ -1093,6 +1244,29 @@ test('fullscreen: 向上滚动时显示回到底部按钮', () => {
     if (renderer.hit(5, y) === 'bottom') stillThere = true
   }
   assert.equal(stillThere, false)
+})
+
+test('fullscreen: 回到底部按钮与未读计数跟随语言', () => {
+  for (const [language, label, unread] of [
+    ['zh-CN', '回到底部', '2 条新内容'],
+    ['en', 'Back to bottom', '2 new'],
+  ] as const) {
+    const terminal = fakeTerminal(60, 16)
+    const renderer = createRenderer(terminal, { color: false, layout: { language } })
+
+    let state = initialState('fullscreen')
+    for (let index = 0; index < 30; index += 1) {
+      state = applyEvent(state, { type: 'user', text: `message-${index}` })
+    }
+    state = applyEvent(state, { type: 'scroll', scroll: 5 })
+    state = applyEvent(state, { type: 'unread', unread: 2 })
+    renderer.render(state)
+
+    const visible = stripControl(terminal.output())
+    assert.ok(visible.includes(label), language)
+    assert.ok(visible.includes(unread), language)
+    renderer.close()
+  }
 })
 
 test('input: 有效命令用强调色，并显示补全候选', () => {
@@ -1344,7 +1518,7 @@ test('ask: 选项后带可输入行，并返回点击热区', () => {
 
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('选哪个？'))
-  assert.ok(visible.includes('_Write your answer here...'))
+  assert.ok(visible.includes('在这里输入回答…'))
 
   const hits = []
   for (let y = 1; y <= 18; y += 1) {
@@ -1352,6 +1526,70 @@ test('ask: 选项后带可输入行，并返回点击热区', () => {
     if (hit !== null && hit.area === 'ask') hits.push(hit.index)
   }
   assert.deepEqual(hits, [0, 1, 2])
+})
+
+test('ask: 问题、答案区和底部状态之间保留空行分组', () => {
+  const terminal = fakeTerminal(80, 20)
+  const renderer = createRenderer(terminal, {
+    color: false,
+    layout: { language: 'zh-CN' },
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'status',
+    status: { mode: 'manual', model: 'echo' },
+  })
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '选哪个？',
+      options: ['A', 'B'],
+      allowInput: true,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+    },
+  })
+  renderer.render(state)
+
+  const rows = renderedRows(terminal)
+  const question = rows.findIndex((line) => line.includes('选哪个？'))
+  const option = rows.findIndex((line) => line.includes('> A'))
+  const input = rows.findIndex((line) => line.includes('在这里输入回答…'))
+  const status = rows.findLastIndex(
+    (line) => line.includes('manual') && line.includes('echo'),
+  )
+
+  assert.ok(question >= 0 && option > question && input > option && status > input)
+  assert.equal(rows[question + 1], '')
+  assert.equal(rows[input + 1], '')
+  assert.ok(rows[status + 1]?.includes('↑↓ 选择 · ←→ 光标 · Enter 提交 · Esc / Ctrl+C 取消'))
+})
+
+test('ask: 全屏询问支持多行问题与参数', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal)
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '允许 run 执行吗？\n原因：需要确认\n参数：\n{"command":"npm test"}',
+      options: ['允许本次', '拒绝'],
+      allowInput: false,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('允许 run 执行吗？'))
+  assert.ok(visible.includes('原因：需要确认'))
+  assert.ok(visible.includes('npm test'))
+  assert.ok(visible.includes('允许本次'))
 })
 
 test('panel: 内容区滚动时标题、标签、搜索和提示固定', () => {
@@ -1592,6 +1830,141 @@ test('scrollbar: scrolling 模式在停止滚动 5 秒后消失', () => {
   }
 })
 
+test('scrollbar: scrolling 模式悬停时保持可见，移出后消失', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  try {
+    const terminal = resizableTerminal(80, 18)
+    const renderer = createRenderer(terminal, {
+      color: false,
+      layout: { scrollbar: 'scrolling' },
+    })
+    let state = initialState('fullscreen')
+    for (let index = 0; index < 40; index += 1) {
+      state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    }
+    renderer.render(state)
+    state = applyEvent(state, { type: 'scroll', scroll: 3 })
+    renderer.render(state)
+
+    const row = Array.from({ length: 18 }, (_, index) => index + 1).find(
+      (y) => renderer.hitScrollbar(80, y) !== null,
+    )
+    assert.ok(row !== undefined)
+    renderer.hover(80, row)
+
+    terminal.reset()
+    mock.timers.tick(5_100)
+    const kept = [...terminal.output().matchAll(/\x1b\[\d+;80H([^\x1b])/g)].map(
+      (match) => match[1],
+    )
+    assert.ok(kept.some((mark) => mark === '█' || mark === '│'))
+
+    terminal.reset()
+    renderer.clearHover()
+    const cleared = [...terminal.output().matchAll(/\x1b\[\d+;80H([^\x1b])/g)].map(
+      (match) => match[1],
+    )
+    assert.ok(cleared.length > 0 && cleared.every((mark) => mark === ' '))
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test('scrollbar: 轨道点击定位、滑块拖动和悬停反馈', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, {
+    color: true,
+    colors: MARGIN_DARK_COLORS,
+  })
+  let state = initialState('fullscreen')
+  for (let index = 0; index < 80; index += 1) {
+    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+  }
+  state = applyEvent(state, { type: 'scroll', scroll: 5 })
+  renderer.render(state)
+
+  const rows = Array.from({ length: 18 }, (_, index) => index + 1)
+    .map((y) => ({ y, hit: renderer.hitScrollbar(80, y) }))
+    .filter((entry): entry is { y: number; hit: NonNullable<ReturnType<typeof renderer.hitScrollbar>> } =>
+      entry.hit !== null,
+    )
+  assert.ok(rows.length > 2)
+  assert.equal(renderer.hitScrollbar(79, rows[0]?.y ?? 1), null)
+
+  const thumb = rows.find((entry) => entry.hit.kind === 'thumb')
+  const track = rows.find((entry) => entry.hit.kind === 'track' && entry.y < (thumb?.y ?? 0))
+  assert.ok(thumb)
+  assert.ok(track)
+  assert.equal(track.hit.target, 'content')
+  assert.ok(track.hit.kind === 'track' && track.hit.scroll > 5)
+
+  assert.ok(thumb.hit.kind === 'thumb')
+  assert.equal(renderer.dragScrollbar('content', rows[rows.length - 1]?.y ?? 18, thumb.hit.grabOffset), 0)
+  assert.ok(
+    (renderer.dragScrollbar('content', rows[0]?.y ?? 1, thumb.hit.grabOffset) ?? 0) > 5,
+  )
+
+  terminal.reset()
+  renderer.hover(80, thumb.y)
+  assert.ok(terminal.output().includes(MARGIN_DARK_COLORS.surfaceStrong))
+  renderer.close()
+})
+
+test('scrollbar: 弹窗内容的滚动方向与正文相反', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  const lines = Array.from({ length: 24 }, (_, index) => `row-${index}`)
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'modal',
+    modal: { title: 'Settings', lines, pinned: 1, reserve: 1 },
+  })
+  renderer.render(state)
+
+  const rows = Array.from({ length: 18 }, (_, index) => index + 1)
+    .map((y) => ({ y, hit: renderer.hitScrollbar(80, y) }))
+    .filter((entry): entry is { y: number; hit: NonNullable<ReturnType<typeof renderer.hitScrollbar>> } =>
+      entry.hit !== null,
+    )
+  assert.ok(rows.length > 2)
+  assert.ok(rows.every((entry) => entry.hit.target === 'modal'))
+  assert.ok(rows[0]?.hit.kind === 'thumb')
+  const bottom = rows[rows.length - 1]
+  assert.ok(bottom?.hit.kind === 'track')
+  assert.ok(bottom.hit.scroll > 0)
+  assert.ok((renderer.dragScrollbar('modal', bottom.y, 0) ?? 0) > 0)
+  assert.equal(renderer.dragScrollbar('modal', rows[0]?.y ?? 1, 2), 0)
+  renderer.close()
+})
+
+test('scrollbar: 隐藏设置与无溢出内容不产生鼠标命中', () => {
+  const hiddenTerminal = fakeTerminal(60, 12)
+  const hiddenRenderer = createRenderer(hiddenTerminal, {
+    color: false,
+    layout: { scrollbar: 'hidden' },
+  })
+  let hiddenState = initialState('fullscreen')
+  for (let index = 0; index < 40; index += 1) {
+    hiddenState = applyEvent(hiddenState, { type: 'user', text: `line-${index}` })
+  }
+  hiddenRenderer.render(hiddenState)
+  for (let y = 1; y <= 12; y += 1) {
+    assert.equal(hiddenRenderer.hitScrollbar(60, y), null)
+  }
+  hiddenRenderer.close()
+
+  const shortTerminal = fakeTerminal(60, 12)
+  const shortRenderer = createRenderer(shortTerminal, {
+    color: false,
+    layout: { scrollbar: 'overflow' },
+  })
+  const shortState = applyEvent(initialState('fullscreen'), { type: 'user', text: 'short' })
+  shortRenderer.render(shortState)
+  for (let y = 1; y <= 12; y += 1) {
+    assert.equal(shortRenderer.hitScrollbar(60, y), null)
+  }
+  shortRenderer.close()
+})
+
 test('panel: 标题与状态栏使用 surface 底色', () => {
   const terminal = fakeTerminal(60, 18)
   const renderer = createRenderer(terminal, { color: true })
@@ -1829,6 +2202,103 @@ test('modal: 日历单元格可以用鼠标命中', () => {
   assert.equal(renderer.hitCell(1, 1), null)
 })
 
+test('modal: 可返回弹窗的底部提示可以悬停并点击，普通弹窗不产生动作热区', () => {
+  const terminal = fakeTerminal(60, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '明细',
+      lines: ['15 tok', 'Esc or click here to return'],
+      pinned: 1,
+      reserve: 1,
+      dismissible: true,
+    },
+  })
+  renderer.render(state)
+
+  let actionRow = 0
+  for (let y = 1; y <= 18; y += 1) {
+    if (renderer.hitAction(1, y)) {
+      actionRow = y
+      break
+    }
+  }
+  assert.ok(actionRow > 0)
+  assert.ok(!renderer.hitAction(1, actionRow - 1))
+
+  renderer.hover(1, actionRow)
+  assert.ok(stripControl(terminal.output()).includes('▸ Esc or click here to return'))
+
+  const plainTerminal = fakeTerminal(60, 18)
+  const plainRenderer = createRenderer(plainTerminal, { color: false })
+  plainRenderer.render(
+    applyEvent(initialState('fullscreen'), {
+      type: 'modal',
+      modal: {
+        title: '明细',
+        lines: ['15 tok', 'Esc or click here to return'],
+        pinned: 1,
+        reserve: 1,
+      },
+    }),
+  )
+  assert.equal(plainRenderer.hitAction(1, actionRow), false)
+})
+
+test('ask 与 transcript: 底部取消/返回提示可以悬停并点击', () => {
+  const askTerminal = fakeTerminal(70, 20)
+  const askRenderer = createRenderer(askTerminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  let askState = initialState('fullscreen')
+  askState = applyEvent(askState, {
+    type: 'ask',
+    ask: {
+      question: 'Choose',
+      options: ['A', 'B'],
+      allowInput: false,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+    },
+  })
+  askRenderer.render(askState)
+  let askRow = 0
+  for (let y = 1; y <= 20; y += 1) {
+    if (askRenderer.hitAction(1, y)) {
+      askRow = y
+      break
+    }
+  }
+  assert.ok(askRow > 0)
+  askRenderer.hover(1, askRow)
+  assert.ok(stripControl(askTerminal.output()).includes('▸ Enter Confirm · Esc / Ctrl+C Cancel'))
+
+  const transcriptTerminal = fakeTerminal(80, 20)
+  const transcriptRenderer = createRenderer(transcriptTerminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  let transcriptState = initialState('fullscreen')
+  transcriptState = applyEvent(transcriptState, { type: 'user', text: 'hello' })
+  transcriptState = applyEvent(transcriptState, { type: 'transcript', open: true })
+  transcriptRenderer.render(transcriptState)
+  let transcriptRow = 0
+  for (let y = 1; y <= 20; y += 1) {
+    if (transcriptRenderer.hitAction(1, y)) {
+      transcriptRow = y
+      break
+    }
+  }
+  assert.ok(transcriptRow > 0)
+  transcriptRenderer.hover(1, transcriptRow)
+  assert.ok(stripControl(transcriptTerminal.output()).includes('▸ ↑↓ Scroll · PgUp/PgDn Page · Ctrl+O / Esc Back'))
+})
+
 test('hints: 底部提示不再出现“可用鼠标”', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: false })
@@ -1884,7 +2354,9 @@ test('Margin: real empty workspace and input baseline survive startup notices', 
     state = applyEvent(state, { type: 'system', text: 'Notice' })
     renderer.render(state)
     const text = stripControl(terminal.output())
-    for (const label of ['studio', 'Ready', 'Project', '/settings', 'Notice', 'Enter Send']) assert.ok(text.includes(label), label)
+    for (const label of ['studio', 'Project', '/settings', 'Notice', 'Enter Send']) assert.ok(text.includes(label), label)
+    assert.ok(!text.includes('Ready'))
+    assert.ok(text.includes('/work/studio · off'))
     assert.ok(!text.includes('╭') && !text.includes('Enter >'))
     renderer.close()
   }
@@ -1920,7 +2392,24 @@ test('Margin: input top and bottom rules both use the brand accent', () => {
   const faintRule = `\x1b[${MARGIN_DARK_COLORS.faint}m${'─'.repeat(measure)}`
   const output = terminal.output()
   assert.equal(output.split(accentRule).length - 1, 2)
-  assert.equal(output.split(faintRule).length - 1, 1)
+  assert.equal(output.split(faintRule).length - 1, 0)
+  renderer.close()
+})
+
+test('fullscreen: 顶部工作区与就绪状态栏已移除', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'cwd', text: '/work/studio' })
+  state = applyEvent(state, { type: 'user', text: 'hello' })
+  renderer.render(state)
+
+  const raw = terminal.output()
+  const firstRow = [...raw.matchAll(/\x1b\[1;1H\x1b\[K([^\x1b]*)/g)][0]?.[1] ?? ''
+  const visible = stripControl(raw)
+  assert.equal(firstRow.trim(), '')
+  assert.ok(!visible.includes('Ready'))
+  assert.ok(visible.includes('/work/studio · off'))
   renderer.close()
 })
 

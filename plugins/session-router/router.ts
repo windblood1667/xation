@@ -1,7 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { SessionRecord } from '../../contracts/session/types.ts'
+import type {
+  SessionRecord,
+  SessionUsage,
+  SessionWorked,
+} from '../../contracts/session/types.ts'
 import type {
   Backend,
   BackendInfo,
@@ -191,9 +195,25 @@ export function createRouter(options: RouterOptions): Router {
         record.content === other.content &&
         record.at === other.at &&
         record.toolName === other.toolName &&
-        record.toolCallId === other.toolCallId
+        record.toolCallId === other.toolCallId &&
+        sameUsage(record.usage, other.usage) &&
+        sameWorked(record.worked, other.worked)
       )
     })
+  }
+
+  function sameUsage(left: SessionUsage | undefined, right: SessionUsage | undefined): boolean {
+    if (left === undefined || right === undefined) return left === right
+    return (
+      left.inputTokens === right.inputTokens &&
+      left.outputTokens === right.outputTokens &&
+      left.contextWindow === right.contextWindow
+    )
+  }
+
+  function sameWorked(left: SessionWorked | undefined, right: SessionWorked | undefined): boolean {
+    if (left === undefined || right === undefined) return left === right
+    return left.durationMs === right.durationMs && left.tokens === right.tokens
   }
 
   async function convert(input: { sessionId: string; storage: string }): Promise<ConversionResult> {
@@ -328,7 +348,7 @@ export function createRouter(options: RouterOptions): Router {
     describe() {
       return {
         capability: 'session',
-        version: '1.0.0',
+        version: '1.1.0',
         methods: [
           'append',
           'load',

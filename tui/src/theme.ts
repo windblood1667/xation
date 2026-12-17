@@ -27,6 +27,8 @@ export interface Theme {
   cell(level: CalendarLevel, text: string): string
 }
 
+import type { TuiLanguage } from './copy.ts'
+
 export type CalendarLevel = 0 | 1 | 2 | 3 | 4
 
 export interface ThemeColors {
@@ -276,7 +278,7 @@ export interface LayoutOptions {
   readonly suggestionLimit: number
   readonly panelHeight: number
   readonly scrollbar: ScrollbarMode
-  readonly language: 'en' | 'zh-CN'
+  readonly language: TuiLanguage
   readonly mouse: boolean
 }
 

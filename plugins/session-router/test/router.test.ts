@@ -185,6 +185,32 @@ test('路由：线性转树形再转回线性，索引和内容都跟着变', as
   assert.equal((await context.tree.load({ sessionId: created.id })), null)
 })
 
+test('路由：格式转换原样保留真实用量与 Worked 收尾信息', async () => {
+  const context = setup()
+  const router = routerOf(context)
+  const created = await router.create({ storage: 'jsonl' })
+  const record: SessionRecord = {
+    role: 'assistant',
+    content: '完成',
+    at: 2,
+    usage: { inputTokens: 120, outputTokens: 30, contextWindow: 8192 },
+    worked: { durationMs: 1500, tokens: 30 },
+  }
+  await router.append({ sessionId: created.id, record })
+
+  await router.convert({ sessionId: created.id, storage: 'tree' })
+  assert.deepEqual(
+    (await context.tree.load({ sessionId: created.id }))?.records[0],
+    record,
+  )
+
+  await router.convert({ sessionId: created.id, storage: 'jsonl' })
+  assert.deepEqual(
+    (await context.jsonl.load({ sessionId: created.id }))?.records[0],
+    record,
+  )
+})
+
 test('路由：转换目标写入失败时源会话保留，索引不变', async () => {
   const context = setup()
   const failing = memoryBackend('tree', 0)

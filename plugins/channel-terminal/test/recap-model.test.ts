@@ -50,8 +50,24 @@ test('recap-model: 非 2xx 响应变成可读错误', async () => {
         [{ role: 'user', content: 'hi' }],
         {
           fetchImpl: async () => new Response('no model', { status: 404 }),
+          language: 'zh-CN',
         },
       ),
     /回顾请求失败（404）/,
+  )
+})
+
+test('recap-model: 英文界面返回英文错误', async () => {
+  await assert.rejects(
+    () =>
+      requestRecap(
+        { baseUrl: 'http://local/v1', model: 'm', apiKey: '' },
+        [{ role: 'user', content: 'hi' }],
+        {
+          language: 'en',
+          fetchImpl: async () => new Response('no model', { status: 404 }),
+        },
+      ),
+    (error: Error) => /Recap request failed \(404\)/.test(error.message) && !/\p{Script=Han}/u.test(error.message),
   )
 })

@@ -32,8 +32,12 @@ printf '%s\n' "$OUTPUT"
 
 if [ "$EXPECT" = "git version" ]; then
   printf '%s' "$OUTPUT" | grep -q '工具返回：git version'
-  printf '只读命令工具被模型调用并返回了 git 版本\n'
+  printf '命令工具被模型调用并返回了 git 版本\n'
 else
   printf '%s' "$OUTPUT" | grep -qF "工具返回：${EXPECT}"
-  printf '只读命令工具被模型调用并返回了工作目录\n'
+  printf '命令工具被模型调用并返回了工作目录\n'
 fi
+
+BLOCKED=$(printf '执行命令\n' | XATION_MODE=auto XATION_AUTO_PROVIDER=ask XATION_WORKSPACE="$WORKSPACE" XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
+printf '%s' "$BLOCKED" | grep -q 'Denied:'
+printf '需要审批而管道无法交互时，命令被拒绝\n'

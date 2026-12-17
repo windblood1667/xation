@@ -2,6 +2,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { xationHome } from '../../sdk/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
+import { UserFacingError } from './message.ts'
 
 export interface PlanInfo {
   readonly name: string
@@ -12,9 +15,9 @@ export function planDirectory(): string {
   return process.env['XATION_PLAN_DIR'] ?? path.join(xationHome(), 'plans')
 }
 
-function planFile(name: string, directory: string): string {
+function planFile(name: string, directory: string, language: TuiLanguage): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
-    throw new Error(`计划名不合法：${name}；下一步只用字母、数字、下划线、连字符`)
+    throw new UserFacingError(terminalCopy(language).plans.invalidName(name))
   }
   return path.join(directory, `${name}.md`)
 }
@@ -37,8 +40,12 @@ export function listPlans(directory: string = planDirectory()): PlanInfo[] {
     .sort((left, right) => right.at - left.at)
 }
 
-export function readPlan(name: string, directory: string = planDirectory()): string | null {
-  const file = planFile(name, directory)
+export function readPlan(
+  name: string,
+  directory: string = planDirectory(),
+  language: TuiLanguage = 'en',
+): string | null {
+  const file = planFile(name, directory, language)
   try {
     return fs.readFileSync(file, 'utf8')
   } catch {
@@ -51,15 +58,20 @@ export function savePlan(
   name: string,
   content: string,
   directory: string = planDirectory(),
+  language: TuiLanguage = 'en',
 ): string {
-  const file = planFile(name, directory)
+  const file = planFile(name, directory, language)
   fs.mkdirSync(directory, { recursive: true })
   fs.writeFileSync(file, `${content.trim()}\n`, 'utf8')
   return file
 }
 
-export function deletePlan(name: string, directory: string = planDirectory()): boolean {
-  const file = planFile(name, directory)
+export function deletePlan(
+  name: string,
+  directory: string = planDirectory(),
+  language: TuiLanguage = 'en',
+): boolean {
+  const file = planFile(name, directory, language)
   if (!fs.existsSync(file)) return false
   fs.rmSync(file, { force: true })
   return true

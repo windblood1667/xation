@@ -17,6 +17,20 @@ export function runSessionConformance(name: string, create: () => SessionStore):
     )
   })
 
+  test(`${name}：真实用量与 Worked 收尾信息原样往返`, () => {
+    const store = create()
+    const record = {
+      role: 'assistant' as const,
+      content: '完成',
+      at: 3,
+      usage: { inputTokens: 120, outputTokens: 30, contextWindow: 8192 },
+      worked: { durationMs: 1500, tokens: 30 },
+    }
+    store.append({ sessionId: 'a', record })
+
+    assert.deepEqual(store.load({ sessionId: 'a' })?.records[0], record)
+  })
+
   test(`${name}：不存在的会话返回 null`, () => {
     const store = create()
     assert.equal(store.load({ sessionId: 'missing' }), null)

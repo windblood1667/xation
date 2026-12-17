@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Client } from '../../sdk/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
 import { isTrusted } from './trust.ts'
 import { messageOf } from './message.ts'
+import { terminalCopy } from './copy.ts'
 
 interface WorkspaceSwitch {
   readonly ok: boolean
@@ -21,19 +23,24 @@ function expandHome(target: string): string {
 
 export function createWorkspaceSwitch(loop: Client, tools: Client, policy: Client, jobs: Client) {
   const clients = [
-    ['循环', loop],
-    ['工具', tools],
-    ['策略', policy],
-    ['任务', jobs],
+    ['loop', loop],
+    ['tools', tools],
+    ['policy', policy],
+    ['jobs', jobs],
   ] as const
 
-  return async function switchWorkspace(target: string): Promise<WorkspaceSwitch> {
+  return async function switchWorkspace(
+    target: string,
+    language: TuiLanguage = 'en',
+  ): Promise<WorkspaceSwitch> {
+    const copy = terminalCopy(language)
+    const clientLabel = (key: (typeof clients)[number][0]): string => copy.workspace[key]
     const previous = process.env['XATION_WORKSPACE'] ?? process.cwd()
     const resolved = path.resolve(previous, expandHome(target))
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       return {
         ok: false,
-        message: `目录不存在：${resolved}；/cd 到一个已存在的目录`,
+        message: copy.workspace.missingDirectory(resolved),
       }
     }
 
@@ -43,8 +50,9 @@ export function createWorkspaceSwitch(loop: Client, tools: Client, policy: Clien
     )
     const failed = results.flatMap((result, index) => {
       if (result.status === 'fulfilled') return []
-      const name = clients[index]?.[0] ?? '未知'
-      return [`${name}：${messageOf(result.reason)}`]
+      const entry = clients[index]
+      const name = entry === undefined ? copy.common.unknown : clientLabel(entry[0])
+      return [`${name}${copy.common.labelSeparator}${messageOf(result.reason)}`]
     })
 
     if (failed.length > 0) {
@@ -53,7 +61,7 @@ export function createWorkspaceSwitch(loop: Client, tools: Client, policy: Clien
       )
       return {
         ok: false,
-        message: `工作区切换失败：${failed.join('；')}。已尝试回到 ${previous}`,
+        message: copy.workspace.failed(failed.join(copy.common.clause), previous),
       }
     }
 
@@ -74,16 +82,18 @@ export function createWorkspaceSwitch(loop: Client, tools: Client, policy: Clien
       )
       return {
         ok: false,
-        message: `无法进入 ${real}：${messageOf(error)}。已尝试回到 ${previous}`,
+        message: copy.workspace.cannotEnter(real, messageOf(error), previous),
       }
     }
 
     process.env['XATION_WORKSPACE'] = real
     return {
       ok: true,
-      message: `工作区已切换到 ${real}（会话不变${isTrusted(real) ? '' : '；新目录未信任，写入前会询问'}）${
-        warnings.length > 0 ? `\n工具提醒：${warnings.join('；')}` : ''
-      }`,
+      message: copy.workspace.switched(
+        real,
+        !isTrusted(real),
+        warnings.join(copy.common.clause),
+      ),
       workspace: real,
     }
   }

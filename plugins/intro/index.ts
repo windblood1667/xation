@@ -1,7 +1,16 @@
 import { serve } from '../../sdk/src/index.ts'
 import { createIntro } from './intro.ts'
+import { introCopy, parseIntroLanguage } from './copy.ts'
 
 let intro: ReturnType<typeof createIntro> | undefined
+
+function languageOf(payload: unknown) {
+  return parseIntroLanguage((payload as { language?: unknown } | null)?.language)
+}
+
+function notReady(payload: unknown): Error {
+  return new Error(introCopy(languageOf(payload)).notReady)
+}
 
 const runtime = await serve({
   name: 'intro',
@@ -9,24 +18,31 @@ const runtime = await serve({
   provides: { setup: '1.0.0' },
   requires: { settings: '^1.0.0' },
   methods: {
-    fields: () => {
-      if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
-      return intro.fields()
+    fields: (payload) => {
+      if (intro === undefined) throw notReady(payload)
+      return intro.fields(languageOf(payload))
     },
-    presets: () => {
-      if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
-      return intro.presets()
+    presets: (payload) => {
+      if (intro === undefined) throw notReady(payload)
+      return intro.presets(languageOf(payload))
     },
-    needsSetup: () => {
-      if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
+    needsSetup: (payload) => {
+      if (intro === undefined) throw notReady(payload)
       return intro.needsSetup()
     },
     submit: (payload) => {
-      if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
-      return intro.submit(payload as Record<string, unknown>)
+      if (intro === undefined) throw notReady(payload)
+      const input = (payload ?? {}) as Record<string, unknown>
+      const values =
+        input['values'] !== null &&
+        typeof input['values'] === 'object' &&
+        !Array.isArray(input['values'])
+          ? (input['values'] as Record<string, unknown>)
+          : input
+      return intro.submit(values, languageOf(input))
     },
-    status: () => {
-      if (intro === undefined) throw new Error('引导还没装配完成。下一步：确认宿主已启动')
+    status: (payload) => {
+      if (intro === undefined) throw notReady(payload)
       return intro.status()
     },
   },

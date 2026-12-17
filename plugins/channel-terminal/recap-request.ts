@@ -1,9 +1,10 @@
 import type { Client } from '../../sdk/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
 import { requestRecap } from './recap-model.ts'
 import type { RecapRecord } from './recap-model.ts'
 
 export function createRecapRequest(settings: Client, loop: Client) {
-  return async function generateRecapText(): Promise<string | null> {
+  return async function generateRecapText(language: TuiLanguage = 'en'): Promise<string | null> {
     const stored = (await settings.call('all', {})) as Record<string, string>
     if ((stored['recap.provider'] ?? 'current') !== 'endpoint') {
       return (await loop.call('recap', {})) as string | null
@@ -18,6 +19,7 @@ export function createRecapRequest(settings: Client, loop: Client) {
         apiKey: stored['recap.apiKey'] ?? '',
       },
       records,
+      { language },
     )
   }
 }

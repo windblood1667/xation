@@ -1,7 +1,7 @@
 import { CONTEXT_LIMIT_PERCENT, contextDangerThreshold } from './format.ts'
 
 export type ViewMode = 'inline' | 'fullscreen'
-export type ViewRole = 'user' | 'assistant' | 'thinking' | 'tool' | 'system'
+export type ViewRole = 'user' | 'assistant' | 'thinking' | 'tool' | 'worked' | 'system'
 
 export type ViewTone = 'info' | 'error' | 'success'
 
@@ -49,6 +49,8 @@ export interface ViewModal {
   readonly searchPlaceholder?: string
   readonly pinned?: number
   readonly reserve?: number
+  // 当最后一个预留行是返回/关闭提示时，允许鼠标悬停和点击。
+  readonly dismissible?: boolean
   readonly ensureVisible?: number
   readonly cells?: readonly {
     readonly index: number
@@ -115,6 +117,7 @@ export type ViewEvent =
   | { readonly type: 'thinking.delta'; readonly id: string; readonly text: string }
   | { readonly type: 'thinking.end'; readonly id: string }
   | { readonly type: 'tool'; readonly text: string; readonly title?: string }
+  | { readonly type: 'worked'; readonly text: string }
   | { readonly type: 'system'; readonly text: string; readonly tone?: ViewTone }
   | { readonly type: 'mode'; readonly mode: ViewMode }
   | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
@@ -241,6 +244,19 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
             role: 'tool',
             text: event.text,
             ...(event.title === undefined ? {} : { title: event.title }),
+            done: true,
+          },
+        ],
+      }
+    case 'worked':
+      return {
+        ...state,
+        messages: [
+          ...state.messages,
+          {
+            id: `worked-${state.messages.length}`,
+            role: 'worked',
+            text: event.text,
             done: true,
           },
         ],

@@ -8,6 +8,10 @@ import type {
   ModelChunk,
   ToolCall,
 } from '../../contracts/chat-model/types.ts'
+import type {
+  SessionUsage,
+  SessionWorked,
+} from '../../contracts/session/types.ts'
 import {
   appendAutoMemory,
   expandCommand,
@@ -28,13 +32,53 @@ import {
 import type { AutocompactInput } from './compaction.ts'
 import { loadHooks, runHooks } from './hooks.ts'
 import { buildSystemPrompt, workspaceDir } from './system.ts'
+import { loopCopy } from './copy.ts'
+import type { LoopLanguage } from './copy.ts'
 
-type TimedMessage = ChatMessage & { readonly at?: number }
+type TimedMessage = ChatMessage & {
+  readonly at?: number
+  readonly usage?: SessionUsage
+  readonly worked?: SessionWorked
+}
+
+interface PersistedUsage {
+  readonly sessionTokens: number
+  readonly lastInputTokens: number
+  readonly lastContextWindow: number
+}
+
+function persistedUsage(records: readonly TimedMessage[]): PersistedUsage | null {
+  let found = false
+  let sessionTokens = 0
+  let lastInputTokens = 0
+  let lastContextWindow = 0
+
+  for (const record of records) {
+    if (record.usage === undefined) continue
+    found = true
+    sessionTokens += record.usage.inputTokens + record.usage.outputTokens
+    lastInputTokens = record.usage.inputTokens
+    lastContextWindow = record.usage.contextWindow
+  }
+
+  return found ? { sessionTokens, lastInputTokens, lastContextWindow } : null
+}
+
+function modelMessage(message: TimedMessage): ChatMessage {
+  return {
+    role: message.role,
+    content: message.content,
+    ...(message.toolCalls === undefined ? {} : { toolCalls: message.toolCalls }),
+    ...(message.toolCallId === undefined ? {} : { toolCallId: message.toolCallId }),
+    ...(message.toolName === undefined ? {} : { toolName: message.toolName }),
+  }
+}
 
 export interface TurnPayload {
   readonly text: string
   readonly effort?: EffortLevel
   readonly autocompact?: AutocompactInput
+  readonly language?: LoopLanguage
 }
 
 interface Verdict {
@@ -56,7 +100,7 @@ export interface SessionSummary {
 
 interface SessionRecords {
   readonly id: string
-  readonly records: Array<ChatMessage & { readonly at?: number }>
+  readonly records: readonly TimedMessage[]
 }
 
 interface ToolInfo {
@@ -116,6 +160,25 @@ export function createTurn(
   let warnedNoContextWindow = false
   let sessionMethods: readonly string[] | null = null
 
+  function waitForAnswer(
+    id: string,
+    signal: AbortSignal,
+    cancelled: string,
+  ): Promise<string> {
+    if (signal.aborted) return Promise.resolve(cancelled)
+    return new Promise<string>((resolve) => {
+      const onAbort = (): void => {
+        pendingAsks.delete(id)
+        resolve(cancelled)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      pendingAsks.set(id, (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      })
+    })
+  }
+
   async function supports(method: string): Promise<boolean> {
     if (sessionMethods === null) {
       try {
@@ -154,6 +217,17 @@ export function createTurn(
     return `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
   }
 
+  function adoptSession(data: SessionRecords): void {
+    transcript.length = 0
+    transcript.push(...data.records)
+    sessionId = data.id
+    resumed = data.records.length > 0
+    const persisted = persistedUsage(data.records)
+    sessionTokens = persisted?.sessionTokens ?? estimateMessageTokens(data.records)
+    lastInputTokens = persisted?.lastInputTokens ?? 0
+    lastContextWindow = persisted?.lastContextWindow ?? 0
+  }
+
   async function ensureSession(): Promise<string> {
     if (sessionId !== null) return sessionId
 
@@ -162,26 +236,12 @@ export function createTurn(
     if (wanted === 'latest') {
       const ref = (await session.call('latest', {})) as { id: string } | null
       if (ref !== null) {
-        const data = (await session.call('load', { sessionId: ref.id })) as {
-          id: string
-          records: ChatMessage[]
-        } | null
-        if (data !== null) {
-          transcript.push(...data.records)
-          sessionId = data.id
-          resumed = true
-        }
+        const data = (await session.call('load', { sessionId: ref.id })) as SessionRecords | null
+        if (data !== null) adoptSession(data)
       }
     } else if (wanted.length > 0) {
-      const data = (await session.call('load', { sessionId: wanted })) as {
-        id: string
-        records: ChatMessage[]
-      } | null
-      if (data !== null) {
-        transcript.push(...data.records)
-        sessionId = data.id
-        resumed = true
-      }
+      const data = (await session.call('load', { sessionId: wanted })) as SessionRecords | null
+      if (data !== null) adoptSession(data)
     }
 
     if (sessionId === null) {
@@ -199,7 +259,11 @@ export function createTurn(
     })
   }
 
-  async function runSubagent(task: string, signal: AbortSignal): Promise<string> {
+  async function runSubagent(
+    task: string,
+    signal: AbortSignal,
+    copy: ReturnType<typeof loopCopy>,
+  ): Promise<string> {
     let answer = ''
 
     const stream = model.stream(
@@ -223,7 +287,7 @@ export function createTurn(
       if (chunk.type === 'done') break
     }
 
-    return answer.trim().length > 0 ? answer : '子代理没有返回内容。'
+    return answer.trim().length > 0 ? answer : copy.subagentNoAnswer
   }
 
   async function info(): Promise<{ id: string; resumed: boolean; messages: number; tokens: number }> {
@@ -340,9 +404,10 @@ export function createTurn(
     transcript.push(...kept)
     sessionId = newId
     resumed = false
-    sessionTokens = 0
-    lastInputTokens = 0
-    lastContextWindow = 0
+    const persisted = persistedUsage(kept)
+    sessionTokens = persisted?.sessionTokens ?? estimateMessageTokens(kept)
+    lastInputTokens = persisted?.lastInputTokens ?? 0
+    lastContextWindow = persisted?.lastContextWindow ?? 0
 
     return {
       records: [...transcript],
@@ -437,7 +502,7 @@ export function createTurn(
     }
   }
 
-  function history(): ChatMessage[] {
+  function history(): TimedMessage[] {
     return [...transcript]
   }
 
@@ -494,13 +559,7 @@ export function createTurn(
       throw new Error(`没有这个会话：${wanted}。下一步：用 /sessions 查看列表`)
     }
 
-    transcript.length = 0
-    transcript.push(...data.records)
-    sessionId = data.id
-    resumed = data.records.length > 0
-    sessionTokens = 0
-    lastInputTokens = 0
-    lastContextWindow = 0
+    adoptSession(data)
     return data
   }
 
@@ -508,6 +567,9 @@ export function createTurn(
     payload: TurnPayload,
     context: TurnContext,
   ): AsyncGenerator<unknown> {
+    const copy = loopCopy(payload.language ?? 'en')
+    const turnStartedAt = Date.now()
+    let turnOutputTokens = 0
     await ensureSession()
     const memory = [loadMemory(), loadAutoMemory()].filter((part) => part.length > 0).join('\n\n')
     const skills = loadSkills()
@@ -521,7 +583,7 @@ export function createTurn(
     })
 
     if (promptHook.blocked) {
-      yield { type: 'text', text: `hook 阻止了这次提交：${promptHook.output}` }
+      yield { type: 'text', text: copy.promptHookBlocked(promptHook.output) }
       return
     }
 
@@ -559,7 +621,7 @@ export function createTurn(
           ]),
     ]
 
-    let modelName = '未知模型'
+    let modelName = copy.defaultModel
     try {
       const info = (await model.call('describe', {})) as {
         model?: unknown
@@ -594,6 +656,7 @@ export function createTurn(
       if (context.signal.aborted) return
       const calls: ToolCall[] = []
       let answer = ''
+      let callUsage: SessionUsage | null = null
       const autocompact = autocompactFrom(payload.autocompact)
       const metric = {
         tokens: lastInputTokens > 0 ? lastInputTokens : estimateMessageTokens(transcript),
@@ -610,7 +673,7 @@ export function createTurn(
         warnedNoContextWindow = true
         yield {
           type: 'text',
-          text: '\n[compact] 当前模型没有报告上下文窗口，百分比阈值暂不生效。下一步：/doctor 或改用 /autocompact <token>\n',
+          text: copy.compactNoWindow,
         }
       }
 
@@ -626,7 +689,11 @@ export function createTurn(
           if (summary !== null) {
             compacted = {
               messages: [
-                { role: 'system', content: `[会话摘要]\n${summary}`, at: Date.now() },
+                {
+                  role: 'system',
+                  content: `${copy.sessionSummaryTitle}\n${summary}`,
+                  at: Date.now(),
+                },
                 ...plan.kept,
               ],
               dropped: plan.dropped.length,
@@ -643,19 +710,23 @@ export function createTurn(
 
       if (compacted.dropped > 0 && !compactNotified) {
         compactNotified = true
-        const source = metric.source === 'usage' ? '真实用量' : '估算 token'
+        const source =
+          metric.source === 'usage'
+            ? copy.compactSourceUsage
+            : copy.compactSourceEstimate
         yield {
           type: 'text',
           text: summarized
-            ? `\n[compact] 按${source}把较早的 ${compacted.dropped} 条消息压缩成摘要\n`
-            : `\n[compact] 摘要失败，按${source}丢弃较早的 ${compacted.dropped} 条消息\n`,
+            ? copy.compactSummarized(source, compacted.dropped)
+            : copy.compactDropped(source, compacted.dropped),
         }
       }
 
+      const modelMessages = compacted.messages.map(modelMessage)
       const requestMessages =
         systemText.length === 0
-          ? compacted.messages
-          : [{ role: 'system', content: systemText }, ...compacted.messages]
+          ? modelMessages
+          : [{ role: 'system' as const, content: systemText }, ...modelMessages]
 
       const stream = model.stream(
         'stream',
@@ -687,6 +758,12 @@ export function createTurn(
         }
 
         if (chunk.type === 'usage') {
+          callUsage = {
+            inputTokens: chunk.inputTokens,
+            outputTokens: chunk.outputTokens,
+            contextWindow: chunk.contextWindow,
+          }
+          turnOutputTokens += chunk.outputTokens
           sessionTokens += chunk.inputTokens + chunk.outputTokens
           lastInputTokens = chunk.inputTokens
           lastContextWindow = chunk.contextWindow
@@ -719,7 +796,18 @@ export function createTurn(
       }
 
       if (calls.length === 0) {
-        const message: TimedMessage = { role: 'assistant', content: answer, at: Date.now() }
+        const completedAt = Date.now()
+        const worked: SessionWorked = {
+          durationMs: Math.max(0, completedAt - turnStartedAt),
+          tokens: turnOutputTokens,
+        }
+        const message: TimedMessage = {
+          role: 'assistant',
+          content: answer,
+          at: completedAt,
+          ...(callUsage === null ? {} : { usage: callUsage }),
+          worked,
+        }
         transcript.push(message)
         await record(message)
         appendAutoMemory(`用户：${userText.slice(0, 120)}；回答：${answer.slice(0, 120)}`)
@@ -728,6 +816,7 @@ export function createTurn(
         if (stopHook.output.length > 0) {
           yield { type: 'text', text: `\n[hook] ${stopHook.output}` }
         }
+        yield { type: 'worked', durationMs: worked.durationMs, tokens: worked.tokens }
         return
       }
 
@@ -736,6 +825,7 @@ export function createTurn(
         content: answer,
         toolCalls: calls,
         at: Date.now(),
+        ...(callUsage === null ? {} : { usage: callUsage }),
       }
       transcript.push(assistantMessage)
       await record(assistantMessage)
@@ -767,23 +857,26 @@ export function createTurn(
           // 事件发不出去不该阻断工具执行
         }
 
-        let output: string
+        let output = ''
         if (preHook.blocked) {
-          output = `hook 阻止了 ${call.name}：${preHook.output}`
+          output = copy.toolHookBlocked(call.name, preHook.output)
         } else if (isAgent) {
           const args = call.args as { task?: unknown }
           const task = typeof args.task === 'string' ? args.task : ''
           output =
             task.trim().length === 0
-              ? '子代理需要 task 参数。下一步：把任务写进 task 字段'
-              : await runSubagent(task, context.signal)
+              ? copy.subagentMissingTask
+              : await runSubagent(task, context.signal, copy)
         } else if (isSkill) {
           const args = call.args as { name?: unknown }
           const name = typeof args.name === 'string' ? args.name : ''
           const skill = skills.find((entry) => entry.name === name)
           output =
             skill === undefined
-              ? `没有这个技能：${name}。下一步：可用技能是 ${skills.map((entry) => entry.name).join('、')}`
+              ? copy.skillMissing(
+                  name,
+                  skills.map((entry) => entry.name).join(copy.language === 'zh-CN' ? '、' : ', '),
+                )
               : skill.body
         } else if (isAsk) {
           const args = call.args as {
@@ -798,42 +891,70 @@ export function createTurn(
           const allowInput = args.allowInput !== false
 
           if (question.trim().length === 0) {
-            output = 'ask 需要 question 参数。下一步：把问题写进 question'
+            output = copy.askMissingQuestion
           } else {
             const id = `ask-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
-            const valuePromise = new Promise<string>((resolve) => {
-              const onAbort = (): void => {
-                pendingAsks.delete(id)
-                resolve('（已取消）')
-              }
-              context.signal.addEventListener('abort', onAbort, { once: true })
-              pendingAsks.set(id, (value) => {
-                context.signal.removeEventListener('abort', onAbort)
-                resolve(value)
-              })
-            })
-
+            const valuePromise = waitForAnswer(id, context.signal, copy.askCancelled)
             yield { type: 'ask', id, question, options, allowInput }
             const value = await valuePromise
-            output = value.trim().length > 0 ? value : '（用户没有回答）'
+            if (context.signal.aborted) return
+            output = value.trim().length > 0 ? value : copy.askNoAnswer
           }
         } else if (info === undefined) {
-          output = `没有这个工具：${call.name}。下一步：只调用列表里的工具`
+          output = copy.unknownTool(call.name)
         } else {
+          const approvalContext = [
+            `用户请求：${userText.slice(0, 1200)}`,
+            answer.trim().length > 0 ? `模型说明：${answer.slice(0, 800)}` : '',
+          ]
+            .filter((part) => part.length > 0)
+            .join('\n')
           const verdict = (await policy.call('decide', {
             tool: { name: call.name, kind: info.kind },
             args: call.args,
+            context: approvalContext,
+            scope: `${sessionId ?? ''}\u0000${process.cwd()}`,
           })) as Verdict
 
+          let allowed = verdict.decision === 'allow'
           if (verdict.decision === 'deny') {
-            output = `已拒绝：${verdict.reason}`
+            output = copy.denied(verdict.reason)
           } else if (verdict.decision === 'ask') {
-            output = `需要确认：${verdict.reason}。下一步：在终端里切换权限模式，或对该工具授权`
-          } else {
+            const approvalId = `approval-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+            const answerPromise = waitForAnswer(approvalId, context.signal, 'deny')
+            yield {
+              type: 'approval',
+              id: approvalId,
+              tool: call.name,
+              kind: info.kind,
+              args: call.args,
+              reason: verdict.reason,
+            }
+            const choice = await answerPromise
+            if (context.signal.aborted) return
+
+            if (choice === 'allow' || choice === 'allow-session') {
+              if (choice === 'allow-session') {
+                await policy.call('allowForSession', {
+                  name: call.name,
+                  kind: info.kind,
+                  args: call.args,
+                  scope: `${sessionId ?? ''}\u0000${process.cwd()}`,
+                })
+              }
+              allowed = true
+            } else {
+              output = copy.deniedByUser(call.name)
+            }
+          }
+
+          if (allowed) {
             try {
               output = String(await tools.call('call', { name: call.name, args: call.args }))
             } catch (error) {
-              output = `工具执行失败：${error instanceof Error ? error.message : String(error)}`
+              output = copy.toolFailed(
+                error instanceof Error ? error.message : String(error),
+              )
             }
           }
         }
@@ -881,7 +1002,7 @@ export function createTurn(
       yield { type: 'text', text: `\n[hook] ${stopHook.output}` }
     }
 
-    yield { type: 'text', text: '\n（工具调用次数达到上限，先停在这里）' }
+    yield { type: 'text', text: copy.toolCallLimit }
   }
 
   async function sessionBackends(): Promise<{ available: string[]; default: string }> {

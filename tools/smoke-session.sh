@@ -15,11 +15,15 @@ printf '第一次对话写入磁盘会话\n'
 FILES=$(ls "$DIR"/*.jsonl 2>/dev/null | wc -l | tr -d ' ')
 [ "$FILES" -ge 1 ] || { printf '没有生成会话文件\n' >&2; exit 1; }
 printf '会话文件已生成\n'
+SESSION_FILE=$(ls "$DIR"/*.jsonl | head -n 1)
+grep -q '"usage":{"inputTokens"' "$SESSION_FILE"
+grep -q '"worked":{"durationMs"' "$SESSION_FILE"
+printf '会话记录保存真实用量与 Worked 收尾\n'
 
 OUT2=$(printf '记得多少\n' | XATION_SESSION_DIR="$DIR" XATION_RESUME=latest "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
 printf '%s' "$OUT2" | grep -q '我记得 3 条。'
 printf '续接后模型看到了之前的对话\n'
 
 OUT3=$(printf '/session\n' | XATION_SESSION_DIR="$DIR" XATION_RESUME=latest "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
-printf '%s' "$OUT3" | grep -q '已续接'
+printf '%s' "$OUT3" | grep -q 'resumed'
 printf '/session 显示已续接\n'

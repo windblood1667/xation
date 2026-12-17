@@ -75,12 +75,60 @@ test('resume: 按 id 或 latest 恢复记录并更新会话信息', async () => 
     id: 's1',
     resumed: true,
     messages: 2,
-    tokens: 0,
+    tokens: 13,
   })
+  assert.equal((await loop.sessionStatus()).tokens, 13)
 
   const latest = await loop.resume({ latest: true })
   assert.equal(latest.id, 's2')
-  assert.equal((await loop.info()).id, 's2')
+  assert.deepEqual(await loop.info(), {
+    id: 's2',
+    resumed: true,
+    messages: 2,
+    tokens: 13,
+  })
+})
+
+test('resume: 恢复时使用会话记录里的真实用量', async () => {
+  const session: Client = {
+    async call(method: string, payload?: unknown) {
+      if (method === 'load') {
+        assert.deepEqual(payload, { sessionId: 'used' })
+        return {
+          id: 'used',
+          records: [
+            { role: 'user', content: '旧问题', at: 1 },
+            {
+              role: 'assistant',
+              content: '旧回答',
+              at: 2,
+              usage: { inputTokens: 100, outputTokens: 20, contextWindow: 1000 },
+              worked: { durationMs: 900, tokens: 20 },
+            },
+            { role: 'user', content: '新问题', at: 3 },
+            {
+              role: 'assistant',
+              content: '新回答',
+              at: 4,
+              usage: { inputTokens: 150, outputTokens: 30, contextWindow: 2000 },
+              worked: { durationMs: 1100, tokens: 30 },
+            },
+          ],
+        }
+      }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const loop = createTurn(stub(), stub(), stub(), session, stub())
+
+  await loop.resume({ sessionId: 'used' })
+
+  assert.equal((await loop.info()).tokens, 300)
+  assert.equal((await loop.sessionStatus()).tokens, 300)
 })
 
 test('resume: 不存在的会话给出下一步', async () => {

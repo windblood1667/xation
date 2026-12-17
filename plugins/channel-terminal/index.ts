@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { serve, xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import type { EffortLevel } from '../../contracts/chat-model/types.ts'
+import type { SessionUsage, SessionWorked } from '../../contracts/session/types.ts'
 import {
   applyEvent,
   applyKey,
@@ -14,7 +15,7 @@ import {
   MARGIN_LIGHT_COLORS,
   colorEnabled,
   commandSuggestions,
-  COMMANDS,
+  commandsFor,
   completeCommand,
   contextTone,
   createEditor,
@@ -28,7 +29,7 @@ import {
   inlineInputKey,
   moveSelect,
   padToWidth,
-  parseKeys,
+  parseKeyChunk,
   readMode,
   selectRows,
   textWidth,
@@ -39,8 +40,10 @@ import type {
   Key,
   ListHit,
   Renderer,
+  ScrollbarTarget,
   Theme,
   ThemeColors,
+  TuiLanguage,
   ViewEvent,
   ViewMessage,
   ViewModal,
@@ -48,6 +51,8 @@ import type {
 } from '../../tui/src/index.ts'
 import { fillTemplate, loadThemeFile, loadTuiConfig, saveTuiConfig } from './config.ts'
 import type { TuiConfig } from './config.ts'
+import { terminalCopy } from './copy.ts'
+import type { TerminalCopy } from './copy.ts'
 import { testConnection } from './connectivity.ts'
 import { appendHistory, loadHistory, searchHistory } from './history.ts'
 import { isTrusted, trustDirectory, trustPath } from './trust.ts'
@@ -65,7 +70,11 @@ import type { AutocompactSettings, ContextReport } from './context-report.ts'
 import { createUsagePanel } from './usage-panel.ts'
 import { paintContextInfoLine, paintInfoLine } from './info-line.ts'
 import { createWorkspaceSwitch } from './workspace.ts'
-import { messageOf } from './message.ts'
+import { messageOf, UserFacingError } from './message.ts'
+import { approvalPrompt } from './approval.ts'
+import type { ApprovalRequest } from './approval.ts'
+import { isCancelKey, resolveKeybinding } from './keybindings.ts'
+import { sessionUsageFromRecords } from './session-usage.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
@@ -101,6 +110,8 @@ interface SessionRecord {
   readonly content: string
   readonly toolName?: string
   readonly at?: number
+  readonly usage?: SessionUsage
+  readonly worked?: SessionWorked
 }
 
 interface SessionRecords {
@@ -114,12 +125,9 @@ type StorageAction =
   | { readonly type: 'clear' }
   | { readonly type: 'convert'; readonly sessionId: string }
 
-const REWIND_ACTIONS: ReadonlyArray<{ readonly label: string; readonly mode: RewindMode }> = [
-  { label: '对话 + 文件', mode: 'both' },
-  { label: '只回退对话', mode: 'conversation' },
-  { label: '只回退文件', mode: 'files' },
-  { label: '对话 + 文件，并总结被放弃部分', mode: 'summary' },
-]
+const REWIND_MODES: readonly RewindMode[] = ['both', 'conversation', 'files', 'summary']
+
+const KEY_SEQUENCE_FLUSH_MS = 30
 
 interface SettingItem {
   readonly key: string
@@ -138,7 +146,7 @@ interface PluginStatus {
   readonly reason?: string
 }
 
-function copyText(text: string): void {
+function copyText(text: string, copy: TerminalCopy): void {
   const candidates: Array<{ command: string; args: string[] }> =
     process.platform === 'darwin'
       ? [{ command: 'pbcopy', args: [] }]
@@ -153,16 +161,19 @@ function copyText(text: string): void {
   for (const candidate of candidates) {
     const result = spawnSync(candidate.command, candidate.args, { input: text })
     if (result.error === undefined && result.status === 0) return
-    failures.push(result.error?.message ?? `${candidate.command} 退出码 ${result.status ?? '?'}`)
+    failures.push(
+      result.error?.message ??
+        copy.clipboard.exitCode(candidate.command, String(result.status ?? '?')),
+    )
   }
-  throw new Error(`复制失败：${failures.join('；')}；下一步检查系统剪贴板工具是否可用`)
+  throw new UserFacingError(copy.clipboard.failed(failures.join(copy.common.clause)))
 }
 
-function storageLabel(storage: string): string {
-  if (storage === 'jsonl') return '线性'
-  if (storage === 'tree') return '树形'
-  if (storage === 'memory') return '内存'
-  return storage.length > 0 ? storage : '未知'
+function storageLabel(storage: string, copy: TerminalCopy): string {
+  if (storage === 'jsonl') return copy.storage.jsonl
+  if (storage === 'tree') return copy.storage.tree
+  if (storage === 'memory') return copy.storage.memory
+  return storage.length > 0 ? storage : copy.storage.unknown
 }
 
 function kernelVersion(): string {
@@ -200,7 +211,7 @@ function openExternal(url: string): void {
 }
 
 function needsConfig(error: string): boolean {
-  return /未配置模型|XATION_BASE_URL|XATION_API_KEY|XATION_MODEL/.test(error)
+  return /未配置模型|not configured|XATION_BASE_URL|XATION_API_KEY|XATION_MODEL/i.test(error)
 }
 
 const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -316,7 +327,7 @@ async function pluginLines(): Promise<string[]> {
   return (await pluginStatus()).map(compactLine)
 }
 
-async function pluginDetails(): Promise<string[]> {
+async function pluginDetails(copy: TerminalCopy): Promise<string[]> {
   return (await pluginStatus()).map((plugin) => {
     const provides = Object.entries(plugin.provides ?? {})
       .map(([name, version]) => `${name}@${version}`)
@@ -327,15 +338,17 @@ async function pluginDetails(): Promise<string[]> {
 
     const state = plugin.state === 'active' ? '✓' : plugin.state
     const parts = [`${plugin.name}@${plugin.version} ${state}`]
-    if (provides.length > 0) parts.push(`提供: ${provides}`)
-    if (requires.length > 0) parts.push(`需要: ${requires}`)
-    if ((plugin.reason ?? '').length > 0) parts.push(`原因: ${plugin.reason}`)
+    if (provides.length > 0) parts.push(`${copy.pluginDetails.provides}: ${provides}`)
+    if (requires.length > 0) parts.push(`${copy.pluginDetails.requires}: ${requires}`)
+    if ((plugin.reason ?? '').length > 0) {
+      parts.push(`${copy.pluginDetails.reason}: ${plugin.reason}`)
+    }
     return parts.join('  ')
   })
 }
 
-async function setupFields(): Promise<SetupField[]> {
-  const fields = (await setup.call('fields', {})) as Array<{
+async function setupFields(language: TuiLanguage): Promise<SetupField[]> {
+  const fields = (await setup.call('fields', { language })) as Array<{
     key: string
     label: string
     secret?: boolean
@@ -363,16 +376,18 @@ async function readPrevious(path: string): Promise<string | null> {
   }
 }
 
-function previewDiff(previous: string | null, next: string): string[] {
+function previewDiff(previous: string | null, next: string, copy: TerminalCopy): string[] {
   const oldLines = previous === null ? [] : previous.split('\n')
   const nextLines = next.split('\n')
   const lines: string[] = []
 
-  lines.push(previous === null ? '（新文件）' : `旧文件 ${oldLines.length} 行`)
-  lines.push(`+ 新内容 ${nextLines.length} 行`)
+  lines.push(
+    previous === null ? copy.diff.newFile : copy.diff.oldLines(oldLines.length),
+  )
+  lines.push(copy.diff.newLines(nextLines.length))
 
   for (const line of nextLines.slice(0, 8)) lines.push(`+ ${line}`)
-  if (nextLines.length > 8) lines.push(`+ …还有 ${nextLines.length - 8} 行`)
+  if (nextLines.length > 8) lines.push(copy.diff.moreLines(nextLines.length - 8))
 
   return lines
 }
@@ -390,12 +405,16 @@ async function turn(
     readonly options: readonly string[]
     readonly allowInput: boolean
   }) => void,
+  onApproval: (approval: ApprovalRequest) => void,
+  onWorked: (worked: SessionWorked) => void,
   autocompact: AutocompactSettings | null,
+  copy: TerminalCopy,
   signal?: AbortSignal,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
   const payload = {
     text,
+    language: copy.language,
     ...(effort === null ? {} : { effort }),
     ...(autocompact === null ? {} : { autocompact }),
   }
@@ -414,6 +433,12 @@ async function turn(
       readonly question?: string
       readonly options?: readonly string[]
       readonly allowInput?: boolean
+      readonly tool?: string
+      readonly kind?: string
+      readonly args?: unknown
+      readonly reason?: string
+      readonly durationMs?: number
+      readonly tokens?: number
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
@@ -421,13 +446,30 @@ async function turn(
       const thinking = chunk.text ?? ''
       if (thinking.length > 0) onThinking(thinking)
     }
-    if (chunk.type === 'tool') onTool(chunk.name ?? '工具', chunk.output ?? '')
+    if (chunk.type === 'tool') {
+      onTool(chunk.name ?? copy.common.tool, chunk.output ?? '')
+    }
     if (chunk.type === 'ask') {
       onAsk({
         id: chunk.id ?? '',
         question: chunk.question ?? '',
         options: Array.isArray(chunk.options) ? chunk.options : [],
         allowInput: chunk.allowInput !== false,
+      })
+    }
+    if (chunk.type === 'approval') {
+      onApproval({
+        id: chunk.id ?? '',
+        tool: chunk.tool ?? copy.common.tool,
+        kind: chunk.kind ?? 'unknown',
+        args: chunk.args,
+        reason: chunk.reason ?? '',
+      })
+    }
+    if (chunk.type === 'worked') {
+      onWorked({
+        durationMs: chunk.durationMs ?? 0,
+        tokens: chunk.tokens ?? 0,
       })
     }
     if (chunk.type === 'usage') {
@@ -470,22 +512,29 @@ async function marketDependents(name: string): Promise<DependentInfo[]> {
   }
 }
 
-function dependentLines(dependents: readonly DependentInfo[]): string[] {
+function dependentLines(
+  dependents: readonly DependentInfo[],
+  copy: TerminalCopy,
+): string[] {
   return dependents.map(
-    (entry) => `  ${entry.plugin} 依赖 ${entry.capability}${entry.optional ? '（可选）' : ''}`,
+    (entry) => `  ${copy.market.dependent(entry.plugin, entry.capability, entry.optional)}`,
   )
 }
 
-function describeDependents(dependents: readonly DependentInfo[]): string {
+function describeDependents(
+  dependents: readonly DependentInfo[],
+  copy: TerminalCopy,
+): string {
   return dependents
-    .map((entry) => `${entry.plugin} 依赖 ${entry.capability}${entry.optional ? '（可选）' : ''}`)
-    .join('；')
+    .map((entry) => copy.market.dependent(entry.plugin, entry.capability, entry.optional))
+    .join(copy.common.clause)
 }
 
 async function executeCommand(
   text: string,
   ask: Ask,
   confirmDanger?: DangerConfirm,
+  copy: TerminalCopy = terminalCopy('en'),
 ): Promise<string | null> {
   if (!text.startsWith('/')) return null
 
@@ -494,10 +543,15 @@ async function executeCommand(
 
   switch (command) {
     case '/help':
-      return ['命令（Tab 补全）：', ...COMMANDS.map((entry) => `  ${entry.name}  ${entry.description}`)].join('\n')
+      return [
+        copy.command.helpTitle,
+        ...commandsFor(copy.language).map(
+          (entry) => `  ${entry.name}  ${entry.description}`,
+        ),
+      ].join('\n')
 
     case '/mode': {
-      if (rest.length === 0) return `当前模式：${mode}`
+      if (rest.length === 0) return copy.command.currentMode(mode)
       try {
         mode = String(await policy.call('setMode', { mode: rest }))
         return ''
@@ -507,13 +561,15 @@ async function executeCommand(
     }
 
     case '/plugins':
-      return (await pluginDetails()).join('\n')
+      return (await pluginDetails(copy)).join('\n')
 
     case '/version': {
       const plugins = await pluginStatus()
       return [
-        `内核 ${kernelVersion()}`,
-        ...plugins.map((plugin) => `${plugin.name}@${plugin.version}（${plugin.state}）`),
+        copy.pluginDetails.kernel(kernelVersion()),
+        ...plugins.map((plugin) =>
+          copy.pluginDetails.entry(plugin.name, plugin.version, plugin.state),
+        ),
       ].join('\n')
     }
 
@@ -526,7 +582,7 @@ async function executeCommand(
       }
       const active = plugins.filter((plugin) => plugin.state === 'active').length
 
-      let modelLabel = '未知'
+      let modelLabel = copy.common.unknown
       try {
         const info = (await model.call('describe', {})) as {
           model?: unknown
@@ -535,14 +591,14 @@ async function executeCommand(
         if (info !== null && typeof info.model === 'string') {
           modelLabel = info.model
           if (typeof info.contextWindow === 'number') {
-            modelLabel += `（上下文 ${info.contextWindow}）`
+            modelLabel = copy.command.modelWithContext(info.model, info.contextWindow)
           }
         }
       } catch {
         // 模型插件可以不实现 describe
       }
 
-      let sessionLine = '会话：未开始'
+      let sessionLine = copy.command.sessionNotStarted
       try {
         const status = (await loop.call('sessionStatus', {})) as {
           exists?: boolean
@@ -553,20 +609,27 @@ async function executeCommand(
         }
         if (status.exists === true && typeof status.id === 'string') {
           const storage =
-            typeof status.storage === 'string' ? storageLabel(status.storage) : '未知'
-          sessionLine = `会话：${status.id}（${Number(status.messages ?? 0)} 条，${storage}，${Number(status.tokens ?? 0)} tok）`
+            typeof status.storage === 'string'
+              ? storageLabel(status.storage, copy)
+              : copy.common.unknown
+          sessionLine = copy.command.sessionLine(
+            status.id,
+            Number(status.messages ?? 0),
+            storage,
+            Number(status.tokens ?? 0),
+          )
         }
       } catch {
-        sessionLine = '会话：状态不可用'
+        sessionLine = copy.command.sessionUnavailable
       }
 
       const workspace = process.env['XATION_WORKSPACE'] ?? process.cwd()
       const lines = [
-        `版本：内核 ${kernelVersion()}，插件 ${active}/${plugins.length} 运行`,
-        `模型：${modelLabel}`,
-        `工作区：${workspace}`,
+        copy.command.versionLine(kernelVersion(), active, plugins.length),
+        copy.command.modelLine(modelLabel),
+        copy.command.workspaceLine(workspace),
         sessionLine,
-        `信任：${isTrusted(workspace) ? '已信任' : '未信任（/trust add）'}`,
+        copy.command.trustLine(isTrusted(workspace)),
       ]
 
       try {
@@ -576,7 +639,7 @@ async function executeCommand(
         }>
         const entry = mcpSource(sources)
         if (entry === undefined) {
-          lines.push('MCP：插件未安装')
+          lines.push(copy.command.mcpPluginMissing)
         } else {
           const info = (entry.info ?? {}) as {
             configured?: unknown
@@ -586,18 +649,20 @@ async function executeCommand(
           const configured = Array.isArray(info.configured) ? info.configured.length : 0
           const connected = Array.isArray(info.connected) ? info.connected.length : 0
           const warnings = Array.isArray(info.warnings) ? info.warnings.length : 0
-          lines.push(
-            `MCP：${connected}/${configured} 连上${warnings > 0 ? `，${warnings} 条警告` : ''}`,
-          )
+          lines.push(copy.command.mcpConnected(connected, configured, warnings))
         }
       } catch {
-        lines.push('MCP：状态不可用')
+        lines.push(copy.command.mcpUnavailable)
       }
 
       const failed = plugins.filter((plugin) => plugin.state !== 'active')
       if (failed.length > 0) {
         lines.push(
-          `插件异常：${failed.map((plugin) => `${plugin.name}(${plugin.state})`).join('、')}`,
+          copy.command.failedPlugins(
+            failed
+              .map((plugin) => `${plugin.name}(${plugin.state})`)
+              .join(copy.common.listSeparator),
+          ),
         )
       }
 
@@ -613,19 +678,21 @@ async function executeCommand(
           }>
           const entry = mcpSource(sources)
           if (entry === undefined) {
-            return 'MCP 插件没有安装；安装 tool-mcp'
+            return copy.command.mcpPluginMissing
           }
           const name = typeof entry.name === 'string' ? entry.name : ''
-          if (name.length === 0) return '找不到 MCP 工具来源；/mcp 查看状态'
+          if (name.length === 0) return copy.command.mcpSourceMissing
           const info = (await tools.call('reloadSource', { name })) as {
             warnings?: unknown
           }
           const warnings = Array.isArray(info.warnings)
             ? info.warnings.filter((value): value is string => typeof value === 'string')
             : []
-          return `MCP 已重新加载${warnings.length > 0 ? `\n${warnings.join('\n')}` : ''}`
+          return copy.command.mcpReloaded(
+            warnings.length > 0 ? `\n${warnings.join('\n')}` : '',
+          )
         } catch (error) {
-          return `MCP 重新加载失败：${messageOf(error)}`
+          return copy.command.mcpReloadFailed(messageOf(error))
         }
       }
 
@@ -636,7 +703,7 @@ async function executeCommand(
         }>
         const entry = mcpSource(sources)
         if (entry === undefined) {
-          return 'MCP 插件没有安装；安装 tool-mcp'
+          return copy.command.mcpPluginMissing
         }
 
         const info = (entry.info ?? {}) as {
@@ -662,20 +729,20 @@ async function executeCommand(
           ? info.warnings.filter((value): value is string => typeof value === 'string')
           : []
 
-        const lines = [`配置文件：${files.length} 个`]
+        const lines = [copy.command.mcpFiles(files.length)]
         for (const file of files) lines.push(`  ✓ ${file}`)
-        lines.push(`服务器：${connected.length}/${configured.length} 连上`)
+        lines.push(copy.command.mcpServers(connected.length, configured.length))
         for (const name of configured) {
           const isConnected = connected.includes(name)
           const count = toolNames.filter((tool) => tool.startsWith(`mcp__${name}__`)).length
           lines.push(
-            `  ${isConnected ? '✓' : '✗'} ${name}${isConnected ? `（${count} 个工具）` : ''}`,
+            `  ${isConnected ? '✓' : '✗'} ${name}${isConnected ? copy.command.mcpTools(count) : ''}`,
           )
         }
         for (const warning of warnings) lines.push(`  ! ${warning}`)
         return lines.join('\n')
       } catch (error) {
-        return `读取 MCP 状态失败：${messageOf(error)}`
+        return copy.command.mcpReadFailed(messageOf(error))
       }
     }
 
@@ -684,7 +751,7 @@ async function executeCommand(
         topic: string
         at: number
       }>
-      if (recent.length === 0) return '还没有工具事件'
+      if (recent.length === 0) return copy.command.noToolEvents
       return recent.map((event) => `${new Date(event.at).toISOString()}  ${event.topic}`).join('\n')
     }
 
@@ -699,30 +766,30 @@ async function executeCommand(
       }
       const storage =
         current.storage === null || current.storage === undefined
-          ? '未知'
-          : storageLabel(current.storage)
-      return `${info.id}（${info.resumed ? '已续接' : '新会话'}，${info.messages} 条记录，${storage}）`
+          ? copy.common.unknown
+          : storageLabel(current.storage, copy)
+      return copy.command.sessionInfo(info.id, info.resumed, info.messages, storage)
     }
 
     case '/rewind':
-      return '交互模式用 /rewind 选择会话回退点；管道模式请用 /undo 回退文件'
+      return copy.command.rewindPipeHint
 
     case '/cd': {
       const target = rest.trim()
       if (target.length === 0) {
-        return `当前工作区：${process.env['XATION_WORKSPACE'] ?? process.cwd()}`
+        return copy.command.currentWorkspace(process.env['XATION_WORKSPACE'] ?? process.cwd())
       }
-      return (await switchWorkspace(target)).message
+      return (await switchWorkspace(target, copy.language)).message
     }
 
     case '/init':
-      return '交互模式用 /init 生成 XATION.md'
+      return copy.command.initPipeHint
 
     case '/doctor':
-      return '交互模式用 /doctor 体检'
+      return copy.command.doctorPipeHint
 
     case '/autocompact':
-      return '交互模式用 /autocompact off | 80% | 120000'
+      return copy.command.autocompactPipeHint
 
     case '/clear': {
       const storage = rest.trim()
@@ -730,7 +797,10 @@ async function executeCommand(
         'clear',
         storage.length > 0 ? { storage } : {},
       )) as { id: string }
-      return `已开始新会话 ${result.id}${storage.length > 0 ? `（${storageLabel(storage)}）` : ''}`
+      return copy.command.startedSession(
+        result.id,
+        storage.length > 0 ? storageLabel(storage, copy) : null,
+      )
     }
 
     case '/compact': {
@@ -739,15 +809,15 @@ async function executeCommand(
         messages: number
         summarized: boolean
       }
-      if (result.dropped === 0) return '没有需要压缩的内容'
+      if (result.dropped === 0) return copy.command.compactNothing
       return result.summarized
-        ? `已把 ${result.dropped} 条较早消息压缩成摘要，当前 ${result.messages} 条`
-        : `摘要失败，已丢弃 ${result.dropped} 条较早消息，当前 ${result.messages} 条`
+        ? copy.command.compactSummarized(result.dropped, result.messages)
+        : copy.command.compactDropped(result.dropped, result.messages)
     }
 
     case '/recap': {
-      const recap = await generateRecapText()
-      if (recap === null) return '还没有可回顾的内容'
+      const recap = await generateRecapText(copy.language)
+      if (recap === null) return copy.command.recapNothing
       const info = (await loop.call('sessionInfo', {})) as {
         id?: string
         messages?: number
@@ -755,22 +825,30 @@ async function executeCommand(
       if ((info.id ?? '').length > 0) {
         saveRecap(xationHome(), info.id ?? '', info.messages ?? 0, recap)
       }
-      return `回顾：${recap}`
+      return copy.command.recap(recap)
     }
 
     case '/provider':
-      return '交互模式用 /provider 选择提供商；管道模式请直接设置 XATION_BASE_URL / XATION_MODEL'
+      return copy.command.providerPipeHint
 
     case '/connect':
-      return '交互模式用 /connect 输入地址、密钥和模型；管道模式请设置 XATION_BASE_URL / XATION_API_KEY / XATION_MODEL'
+      return copy.command.connectPipeHint
 
     case '/sessions': {
       const list = (await loop.call('sessions', {})) as SessionSummary[]
-      if (!Array.isArray(list) || list.length === 0) return '还没有保存的会话'
+      if (!Array.isArray(list) || list.length === 0) return copy.command.noSavedSessions
       return list
         .map(
           (entry, index) =>
-            `${index + 1}. ${entry.storage === undefined ? '' : `[${storageLabel(entry.storage)}] `}${entry.id}  ${entry.messages} 条  ${entry.preview}`,
+            copy.command.sessionEntry(
+              index + 1,
+              entry.storage === undefined
+                ? ''
+                : `[${storageLabel(entry.storage, copy)}] `,
+              entry.id,
+              entry.messages,
+              entry.preview,
+            ),
         )
         .join('\n')
     }
@@ -786,12 +864,20 @@ async function executeCommand(
         }
         const available = Array.isArray(info.available) ? info.available : []
         if (available.length === 0) {
-          return '没有安装会话存储插件；安装 session-jsonl 或 session-tree'
+          return copy.command.noStoragePlugins
         }
         return [
-          `可用：${available.map(storageLabel).join('、')}`,
-          `默认：${storageLabel(info.default ?? '')}`,
-          `当前会话：${current.storage === null || current.storage === undefined ? '未知' : storageLabel(current.storage)}`,
+          copy.command.storageAvailable(
+            available
+              .map((storage) => storageLabel(storage, copy))
+              .join(copy.common.listSeparator),
+          ),
+          copy.command.storageDefault(storageLabel(info.default ?? '', copy)),
+          copy.command.storageCurrent(
+            current.storage === null || current.storage === undefined
+              ? copy.common.unknown
+              : storageLabel(current.storage, copy),
+          ),
         ].join('\n')
       } catch (error) {
         return messageOf(error)
@@ -803,14 +889,14 @@ async function executeCommand(
       const storage = parts[0] ?? ''
       const target = parts[1] ?? 'current'
       if (storage.length === 0) {
-        return '用法：/convert <jsonl|tree|memory> [会话 id]'
+        return copy.command.convertUsage
       }
       let sessionId = target
       if (sessionId === 'current') {
         const info = (await loop.call('sessionInfo', {})) as { id?: string }
         sessionId = info.id ?? ''
       }
-      if (sessionId.length === 0) return '没有可转换的会话'
+      if (sessionId.length === 0) return copy.command.noSessionToConvert
       try {
         const result = (await loop.call('convertSession', {
           sessionId,
@@ -821,21 +907,31 @@ async function executeCommand(
           readonly records: number
           readonly converted: boolean
         }
-        if (!result.converted) return `会话 ${sessionId} 已经使用 ${storageLabel(result.to)}`
-        return `已把会话 ${sessionId} 从 ${storageLabel(result.from)} 转到 ${storageLabel(result.to)}（${result.records} 条；树转线性只保留当前分支）`
+        if (!result.converted) {
+          return copy.command.sessionAlreadyUses(
+            sessionId,
+            storageLabel(result.to, copy),
+          )
+        }
+        return copy.command.sessionConverted(
+          sessionId,
+          storageLabel(result.from, copy),
+          storageLabel(result.to, copy),
+          result.records,
+        )
       } catch (error) {
         return messageOf(error)
       }
     }
 
     case '/resume': {
-      if (rest.length === 0) return '用法：/resume <id|latest>；交互模式可直接用 /sessions 选择'
+      if (rest.length === 0) return copy.command.resumeUsage
       try {
         const data = (await loop.call(
           'resume',
           rest === 'latest' ? { latest: true } : { sessionId: rest },
         )) as SessionRecords
-        return `已恢复会话 ${data.id}（${data.records.length} 条）`
+        return copy.command.resumed(data.id, data.records.length)
       } catch (error) {
         return messageOf(error)
       }
@@ -847,7 +943,7 @@ async function executeCommand(
 
     case '/history': {
       const entries = searchHistory(rest, 20)
-      if (entries.length === 0) return '没有匹配的历史输入'
+      if (entries.length === 0) return copy.command.noHistoryMatches
       return entries.map((entry) => `${new Date(entry.at).toISOString()}  ${entry.text}`).join('\n')
     }
 
@@ -857,10 +953,10 @@ async function executeCommand(
         description?: unknown
       }>
       if (!Array.isArray(list) || list.length === 0) {
-        return `没有可用技能；把 SKILL.md 放到 ${path.join(xationHome(), 'skills')}`
+        return copy.command.noSkills(path.join(xationHome(), 'skills'))
       }
       return [
-        '技能：',
+        copy.command.skillsTitle,
         ...list.map((entry) => `  ${String(entry.name ?? '')}  ${String(entry.description ?? '')}`),
       ].join('\n')
     }
@@ -888,19 +984,21 @@ async function executeCommand(
       const warnings = Array.isArray(info?.warnings)
         ? info.warnings.filter((value): value is string => typeof value === 'string')
         : []
-      if (warnings.length > 0) lines.push('', `警告：${warnings.join('；')}`)
-      return lines.length > 0 ? ['Hooks：', ...lines].join('\n') : '没有配置 hooks'
+      if (warnings.length > 0) {
+        lines.push('', copy.command.hooksWarning(warnings.join(copy.common.clause)))
+      }
+      return lines.length > 0 ? ['Hooks:', ...lines].join('\n') : copy.command.noHooks
     }
 
     case '/tasks':
-      return executeCommand('/job list', ask, confirmDanger)
+      return executeCommand('/job list', ask, confirmDanger, copy)
 
     case '/copy': {
       const text = lastAnswer.trim()
-      if (text.length === 0) return '没有可复制的回答；先让模型回答一轮'
+      if (text.length === 0) return copy.command.copyNothing
       try {
-        copyText(text)
-        return `已复制最近一次回答（${text.length} 字）`
+        copyText(text, copy)
+        return copy.command.copied(text.length)
       } catch (error) {
         return messageOf(error)
       }
@@ -921,7 +1019,7 @@ async function executeCommand(
         .join('\n\n')
       fs.mkdirSync(path.dirname(target), { recursive: true })
       fs.writeFileSync(target, `${body}\n`, 'utf8')
-      return `已导出 ${records.length} 条记录到 ${target}`
+      return copy.command.exported(records.length, target)
     }
 
     case '/diff': {
@@ -930,28 +1028,28 @@ async function executeCommand(
         encoding: 'utf8',
       })
       if (status.error !== undefined) {
-        return `无法运行 git diff：${status.error.message}；确认这里是一个 git 工作区`
+        return copy.command.gitDiffFailed(status.error.message)
       }
       const stat = spawnSync('git', ['diff', '--stat'], {
         cwd: process.cwd(),
         encoding: 'utf8',
       })
       const parts = [status.stdout.trim(), stat.stdout.trim()].filter((part) => part.length > 0)
-      return parts.length > 0 ? parts.join('\n\n') : '工作区没有改动'
+      return parts.length > 0 ? parts.join('\n\n') : copy.common.noChanges
     }
 
     case '/model': {
       if (rest.length === 0) {
-        return `当前模型：${modelName}；/model <模型名>，或 /provider 选择提供商`
+        return copy.command.currentModel(modelName)
       }
       await settings.call('set', { key: 'model.model', value: rest })
       modelName = rest
       await refreshEffortLevels()
-      return `模型已设为 ${rest}`
+      return copy.command.modelSet(rest)
     }
 
     case '/usage':
-      return '用量日历只在交互界面可用；请在终端界面运行 /usage'
+      return copy.command.usageInteractiveOnly
 
     case '/context': {
       let window = 0
@@ -965,8 +1063,8 @@ async function executeCommand(
       }
       const total = sessionInput + sessionOutput
       return window > 0
-        ? `会话累计：输入 ${sessionInput} tok · 输出 ${sessionOutput} tok · 合计 ${total} tok（窗口 ${window} tok）`
-        : `会话累计：输入 ${sessionInput} tok · 输出 ${sessionOutput} tok · 合计 ${total} tok`
+        ? copy.command.contextWithWindow(sessionInput, sessionOutput, total, window)
+        : copy.command.contextWithoutWindow(sessionInput, sessionOutput, total)
     }
 
     case '/outline': {
@@ -975,44 +1073,46 @@ async function executeCommand(
       const plans = listPlans()
 
       if (rest.length === 0 || action === 'list') {
-        if (plans.length === 0) return '还没有计划文件；/outline save <名字>'
+        if (plans.length === 0) return copy.command.outlineNoPlans
         return plans
           .map((entry) => `${new Date(entry.at).toISOString()}  ${entry.name}`)
           .join('\n')
       }
 
       if (action === 'show') {
-        if (remainder.length === 0) return '用法：/outline show <名字>'
-        return readPlan(remainder) ?? `没有这个计划：${remainder}`
+        if (remainder.length === 0) return copy.command.outlineShowUsage
+        return readPlan(remainder, undefined, copy.language) ?? copy.command.outlineNoPlan(remainder)
       }
 
       if (action === 'save') {
         const name = remainder.split(/\s+/)[0] ?? ''
-        if (name.length === 0) return '用法：/outline save <名字> [内容]'
+        if (name.length === 0) return copy.command.outlineSaveUsage
         const inline = remainder.slice(name.length).trim()
         const content = inline.length > 0 ? inline : lastAnswer
-        if (content.length === 0) return '还没有可保存的回答；先在正文里写内容'
-        savePlan(name, content)
-        return `计划已保存：${name}`
+        if (content.length === 0) return copy.command.outlineNoAnswer
+        savePlan(name, content, undefined, copy.language)
+        return copy.command.outlineSaved(name)
       }
 
       if (action === 'delete') {
-        if (remainder.length === 0) return '用法：/outline delete <名字>'
-        return deletePlan(remainder) ? `已删除计划：${remainder}` : `没有这个计划：${remainder}`
+        if (remainder.length === 0) return copy.command.outlineDeleteUsage
+        return deletePlan(remainder, undefined, copy.language)
+          ? copy.command.outlineDeleted(remainder)
+          : copy.command.outlineNoPlan(remainder)
       }
 
-      return `未知计划操作：${action}；list / show / save / delete`
+      return copy.command.outlineUnknown(action)
     }
 
     case '/cost': {
       const cost = formatUsd(costOf(sessionInput, sessionOutput, prices))
       const configured = prices.inputPerMillion > 0 || prices.outputPerMillion > 0
       return [
-        `输入 ${sessionInput} tok · 输出 ${sessionOutput} tok`,
-        `单价：输入 $${prices.inputPerMillion}/M · 输出 $${prices.outputPerMillion}/M`,
+        copy.command.costUsage(sessionInput, sessionOutput),
+        copy.command.costPrice(prices.inputPerMillion, prices.outputPerMillion),
         configured
-          ? `估算成本：${cost}`
-          : '还没有配置单价；设置 XATION_PRICE_INPUT / XATION_PRICE_OUTPUT，或写入 model.priceInput / model.priceOutput',
+          ? copy.command.costEstimate(cost)
+          : copy.command.costUnconfigured,
       ].join('\n')
     }
 
@@ -1023,37 +1123,40 @@ async function executeCommand(
       if (rest.length === 0 || action === 'list') {
         const installed = listInstalled()
         return installed.length === 0
-          ? '没有安装插件'
+          ? copy.command.marketNone
           : installed.map((plugin) => `${plugin.name}@${plugin.version}`).join('\n')
       }
 
       if (action === 'install') {
         const trust = /\s--trust$/.test(remainder)
         const source = remainder.replace(/\s--trust$/, '').trim()
-        if (source.length === 0) return '用法：/market install <目录或 git 地址> --trust'
+        if (source.length === 0) return copy.command.marketInstallUsage
         const remote = /^(https?:\/\/|git@|ssh:\/\/)/.test(source)
         const result = remote
-          ? installGit(source, trust)
-          : installLocal(source, trust)
+          ? installGit(source, trust, undefined, undefined, copy.language)
+          : installLocal(source, trust, undefined, undefined, copy.language)
         try {
           await host.call('load', { name: result.name })
-          return `已安装并热装载 ${result.name}`
+          return copy.command.marketInstalled(result.name)
         } catch (error) {
-          return `已安装 ${result.name}，但热装载失败：${messageOf(error)}；修复后执行 /market reload ${result.name}，或重启 xation`
+          return copy.command.marketInstalledLoadFailed(
+            result.name,
+            messageOf(error),
+          )
         }
       }
 
       if (action === 'reload') {
         const name = remainder.trim()
-        if (name.length === 0) return '用法：/market reload <名字>'
+        if (name.length === 0) return copy.command.marketReloadUsage
         const dependents = await marketDependents(name)
         try {
           await host.call('reload', { name })
           return dependents.length === 0
-            ? `已热重载 ${name}`
-            : `已热重载 ${name}；${dependents.length} 个消费者会在下一次调用时自动重连`
+            ? copy.command.marketReloaded(name)
+            : copy.command.marketReloadedDependents(name, dependents.length)
         } catch (error) {
-          return `热重载 ${name} 失败：${messageOf(error)}；检查插件日志，或重启 xation`
+          return copy.command.marketReloadFailed(name, messageOf(error))
         }
       }
 
@@ -1062,27 +1165,34 @@ async function executeCommand(
         const stripped = remainder.replace(/\s--force$/, '')
         const trust = /\s--trust$/.test(stripped)
         const name = stripped.replace(/\s--trust$/, '').trim()
-        if (name.length === 0) return '用法：/market remove <名字> --trust [--force]'
+        if (name.length === 0) return copy.command.marketRemoveUsage
         if (!trust) {
-          return '删除插件需要显式信任；在命令末尾加 --trust'
+          return copy.command.marketRemoveTrust
         }
 
         const dependents = await marketDependents(name)
         let confirmed = force
         if (dependents.length > 0 && !force) {
           if (confirmDanger === undefined) {
-            return `拒绝卸载 ${name}：${describeDependents(dependents)}。管道模式必须显式加 --force`
+            return copy.command.marketRemoveBlocked(
+              name,
+              describeDependents(dependents, copy),
+            )
           }
           const lines = [
-            `${name} 正在被这些插件使用：`,
-            ...dependentLines(dependents),
+            copy.command.marketRemoveInUse(name),
+            ...dependentLines(dependents, copy),
             '',
-            '现在卸载可能让正在进行的回答失败、工具消失、模型输出异常，甚至让程序崩溃。',
+            copy.command.marketRemoveWarning,
             '',
-            'Continue, I fully understand what I am doing and am sure about this operation, I accept any loss what may happens.',
+            copy.market.dangerAccept,
           ]
-          confirmed = await confirmDanger('危险操作', lines, `卸载 ${name}`)
-          if (!confirmed) return '已取消卸载'
+          confirmed = await confirmDanger(
+            copy.command.marketDangerTitle,
+            lines,
+            copy.command.marketRemoveAction(name),
+          )
+          if (!confirmed) return copy.command.marketRemoveCancelled
         }
 
         try {
@@ -1090,16 +1200,16 @@ async function executeCommand(
         } catch (error) {
           const message = messageOf(error)
           if (!message.includes('没有在运行')) {
-            return `卸载 ${name} 失败：${message}；先 /plugins 查看状态`
+            return copy.command.marketRemoveFailed(name, message)
           }
         }
 
-        return removePlugin(name, trust)
-          ? `已卸载并删除 ${name}`
-          : `没有找到已安装的 ${name}，但运行中的实例已经卸载`
+        return removePlugin(name, trust, undefined, copy.language)
+          ? copy.command.marketRemoved(name)
+          : copy.command.marketRemovedRunning(name)
       }
 
-      return `未知市场操作：${action}；list / install / reload / remove`
+      return copy.command.marketUnknown(action)
     }
 
     case '/job': {
@@ -1113,46 +1223,51 @@ async function executeCommand(
           status: string
         }>
         return running.length === 0
-          ? '没有后台任务'
+          ? copy.command.jobNone
           : running.map((job) => `${job.id}  ${job.status}  ${job.command}`).join('\n')
       }
 
       if (action === 'start') {
-        if (remainder.length === 0) return '用法：/job start <命令>'
+        if (remainder.length === 0) return copy.command.jobStartUsage
         const started = (await jobs.call('start', { command: remainder })) as { id: string }
-        return `已启动 ${started.id}`
+        return copy.command.jobStarted(started.id)
       }
 
       if (action === 'logs') {
-        if (remainder.length === 0) return '用法：/job logs <id>'
+        if (remainder.length === 0) return copy.command.jobLogsUsage
         const output = (await jobs.call('logs', { id: remainder })) as {
           stdout: string
           stderr: string
         }
-        return [`stdout：\n${output.stdout || '（空）'}`, `stderr：\n${output.stderr || '（空）'}`].join('\n')
+        return [
+          `stdout${copy.common.labelSeparator}\n${output.stdout || copy.common.empty}`,
+          `stderr${copy.common.labelSeparator}\n${output.stderr || copy.common.empty}`,
+        ].join('\n')
       }
 
       if (action === 'stop') {
-        if (remainder.length === 0) return '用法：/job stop <id>'
-        return (await jobs.call('stop', { id: remainder })) ? `已停止 ${remainder}` : `${remainder} 已经结束`
+        if (remainder.length === 0) return copy.command.jobStopUsage
+        return (await jobs.call('stop', { id: remainder }))
+          ? copy.command.jobStopped(remainder)
+          : copy.command.jobAlreadyEnded(remainder)
       }
 
-      return `未知后台操作：${action}；list / start / logs / stop`
+      return copy.command.jobUnknown(action)
     }
 
     case '/trust': {
       if (rest.trim() === 'add') {
-        if (isTrusted(process.cwd())) return `已信任：${process.cwd()}`
+        if (isTrusted(process.cwd())) return copy.command.trustGranted(process.cwd())
         trustDirectory(process.cwd())
-        return `已信任：${process.cwd()}；/cd . 让项目 MCP 配置重新加载`
+        return copy.command.trustGrantedReload(process.cwd())
       }
       return isTrusted(process.cwd())
-        ? `已信任：${process.cwd()}\n${trustPath()}`
-        : `未信任：${process.cwd()}；/trust add 信任当前目录，或重启后在确认页选择“信任”`
+        ? copy.command.trustStatus(process.cwd(), trustPath())
+        : copy.command.trustNotGranted(process.cwd())
     }
 
     case '/transcript':
-      return '转录浏览只在交互终端可用'
+      return copy.command.transcriptInteractiveOnly
 
     case '/permissions': {
       const info = (await policy.call('permissions', {})) as {
@@ -1160,11 +1275,15 @@ async function executeCommand(
         warnings: string[]
       }
       const lines = [
-        `allow：${info.rules.allow.join(', ') || '（空）'}`,
-        `ask：${info.rules.ask.join(', ') || '（空）'}`,
-        `deny：${info.rules.deny.join(', ') || '（空）'}`,
+        `allow${copy.common.labelSeparator}${info.rules.allow.join(', ') || copy.command.permissionsEmpty}`,
+        `ask${copy.common.labelSeparator}${info.rules.ask.join(', ') || copy.command.permissionsEmpty}`,
+        `deny${copy.common.labelSeparator}${info.rules.deny.join(', ') || copy.command.permissionsEmpty}`,
       ]
-      if (info.warnings.length > 0) lines.push(`配置问题：${info.warnings.join('；')}`)
+      if (info.warnings.length > 0) {
+        lines.push(
+          copy.command.permissionsWarnings(info.warnings.join(copy.common.clause)),
+        )
+      }
       return lines.join('\n')
     }
 
@@ -1172,26 +1291,26 @@ async function executeCommand(
       return runTool('list', { path: rest.length > 0 ? rest : '.' })
 
     case '/read':
-      if (rest.length === 0) return '用法：/read <文件>'
+      if (rest.length === 0) return copy.command.readUsage
       return runTool('read', { path: rest })
 
     case '/write': {
       const space = rest.indexOf(' ')
-      if (space === -1) return '用法：/write <文件> <内容>'
+      if (space === -1) return copy.command.writeUsage
 
       const target = rest.slice(0, space)
       const content = rest.slice(space + 1)
       const verdict = await decide('write', 'edit')
 
-      if (verdict.decision === 'deny') return `已拒绝：${verdict.reason}`
+      if (verdict.decision === 'deny') return copy.command.denied(verdict.reason)
 
       if (verdict.decision === 'ask') {
         const previous = await readPrevious(target)
         const approved = await ask(verdict.reason, {
-          title: `写入 ${target}`,
-          lines: previewDiff(previous, content),
+          title: copy.command.writeTitle(target),
+          lines: previewDiff(previous, content, copy),
         })
-        if (!approved) return '已取消'
+        if (!approved) return copy.common.cancelled
         await policy.call('allowForSession', { name: 'write' })
       }
 
@@ -1213,6 +1332,9 @@ function runInteractive(): void {
   const loaded = loadTuiConfig()
   let tuiConfig = loaded.config
   const warning = loaded.warning
+  const copy = () => terminalCopy(tuiConfig.language)
+  const cancels = (key: Key, force = false): boolean =>
+    force || isCancelKey(tuiConfig.bindings, key)
   let customColors: Partial<ThemeColors> | null = null
   let themeWarning: string | null = null
 
@@ -1224,7 +1346,7 @@ function runInteractive(): void {
   }
 
   function refreshTheme(): void {
-    const theme = loadThemeFile(tuiConfig.themeFile)
+    const theme = loadThemeFile(tuiConfig.themeFile, tuiConfig.language)
     customColors = theme.colors
     themeWarning = theme.warning
   }
@@ -1238,7 +1360,9 @@ function runInteractive(): void {
   state = applyEvent(state, { type: 'cwd', text: process.cwd() })
   state = applyEvent(state, { type: 'plugins', plugins: startPlugins })
   state = applyEvent(state, { type: 'effort', effort })
-  const startupWarning = [warning, themeWarning].filter((value) => value !== null).join('；')
+  const startupWarning = [warning, themeWarning]
+    .filter((value) => value !== null)
+    .join(copy().common.clause)
   if (startupWarning.length > 0) {
     state = applyEvent(state, { type: 'system', text: startupWarning })
   }
@@ -1276,6 +1400,7 @@ function runInteractive(): void {
     set,
     () => createTheme(colorEnabled(), colors()),
     () => tuiConfig.panelHeight,
+    () => tuiConfig.language,
   )
   let settingsTab = 0
   let sessionsOpen = false
@@ -1305,6 +1430,7 @@ function runInteractive(): void {
     readonly id: string
     readonly question: string
     readonly options: readonly string[]
+    readonly values?: readonly string[]
     readonly allowInput: boolean
     readonly secret: boolean
     readonly keepInput: boolean
@@ -1331,6 +1457,12 @@ function runInteractive(): void {
   let setupPhase: 'provider' | 'credentials' | 'testing' | 'failed' = 'provider'
   let setupMessage: string | null = null
   let trustIndex = 0
+  let scrollbarDrag: {
+    readonly target: ScrollbarTarget
+    readonly grabOffset: number
+  } | null = null
+  let pendingKeyInput = ''
+  let keyFlushTimer: ReturnType<typeof setTimeout> | null = null
 
   const terminal = {
     write: (text: string): void => {
@@ -1398,6 +1530,15 @@ function runInteractive(): void {
     renderer.render(state)
   }
 
+  function scrollTo(scroll: number): void {
+    const modal = state.modal
+    if (modal !== null && modal.ensureVisible !== undefined) {
+      const { ensureVisible, ...rest } = modal
+      if (ensureVisible !== undefined) state = applyEvent(state, { type: 'modal', modal: rest })
+    }
+    set({ type: 'scroll', scroll })
+  }
+
   function setError(text: string): void {
     set({ type: 'system', text, tone: 'error' })
   }
@@ -1422,6 +1563,7 @@ function runInteractive(): void {
 
   function shutdown(): never {
     cancelIdleRecap()
+    if (keyFlushTimer !== null) clearTimeout(keyFlushTimer)
     renderer.close()
     runtime.close()
     process.exit(0)
@@ -1433,11 +1575,21 @@ function runInteractive(): void {
       type: 'modal',
       modal: {
         ...modal,
-        lines: [...modal.lines, '', `${reason}：按 y 允许并记住本次会话，其它键取消`],
+        lines: [...modal.lines, '', copy().common.pressY(reason)],
+        pinned: 1,
+        reserve: 1,
+        dismissible: true,
       },
     })
     return new Promise((resolve) => {
       approval = resolve
+    })
+  }
+
+  function formatWorked(worked: SessionWorked): string {
+    return fillTemplate(tuiConfig.workedFormat, {
+      duration: formatDuration(worked.durationMs),
+      tokens: formatTokens(worked.tokens),
     })
   }
 
@@ -1451,6 +1603,7 @@ function runInteractive(): void {
     let reported = 0
     let failed = false
     let answerText = ''
+    const worked: { value: SessionWorked | null } = { value: null }
 
     set({ type: 'user', text })
     if (tuiConfig.scrollOnSend === 'on') set({ type: 'scroll', scroll: 0 })
@@ -1511,7 +1664,12 @@ function runInteractive(): void {
           lastAnswer = ''
         },
         (ask) => openAsk(ask),
+        (approval) => openApproval(approval),
+        (value) => {
+          worked.value = value
+        },
         autocompact,
+        copy(),
         controller.signal,
       )
       set({ type: 'assistant.end', id: answerId })
@@ -1525,7 +1683,7 @@ function runInteractive(): void {
         return
       }
 
-      setError(`出错了：${message}`)
+      setError(copy().view.failed(message))
     } finally {
       clearInterval(ticker)
       if (askData !== null) closeAsk()
@@ -1534,14 +1692,10 @@ function runInteractive(): void {
       set({ type: 'busy', busy: false })
       if (state.setup === null && !failed) scheduleIdleRecap()
       if (tuiConfig.notify === 'on') process.stdout.write('\x07')
-      if (!failed)
-        set({
-          type: 'system',
-          text: fillTemplate(tuiConfig.workedFormat, {
-            duration: formatDuration(Date.now() - started),
-            tokens: formatTokens(tokens),
-          }),
-        })
+      const completedWork = worked.value
+      if (!failed && completedWork !== null) {
+        set({ type: 'worked', text: formatWorked(completedWork) })
+      }
       void refreshPlugins()
     }
   }
@@ -1577,16 +1731,18 @@ function runInteractive(): void {
   async function beginSetup(retryAfter: string | null = null): Promise<void> {
     retryText = retryAfter
     try {
-      const presets = (await setup.call('presets', {})) as Preset[]
+      const presets = (await setup.call('presets', {
+        language: tuiConfig.language,
+      })) as Preset[]
       setupPresets = Array.isArray(presets) && presets.length > 0 ? presets : [
-        { id: 'custom', label: '自定义', baseUrl: '', model: '' },
+        { id: 'custom', label: copy().setup.custom, baseUrl: '', model: '' },
       ]
     } catch {
       // 老版本引导没有预设；退回自定义输入
-      setupPresets = [{ id: 'custom', label: '自定义', baseUrl: '', model: '' }]
+      setupPresets = [{ id: 'custom', label: copy().setup.custom, baseUrl: '', model: '' }]
     }
 
-    setupFieldsMeta = await setupFields()
+    setupFieldsMeta = await setupFields(tuiConfig.language)
     const stored = (await settings.call('all', {})) as Record<string, string>
     setupValues = {}
     for (const field of setupFieldsMeta) setupValues[field.key] = stored[field.key] ?? ''
@@ -1603,7 +1759,7 @@ function runInteractive(): void {
   function cancelSetup(): void {
     retryText = null
     set({ type: 'setup', setup: null })
-    set({ type: 'system', text: '已跳过配置，随时 /setup 重新开始' })
+    set({ type: 'system', text: copy().setup.skipped })
   }
 
   function backSetup(): void {
@@ -1658,7 +1814,7 @@ function runInteractive(): void {
 
     const trimmed = value.trim()
     if (trimmed.length === 0) {
-      setupMessage = `${field.label} 不能为空`
+      setupMessage = copy().setup.fieldRequired(field.label)
       publishSetup()
       return
     }
@@ -1678,12 +1834,15 @@ function runInteractive(): void {
 
   async function startSetupTest(): Promise<void> {
     setupPhase = 'testing'
-    setupMessage = '最多等 15 秒'
+    setupMessage = copy().setup.waiting
     publishSetup()
 
     try {
-      await setup.call('submit', setupValues)
-      await testConnection(model)
+      await setup.call('submit', {
+        values: setupValues,
+        language: tuiConfig.language,
+      })
+      await testConnection(model, 15_000, tuiConfig.language)
       await settings.call('set', { key: 'model.verified', value: 'true' })
       const stored = (await settings.call('all', {})) as Record<string, string>
       prices = pricesFrom(process.env, stored)
@@ -1702,59 +1861,58 @@ function runInteractive(): void {
     }
   }
 
-  const english = () => tuiConfig.language === 'en'
-
   function settingItems(): SettingItem[] {
+    const c = copy().settings
     const recapProvider = settingsValues['recap.provider'] ?? 'current'
     const provider = settingsValues['approver.provider'] ?? 'current'
     return [
-      { key: 'theme', label: english() ? 'Theme' : '主题', kind: 'choice', values: ['margin-dark', 'margin-light'] },
-      { key: 'language', label: english() ? 'Language' : '语言', kind: 'choice', values: ['en', 'zh-CN'] },
-      { key: 'notify', label: english() ? 'Notifications' : '响铃', kind: 'boolean' },
-      { key: 'scrollOnSend', label: english() ? 'Scroll on send' : '发送后回到底部', kind: 'boolean' },
+      { key: 'theme', label: c.theme, kind: 'choice', values: ['margin-dark', 'margin-light'] },
+      { key: 'language', label: c.language, kind: 'choice', values: ['en', 'zh-CN'] },
+      { key: 'notify', label: c.notify, kind: 'boolean' },
+      { key: 'scrollOnSend', label: c.scrollOnSend, kind: 'boolean' },
       {
         key: 'panelHeight',
-        label: english() ? 'Panel height' : '弹窗行数',
+        label: c.panelHeight,
         kind: 'choice',
         values: ['6', '8', '12', '16'],
       },
       {
         key: 'scrollbar',
-        label: english() ? 'Scrollbar' : '滚动条',
+        label: c.scrollbar,
         kind: 'choice',
         values: ['always', 'overflow', 'scrolling', 'hidden'],
       },
       {
         key: 'suggestionLimit',
-        label: english() ? 'Suggestions' : '补全条数',
+        label: c.suggestionLimit,
         kind: 'choice',
         values: ['4', '6', '8', '12', '16'],
       },
-      { key: 'recap.enabled', label: english() ? 'Auto recap' : '自动回顾', kind: 'boolean' },
+      { key: 'recap.enabled', label: c.autoRecap, kind: 'boolean' },
       {
         key: 'recap.provider',
-        label: english() ? 'Recap model' : '回顾模型',
+        label: c.recapModel,
         kind: 'choice',
         values: ['current', 'endpoint'],
       },
       ...(recapProvider === 'endpoint'
         ? [
-            { key: 'recap.baseUrl' as const, label: english() ? 'Endpoint' : '回顾地址', kind: 'text' as const },
-            { key: 'recap.model' as const, label: english() ? 'Model' : '回顾模型名', kind: 'text' as const },
-            { key: 'recap.apiKey' as const, label: english() ? 'API key' : '回顾密钥', kind: 'secret' as const },
+            { key: 'recap.baseUrl' as const, label: c.recapEndpoint, kind: 'text' as const },
+            { key: 'recap.model' as const, label: c.recapModelName, kind: 'text' as const },
+            { key: 'recap.apiKey' as const, label: c.recapApiKey, kind: 'secret' as const },
           ]
         : []),
       {
         key: 'approver.provider',
-        label: english() ? 'Approver' : '审批器',
+        label: c.approver,
         kind: 'choice',
         values: ['current', 'endpoint', 'allow-all', 'ask'],
       },
       ...(provider === 'endpoint'
         ? [
-            { key: 'approver.baseUrl' as const, label: english() ? 'Endpoint' : '审批器地址', kind: 'text' as const },
-            { key: 'approver.model' as const, label: english() ? 'Model' : '审批器模型', kind: 'text' as const },
-            { key: 'approver.apiKey' as const, label: english() ? 'API key' : '审批器密钥', kind: 'secret' as const },
+            { key: 'approver.baseUrl' as const, label: c.approverEndpoint, kind: 'text' as const },
+            { key: 'approver.model' as const, label: c.approverModel, kind: 'text' as const },
+            { key: 'approver.apiKey' as const, label: c.approverApiKey, kind: 'secret' as const },
           ]
         : []),
       ...settingsSchema,
@@ -1762,7 +1920,7 @@ function runInteractive(): void {
   }
 
   function settingsTabs(): readonly string[] {
-    return english() ? ['General', 'Recap', 'Approvals', 'Plugins'] : ['通用', '回顾', '审批', '插件']
+    return copy().settings.tabs
   }
 
   function settingsItemsForTab(): SettingItem[] {
@@ -1808,12 +1966,23 @@ function runInteractive(): void {
   }
 
   function settingDisplay(item: SettingItem): string {
+    const c = copy().settings
     const value = settingValue(item)
-    if (item.kind === 'secret') return value.length > 0 ? '（已设置）' : '（空）'
-    return value.length > 0 ? value : '（空）'
+    if (item.kind === 'secret') return value.length > 0 ? c.secretSet : c.valueEmpty
+    if (item.key === 'approver.provider') {
+      const labels: Record<string, string> = {
+        current: c.approverCurrent,
+        endpoint: c.approverEndpointValue,
+        'allow-all': c.approverAllowAll,
+        ask: c.approverAsk,
+      }
+      return labels[value] ?? value
+    }
+    return value.length > 0 ? value : c.valueEmpty
   }
 
   function settingsModal(): void {
+    const c = copy().settings
     const items = settingsVisibleItems()
     settingsIndex = clampSelect(settingsIndex, items.length)
     const theme = createTheme(colorEnabled(), colors())
@@ -1849,18 +2018,18 @@ function runInteractive(): void {
       ...rows.map((row) => row.text),
       theme.faint(
         editing !== null
-          ? english() ? 'Enter Save · Esc Cancel' : 'Enter 保存 · Esc 取消'
+          ? c.save
           : settingsFocus === 'tabs'
-            ? english() ? 'Esc Close · ←→ Tabs · ↓ Search' : '←→ 标签 · ↓ 搜索 · Enter 列表 · Esc 关闭'
+            ? c.tabsHint
             : settingsFocus === 'search'
-              ? english() ? 'Esc Back · ↑ Tabs · ↓ List' : '输入筛选 · ↑ 标签 · ↓ 列表 · Esc 返回'
-              : english() ? 'Esc Close · Enter Edit · ←→ Change' : '↑↓ 选择 · ←→ 改值 · Enter 编辑 · ↑ 搜索 · Esc 关闭',
+              ? c.searchHint
+              : c.listHint,
       ),
     ]
     set({
       type: 'modal',
       modal: {
-        title: english() ? 'Settings' : '设置',
+        title: c.title,
         lines,
         selectCount: items.length,
         tabs: settingsTabs(),
@@ -1868,9 +2037,10 @@ function runInteractive(): void {
         tabFocus: settingsFocus,
         search: settingsSearch,
         searchActive: settingsFocus === 'search',
-        searchPlaceholder: english() ? 'Search settings' : '搜索设置',
+        searchPlaceholder: c.searchPlaceholder,
         pinned: 3,
         reserve: 1,
+        dismissible: true,
         ensureVisible: settingsIndex,
       },
     })
@@ -1882,7 +2052,7 @@ function runInteractive(): void {
       settingsValues = (await settings.call('all', {})) as Record<string, string>
     } catch (error) {
       settingsValues = {}
-      setError(`读取设置失败：${messageOf(error)}`)
+      setError(copy().settings.readFailed(messageOf(error)))
     }
 
     settingsSchema = []
@@ -1933,7 +2103,7 @@ function runInteractive(): void {
         }
       }
     } catch (error) {
-      setError(`读取插件配置失败：${messageOf(error)}`)
+      setError(copy().settings.readSchemaFailed(messageOf(error)))
     }
 
     providerOpen = false
@@ -1953,7 +2123,11 @@ function runInteractive(): void {
   }
 
   function infoLines(text: string | undefined): string[] {
-    return filterPanelLines((text ?? '（暂无内容）').split('\n'), infoSearch)
+    return filterPanelLines(
+      (text ?? copy().panels.noContent).split('\n'),
+      infoSearch,
+      tuiConfig.language,
+    )
   }
 
   function paintedInfoLines(text: string | undefined, theme: Theme): string[] {
@@ -1978,11 +2152,12 @@ function runInteractive(): void {
   }
 
   function infoHint(): string {
-    if (infoFocus === 'tabs') return '←→ 切标签 · ↓ 搜索 · Enter 内容 · Esc 关闭'
+    const c = copy().panels
+    if (infoFocus === 'tabs') return c.infoTabsHint
     if (infoFocus === 'search') {
-      return '输入筛选 · ↑ 标签 · ↓ 内容 · Esc 返回 · Ctrl+U 清空'
+      return c.infoSearchHint
     }
-    return '↑↓ 滚动 · ↑ 搜索 · Enter 刷新 · Esc 关闭'
+    return c.infoScrollHint
   }
 
   function infoMaxScroll(text: string | undefined): number {
@@ -2000,6 +2175,7 @@ function runInteractive(): void {
       readonly close: () => void
       readonly refresh: () => void
     },
+    forceCancel = false,
   ): void {
     if (infoFocus !== 'search' && key.type === 'text' && key.text === '/') {
       infoFocusBeforeSearch = infoFocus === 'content' ? 'content' : 'tabs'
@@ -2009,7 +2185,7 @@ function runInteractive(): void {
     }
 
     if (infoFocus === 'search') {
-      if (key.type === 'escape') {
+      if (cancels(key, forceCancel)) {
         infoFocus = infoFocusBeforeSearch
         set({ type: 'scroll', scroll: 0 })
         binding.render()
@@ -2034,6 +2210,12 @@ function runInteractive(): void {
         return
       }
     }
+
+    if (cancels(key, forceCancel)) {
+      binding.close()
+      return
+    }
+    if (key.type === 'escape' || key.type === 'ctrl-c') return
 
     const action = panelKeyAction(
       {
@@ -2080,43 +2262,47 @@ function runInteractive(): void {
   }
 
   function statusModal(): void {
-    const tabs = ['概览', '版本']
+    const c = copy().panels
+    const tabs = [c.overview, c.version]
     statusIndex = clampSelect(statusIndex, tabs.length)
-    const detail = statusTexts[statusIndex] ?? '（暂无内容）'
+    const detail = statusTexts[statusIndex] ?? c.noContent
     const theme = createTheme(colorEnabled(), colors())
     set({
       type: 'modal',
       modal: {
-        title: '状态',
+        title: c.state,
         lines: [...paintedInfoLines(detail, theme), theme.faint(infoHint())],
         tabs,
         tabIndex: statusIndex,
         tabFocus: infoFocus,
         search: infoSearch,
         searchActive: infoFocus === 'search',
-        searchPlaceholder: '搜索当前标签',
+        searchPlaceholder: c.searchingStatus,
         pinned: 3,
         reserve: 1,
+        dismissible: true,
       },
     })
     statusOpen = true
   }
 
   async function loadStatus(): Promise<void> {
+    const c = copy().panels
     try {
       const [overview, version] = await Promise.all([
-        executeCommand('/status', async () => true),
-        executeCommand('/version', async () => true),
+        executeCommand('/status', async () => true, undefined, copy()),
+        executeCommand('/version', async () => true, undefined, copy()),
       ])
-      statusTexts = [overview ?? '状态不可用', version ?? '版本不可用']
+      statusTexts = [overview ?? c.statusUnavailable, version ?? c.versionUnavailable]
       if (statusOpen) statusModal()
     } catch (error) {
-      statusTexts = [`读取状态失败：${messageOf(error)}`]
+      statusTexts = [c.readStatusFailed(messageOf(error))]
       if (statusOpen) statusModal()
     }
   }
 
   async function openStatus(startIndex = 0): Promise<void> {
+    const c = copy().panels
     panelScrollBefore = state.scroll
     statusOpen = true
     statusIndex = startIndex
@@ -2125,11 +2311,11 @@ function runInteractive(): void {
     infoSearch = ''
     statusTexts = []
     set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: '状态', lines: ['读取状态…'] } })
+    set({ type: 'modal', modal: { title: c.state, lines: [c.loadingStatus] } })
     await loadStatus()
   }
 
-  function handleStatusKey(key: Key): void {
+  function handleStatusKey(key: Key, forceCancel = false): void {
     handleInfoPanelKey(key, {
       count: 2,
       index: () => statusIndex,
@@ -2146,43 +2332,46 @@ function runInteractive(): void {
       refresh: () => {
         void loadStatus()
       },
-    })
+    }, forceCancel)
   }
 
   function pluginsModal(): void {
-    const tabs = ['已安装', '运行', '错误']
+    const c = copy().panels
+    const tabs = [c.installed, c.running, c.error]
     pluginsIndex = clampSelect(pluginsIndex, tabs.length)
-    const detail = pluginsTexts[pluginsIndex] ?? '（暂无内容）'
+    const detail = pluginsTexts[pluginsIndex] ?? c.noContent
     const theme = createTheme(colorEnabled(), colors())
     set({
       type: 'modal',
       modal: {
-        title: '插件',
+        title: c.plugin,
         lines: [...paintedInfoLines(detail, theme), theme.faint(infoHint())],
         tabs,
         tabIndex: pluginsIndex,
         tabFocus: infoFocus,
         search: infoSearch,
         searchActive: infoFocus === 'search',
-        searchPlaceholder: '搜索当前标签',
+        searchPlaceholder: c.searchingStatus,
         pinned: 3,
         reserve: 1,
+        dismissible: true,
       },
     })
     pluginsOpen = true
   }
 
   async function loadPlugins(): Promise<void> {
+    const c = copy().panels
     try {
       const installed = listInstalled()
       const status = await pluginStatus()
-      const details = await pluginDetails()
+      const details = await pluginDetails(copy())
       const failed = status.filter((plugin) => plugin.state !== 'active')
       pluginsTexts = [
         installed.length > 0
           ? installed.map((plugin) => `${plugin.name}@${plugin.version}`).join('\n')
-          : '（暂无插件）',
-        details.length > 0 ? details.join('\n') : '（暂无运行中的插件）',
+          : c.noPlugins,
+        details.length > 0 ? details.join('\n') : c.noRunningPlugins,
         failed.length > 0
           ? failed
               .map(
@@ -2190,16 +2379,17 @@ function runInteractive(): void {
                   `${plugin.name} ${plugin.state}${(plugin.reason ?? '').length > 0 ? `\n  ${plugin.reason}` : ''}`,
               )
               .join('\n')
-          : '（暂无异常插件）',
+          : c.noFailedPlugins,
       ]
       if (pluginsOpen) pluginsModal()
     } catch (error) {
-      pluginsTexts = [`读取插件失败：${messageOf(error)}`]
+      pluginsTexts = [c.readPluginsFailed(messageOf(error))]
       if (pluginsOpen) pluginsModal()
     }
   }
 
   async function openPlugins(): Promise<void> {
+    const c = copy().panels
     panelScrollBefore = state.scroll
     pluginsOpen = true
     pluginsIndex = 0
@@ -2208,11 +2398,11 @@ function runInteractive(): void {
     infoSearch = ''
     pluginsTexts = []
     set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: '插件', lines: ['读取插件…'] } })
+    set({ type: 'modal', modal: { title: c.plugin, lines: [c.loadingPlugins] } })
     await loadPlugins()
   }
 
-  function handlePluginsKey(key: Key): void {
+  function handlePluginsKey(key: Key, forceCancel = false): void {
     handleInfoPanelKey(key, {
       count: 3,
       index: () => pluginsIndex,
@@ -2229,13 +2419,14 @@ function runInteractive(): void {
       refresh: () => {
         void loadPlugins()
       },
-    })
+    }, forceCancel)
   }
 
   function mcpModal(): void {
-    const tabs = ['服务器', '工具', '配置', '警告']
+    const c = copy().panels
+    const tabs = [c.server, c.tools, c.config, c.warnings]
     mcpIndex = clampSelect(mcpIndex, tabs.length)
-    const detail = mcpTexts[mcpIndex] ?? '（暂无内容）'
+    const detail = mcpTexts[mcpIndex] ?? c.noContent
     const theme = createTheme(colorEnabled(), colors())
     set({
       type: 'modal',
@@ -2247,24 +2438,26 @@ function runInteractive(): void {
         tabFocus: infoFocus,
         search: infoSearch,
         searchActive: infoFocus === 'search',
-        searchPlaceholder: '搜索当前标签',
+        searchPlaceholder: c.searchingStatus,
         pinned: 3,
         reserve: 1,
+        dismissible: true,
       },
     })
     mcpOpen = true
   }
 
   async function loadMcp(): Promise<void> {
+    const c = copy().panels
     try {
       const sources = (await tools.call('sources', {})) as unknown
       const entry = mcpSource(sources)
       if (entry === undefined) {
         mcpTexts = [
-          'MCP 插件没有安装；安装 tool-mcp',
-          '（暂无 MCP 工具）',
-          '（暂无配置文件）',
-          '（暂无警告）',
+          copy().command.mcpPluginMissing,
+          c.noMcpTools,
+          c.noConfigFiles,
+          c.noWarnings,
         ]
       } else {
         const info = (entry.info ?? {}) as {
@@ -2288,20 +2481,21 @@ function runInteractive(): void {
             ? configured
                 .map((name) => `${connected.has(name) ? '✓' : '✗'} ${name}`)
                 .join('\n')
-            : '（暂无服务器）',
-          toolsList.length > 0 ? toolsList.join('\n') : '（暂无 MCP 工具）',
-          files.length > 0 ? files.join('\n') : '（暂无配置文件）',
-          warnings.length > 0 ? warnings.join('\n') : '（暂无警告）',
+            : c.noServers,
+          toolsList.length > 0 ? toolsList.join('\n') : c.noMcpTools,
+          files.length > 0 ? files.join('\n') : c.noConfigFiles,
+          warnings.length > 0 ? warnings.join('\n') : c.noWarnings,
         ]
       }
       if (mcpOpen) mcpModal()
     } catch (error) {
-      mcpTexts = [`读取 MCP 失败：${messageOf(error)}`]
+      mcpTexts = [c.readMcpFailed(messageOf(error))]
       if (mcpOpen) mcpModal()
     }
   }
 
   async function openMcp(): Promise<void> {
+    const c = copy().panels
     panelScrollBefore = state.scroll
     mcpOpen = true
     mcpIndex = 0
@@ -2310,11 +2504,11 @@ function runInteractive(): void {
     infoSearch = ''
     mcpTexts = []
     set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: 'MCP', lines: ['读取 MCP…'] } })
+    set({ type: 'modal', modal: { title: 'MCP', lines: [c.loadingMcp] } })
     await loadMcp()
   }
 
-  function handleMcpKey(key: Key): void {
+  function handleMcpKey(key: Key, forceCancel = false): void {
     handleInfoPanelKey(key, {
       count: 4,
       index: () => mcpIndex,
@@ -2331,13 +2525,14 @@ function runInteractive(): void {
       refresh: () => {
         void loadMcp()
       },
-    })
+    }, forceCancel)
   }
 
   function contextModal(): void {
-    const tabs = ['占用', '明细']
+    const c = copy().panels
+    const tabs = [c.occupancy, c.details]
     contextIndex = clampSelect(contextIndex, tabs.length)
-    const detail = contextTexts[contextIndex] ?? '（暂无内容）'
+    const detail = contextTexts[contextIndex] ?? c.noContent
     const theme = createTheme(colorEnabled(), colors())
     const lines = infoLines(detail).map((line, index) =>
       contextIndex === 0 && index === 0
@@ -2349,22 +2544,24 @@ function runInteractive(): void {
     set({
       type: 'modal',
       modal: {
-        title: '上下文',
+        title: c.context,
         lines: [...lines, theme.faint(infoHint())],
         tabs,
         tabIndex: contextIndex,
         tabFocus: infoFocus,
         search: infoSearch,
         searchActive: infoFocus === 'search',
-        searchPlaceholder: '搜索当前标签',
+        searchPlaceholder: c.searchingStatus,
         pinned: 3,
         reserve: 1,
+        dismissible: true,
       },
     })
     contextOpen = true
   }
 
   async function loadContext(): Promise<void> {
+    const c = copy().panels
     try {
       const window = await modelContextWindow()
       const pct = state.contextPct
@@ -2379,12 +2576,13 @@ function runInteractive(): void {
       ]
       if (contextOpen) contextModal()
     } catch (error) {
-      contextTexts = [`读取上下文失败：${messageOf(error)}`]
+      contextTexts = [c.readContextFailed(messageOf(error))]
       if (contextOpen) contextModal()
     }
   }
 
   async function openContext(): Promise<void> {
+    const c = copy().panels
     panelScrollBefore = state.scroll
     contextOpen = true
     contextIndex = 0
@@ -2393,11 +2591,11 @@ function runInteractive(): void {
     infoSearch = ''
     contextTexts = []
     set({ type: 'scroll', scroll: 0 })
-    set({ type: 'modal', modal: { title: '上下文', lines: ['读取上下文…'] } })
+    set({ type: 'modal', modal: { title: c.context, lines: [c.loadingContext] } })
     await loadContext()
   }
 
-  function handleContextKey(key: Key): void {
+  function handleContextKey(key: Key, forceCancel = false): void {
     handleInfoPanelKey(key, {
       count: 2,
       index: () => contextIndex,
@@ -2414,7 +2612,7 @@ function runInteractive(): void {
       refresh: () => {
         void loadContext()
       },
-    })
+    }, forceCancel)
   }
 
   function selectPanelTab(index: number): boolean {
@@ -2460,10 +2658,28 @@ function runInteractive(): void {
     const messages: ViewMessage[] = []
 
     records.forEach((record, index) => {
-      if (record.role === 'assistant' && record.content.length === 0) return
+      if (record.role === 'assistant') {
+        if (record.content.length > 0) {
+          messages.push({
+            id: `history-${index}`,
+            role: 'assistant',
+            text: record.content,
+            done: true,
+          })
+        }
+        if (record.worked !== undefined) {
+          messages.push({
+            id: `worked-${index}`,
+            role: 'worked',
+            text: formatWorked(record.worked),
+            done: true,
+          })
+        }
+        return
+      }
       const base = { id: `history-${index}`, text: record.content, done: true }
       if (record.role === 'tool') {
-        messages.push({ ...base, role: 'tool', title: record.toolName ?? '工具' })
+        messages.push({ ...base, role: 'tool', title: record.toolName ?? copy().common.tool })
         return
       }
       if (record.role === 'system') {
@@ -2478,11 +2694,15 @@ function runInteractive(): void {
 
   function sessionLabel(summary: SessionSummary): string {
     const preview = summary.preview.length > 0 ? `  ${summary.preview}` : ''
-    const storage = summary.storage === undefined ? '' : `[${storageLabel(summary.storage)}] `
-    return `${storage}${summary.id}  ${summary.messages} 条${preview}`
+    const storage =
+      summary.storage === undefined
+        ? ''
+        : `[${storageLabel(summary.storage, copy())}] `
+    return copy().sessions.entry(storage, summary.id, summary.messages, preview)
   }
 
   function sessionsModal(): void {
+    const c = copy().sessions
     const theme = createTheme(colorEnabled(), colors())
     const query = sessionSearch.trim().toLowerCase()
     sessionVisible =
@@ -2502,23 +2722,22 @@ function runInteractive(): void {
     const lines = [
       ...rows.map((row) => row.text),
       theme.faint(
-        sessionSearchActive
-          ? '输入筛选 · ↓ 列表 · Esc 返回'
-          : '↑↓ 选择 · Enter 恢复 · / 搜索 · Esc 关闭',
+        sessionSearchActive ? c.filterHint : c.selectHint,
       ),
     ]
     set({
       type: 'modal',
       modal: {
-        title: '会话',
+        title: c.title,
         lines,
         selectCount: rows.length,
         selectIndices: rows.map((row) => row.index),
         search: sessionSearch,
         searchActive: sessionSearchActive,
-        searchPlaceholder: '搜索会话',
+        searchPlaceholder: c.searchPlaceholder,
         pinned: 2,
         reserve: 1,
+        dismissible: true,
         ensureVisible: sessionIndex,
       },
     })
@@ -2529,7 +2748,7 @@ function runInteractive(): void {
     try {
       const list = (await loop.call('sessions', {})) as SessionSummary[]
       if (!Array.isArray(list) || list.length === 0) {
-        set({ type: 'system', text: '还没有保存的会话' })
+        set({ type: 'system', text: copy().sessions.noSaved })
         return
       }
       sessionChoices = list
@@ -2540,7 +2759,7 @@ function runInteractive(): void {
       settingsOpen = false
       sessionsModal()
     } catch (error) {
-      setError(`读取会话失败：${messageOf(error)}`)
+      setError(copy().sessions.readFailed(messageOf(error)))
     }
   }
 
@@ -2562,7 +2781,10 @@ function runInteractive(): void {
     const when = recap.at > 0 ? new Date(recap.at).toLocaleString() : ''
     set({
       type: 'system',
-      text: when.length > 0 ? `回顾（${when}）：${recap.text}` : `回顾：${recap.text}`,
+      text:
+        when.length > 0
+          ? copy().sessions.recapWithTime(when, recap.text)
+          : copy().sessions.recap(recap.text),
     })
   }
 
@@ -2582,7 +2804,7 @@ function runInteractive(): void {
       const messages = before.messages ?? 0
       if (id.length === 0 || messages <= 0) return
 
-      const text = await generateRecapText()
+      const text = await generateRecapText(tuiConfig.language)
       if (text === null || active !== null) return
 
       const after = (await loop.call('sessionInfo', {})) as {
@@ -2592,9 +2814,9 @@ function runInteractive(): void {
       if ((after.id ?? '') !== id || (after.messages ?? 0) !== messages) return
 
       saveRecap(xationHome(), id, messages, text)
-      set({ type: 'system', text: `回顾：${text}` })
+      set({ type: 'system', text: copy().sessions.recap(text) })
     } catch (error) {
-      setError(`自动回顾失败：${messageOf(error)}`)
+      setError(copy().sessions.autoRecapFailed(messageOf(error)))
     }
   }
 
@@ -2611,27 +2833,25 @@ function runInteractive(): void {
     readonly latest?: boolean
   }): Promise<void> {
     if (active !== null) {
-      set({ type: 'system', text: '正在回答，等这一轮结束再恢复会话' })
+      set({ type: 'system', text: copy().sessions.resumeBlocked })
       return
     }
 
     try {
       const data = (await loop.call('resume', input)) as SessionRecords
+      const contextWindow = await modelContextWindow()
       sessionsOpen = false
       lastAnswer = ''
       set({ type: 'modal', modal: null })
       set({ type: 'history', messages: historyMessages(data.records) })
       set({
         type: 'usage',
-        inputTokens: 0,
-        outputTokens: 0,
-        contextWindow: 0,
-        sessionTokens: 0,
+        ...sessionUsageFromRecords(data.records, contextWindow),
       })
-      set({ type: 'system', text: `已恢复会话 ${data.id}` })
+      set({ type: 'system', text: copy().sessions.resumed(data.id) })
       showStoredRecap(data.id)
     } catch (error) {
-      setError(`恢复失败：${messageOf(error)}`)
+      setError(copy().sessions.resumeFailed(messageOf(error)))
     }
   }
 
@@ -2643,9 +2863,9 @@ function runInteractive(): void {
     void resumeSession({ sessionId: summary.id })
   }
 
-  function handleSessionsKey(key: Key): void {
+  function handleSessionsKey(key: Key, forceCancel = false): void {
     if (sessionSearchActive) {
-      if (key.type === 'escape') {
+      if (cancels(key, forceCancel)) {
         sessionSearchActive = false
       } else if (key.type === 'down' || key.type === 'enter') {
         sessionSearchActive = false
@@ -2662,7 +2882,7 @@ function runInteractive(): void {
       return
     }
 
-    if (key.type === 'escape') {
+    if (cancels(key, forceCancel)) {
       sessionsOpen = false
       set({ type: 'modal', modal: null })
       return
@@ -2688,10 +2908,11 @@ function runInteractive(): void {
   function rewindLabel(record: SessionRecord): string {
     const when = record.at === undefined ? '' : `${new Date(record.at).toLocaleTimeString()}  `
     const preview = record.content.replace(/\s+/g, ' ').trim().slice(0, 80)
-    return `${when}${preview.length > 0 ? preview : '（空消息）'}`
+    return `${when}${preview.length > 0 ? preview : copy().rewind.emptyMessage}`
   }
 
   function rewindModal(): void {
+    const c = copy().rewind
     const theme = createTheme(colorEnabled(), colors())
     const rows = selectRows(
       {
@@ -2703,16 +2924,17 @@ function runInteractive(): void {
     )
     const lines = [
       ...rows.map((row) => row.text),
-      theme.faint('↑↓ 选择 · Enter 继续 · Esc 关闭'),
+      theme.faint(c.selectHint),
     ]
     set({
       type: 'modal',
       modal: {
-        title: '回退到',
+        title: c.title,
         lines,
         selectCount: rewindChoices.length,
         pinned: 1,
         reserve: 1,
+        dismissible: true,
         ensureVisible: rewindIndex,
       },
     })
@@ -2721,7 +2943,7 @@ function runInteractive(): void {
 
   async function openRewind(): Promise<void> {
     if (active !== null) {
-      set({ type: 'system', text: '正在回答，等这一轮结束再回退' })
+      set({ type: 'system', text: copy().rewind.blocked })
       return
     }
 
@@ -2731,7 +2953,7 @@ function runInteractive(): void {
         .map((record, index) => ({ index, record }))
         .filter((entry) => entry.record.role === 'user')
       if (rewindChoices.length === 0) {
-        set({ type: 'system', text: '还没有可回退的用户消息' })
+        set({ type: 'system', text: copy().rewind.noUserMessages })
         return
       }
       rewindIndex = rewindChoices.length - 1
@@ -2742,7 +2964,7 @@ function runInteractive(): void {
       providerOpen = false
       rewindModal()
     } catch (error) {
-      setError(`读取会话失败：${messageOf(error)}`)
+      setError(copy().rewind.readFailed(messageOf(error)))
     }
   }
 
@@ -2757,10 +2979,11 @@ function runInteractive(): void {
   }
 
   function rewindActionModal(): void {
+    const c = copy().rewind
     const theme = createTheme(colorEnabled(), colors())
     const rows = selectRows(
       {
-        options: REWIND_ACTIONS.map((action) => ({ label: action.label })),
+        options: REWIND_MODES.map((mode) => ({ label: c.actions[mode] })),
         index: rewindActionIndex,
         width: Math.max(1, terminal.columns - 3),
       },
@@ -2768,23 +2991,24 @@ function runInteractive(): void {
     )
     const lines = [
       ...rows.map((row) => row.text),
-      theme.faint('↑↓ 选择 · Enter 执行 · Esc 返回'),
+      theme.faint(c.actionHint),
     ]
     set({
       type: 'modal',
       modal: {
-        title: '回退方式',
+        title: c.actionTitle,
         lines,
-        selectCount: REWIND_ACTIONS.length,
+        selectCount: REWIND_MODES.length,
         pinned: 1,
         reserve: 1,
+        dismissible: true,
         ensureVisible: rewindActionIndex,
       },
     })
   }
 
-  function handleRewindKey(key: Key): void {
-    if (key.type === 'escape') {
+  function handleRewindKey(key: Key, forceCancel = false): void {
+    if (cancels(key, forceCancel)) {
       rewindOpen = false
       set({ type: 'modal', modal: null })
       return
@@ -2797,8 +3021,8 @@ function runInteractive(): void {
     if (key.type === 'enter') chooseRewindTarget(rewindIndex)
   }
 
-  function handleRewindActionKey(key: Key): void {
-    if (key.type === 'escape') {
+  function handleRewindActionKey(key: Key, forceCancel = false): void {
+    if (cancels(key, forceCancel)) {
       rewindActionOpen = false
       rewindOpen = true
       rewindModal()
@@ -2808,18 +3032,19 @@ function runInteractive(): void {
       rewindActionIndex = moveSelect(
         rewindActionIndex,
         key.type === 'up' ? -1 : 1,
-        REWIND_ACTIONS.length,
+        REWIND_MODES.length,
       )
       rewindActionModal()
       return
     }
     if (key.type === 'enter') {
-      const action = REWIND_ACTIONS[rewindActionIndex]
-      if (action !== undefined) void executeRewind(action.mode)
+      const mode = REWIND_MODES[rewindActionIndex]
+      if (mode !== undefined) void executeRewind(mode)
     }
   }
 
   async function executeRewind(mode: RewindMode): Promise<void> {
+    const c = copy().rewind
     const target = rewindTarget
     rewindOpen = false
     rewindActionOpen = false
@@ -2835,7 +3060,7 @@ function runInteractive(): void {
     try {
       if (withFiles) {
         if (target.record.at === undefined) {
-          messages.push('文件未回退：这条消息没有时间戳')
+          messages.push(c.noTimestamp)
         } else {
           messages.push(await runTool('rewind', { at: target.record.at }))
         }
@@ -2853,13 +3078,11 @@ function runInteractive(): void {
           id: string
         }
         lastAnswer = ''
+        const contextWindow = await modelContextWindow()
         set({ type: 'history', messages: historyMessages(result.records) })
         set({
           type: 'usage',
-          inputTokens: 0,
-          outputTokens: 0,
-          contextWindow: 0,
-          sessionTokens: 0,
+          ...sessionUsageFromRecords(result.records, contextWindow),
         })
         if (result.editorText.length > 0) {
           editor = {
@@ -2872,18 +3095,19 @@ function runInteractive(): void {
         }
         messages.push(
           result.summarized
-            ? `已回退 ${result.dropped} 条并生成分支摘要（新会话 ${result.id}）`
-            : `已回退 ${result.dropped} 条${summarize ? '，摘要失败' : ''}（新会话 ${result.id}）`,
+            ? c.summarized(result.dropped, result.id)
+            : c.notSummarized(result.dropped, summarize, result.id),
         )
       }
 
       set({ type: 'system', text: messages.join('\n') })
     } catch (error) {
-      setError(`回退失败：${messageOf(error)}`)
+      setError(c.failed(messageOf(error)))
     }
   }
 
   async function doClear(storage?: string): Promise<void> {
+    const c = copy()
     try {
       const result = (await loop.call(
         'clear',
@@ -2904,14 +3128,18 @@ function runInteractive(): void {
       set({ type: 'status', status: { tokens: 0 } })
       set({
         type: 'system',
-        text: `已开始新会话 ${result.id}${storage === undefined ? '' : `（${storageLabel(storage)}）`}`,
+        text: c.storagePanel.started(
+          result.id,
+          storage === undefined ? null : storageLabel(storage, c),
+        ),
       })
     } catch (error) {
-      setError(`新建会话失败：${messageOf(error)}`)
+      setError(c.storagePanel.startFailed(messageOf(error)))
     }
   }
 
   async function doConvert(sessionId: string, storage: string): Promise<void> {
+    const c = copy().storagePanel
     try {
       const result = (await loop.call('convertSession', {
         sessionId,
@@ -2925,11 +3153,16 @@ function runInteractive(): void {
       set({
         type: 'system',
         text: result.converted
-          ? `已把会话 ${sessionId} 从 ${storageLabel(result.from)} 转到 ${storageLabel(result.to)}（${result.records} 条；树转线性只保留当前分支）`
-          : `会话 ${sessionId} 已经使用 ${storageLabel(result.to)}`,
+          ? c.converted(
+              sessionId,
+              storageLabel(result.from, copy()),
+              storageLabel(result.to, copy()),
+              result.records,
+            )
+          : c.alreadyUses(sessionId, storageLabel(result.to, copy())),
       })
     } catch (error) {
-      setError(`转换失败：${messageOf(error)}`)
+      setError(c.convertFailed(messageOf(error)))
     }
   }
 
@@ -2942,10 +3175,11 @@ function runInteractive(): void {
   }
 
   function storageModal(): void {
+    const c = copy().storagePanel
     const theme = createTheme(colorEnabled(), colors())
     const rows = selectRows(
       {
-        options: storageChoices.map((name) => ({ label: storageLabel(name) })),
+        options: storageChoices.map((name) => ({ label: storageLabel(name, copy()) })),
         index: storageIndex,
         width: Math.max(1, terminal.columns - 3),
       },
@@ -2953,16 +3187,17 @@ function runInteractive(): void {
     )
     const lines = [
       ...rows.map((row) => row.text),
-      theme.faint('↑↓ 选择 · Enter 确认 · Esc 取消'),
+      theme.faint(c.hint),
     ]
     set({
       type: 'modal',
       modal: {
-        title: storageAction?.type === 'convert' ? '转换到' : '新会话存储',
+        title: storageAction?.type === 'convert' ? c.convertTo : c.newSessionStorage,
         lines,
         selectCount: storageChoices.length,
         pinned: 1,
         reserve: 1,
+        dismissible: true,
         ensureVisible: storageIndex,
       },
     })
@@ -2979,7 +3214,7 @@ function runInteractive(): void {
       if (available.length === 0) {
         set({
           type: 'system',
-          text: '没有安装会话存储插件；安装 session-jsonl 或 session-tree',
+          text: copy().storagePanel.noStoragePlugins,
         })
         return
       }
@@ -2997,7 +3232,7 @@ function runInteractive(): void {
       providerOpen = false
       storageModal()
     } catch (error) {
-      setError(`读取存储列表失败：${messageOf(error)}`)
+      setError(copy().storagePanel.readFailed(messageOf(error)))
     }
   }
 
@@ -3011,8 +3246,8 @@ function runInteractive(): void {
     void runStorageAction(action, name)
   }
 
-  function handleStorageKey(key: Key): void {
-    if (key.type === 'escape') {
+  function handleStorageKey(key: Key, forceCancel = false): void {
+    if (cancels(key, forceCancel)) {
       storageOpen = false
       storageAction = null
       set({ type: 'modal', modal: null })
@@ -3042,6 +3277,7 @@ function runInteractive(): void {
   }
 
   async function showStorage(): Promise<void> {
+    const c = copy()
     try {
       const info = (await loop.call('sessionBackends', {})) as {
         available?: string[]
@@ -3054,20 +3290,28 @@ function runInteractive(): void {
       if (available.length === 0) {
         set({
           type: 'system',
-          text: '没有安装会话存储插件；安装 session-jsonl 或 session-tree',
+          text: c.storagePanel.noStoragePlugins,
         })
         return
       }
       set({
         type: 'system',
         text: [
-          `可用：${available.map(storageLabel).join('、')}`,
-          `默认：${storageLabel(info.default ?? '')}`,
-          `当前会话：${current.storage === null || current.storage === undefined ? '未知' : storageLabel(current.storage)}`,
+          c.command.storageAvailable(
+            available
+              .map((storage) => storageLabel(storage, c))
+              .join(c.common.listSeparator),
+          ),
+          c.command.storageDefault(storageLabel(info.default ?? '', c)),
+          c.command.storageCurrent(
+            current.storage === null || current.storage === undefined
+              ? c.common.unknown
+              : storageLabel(current.storage, c),
+          ),
         ].join('\n'),
       })
     } catch (error) {
-      setError(`读取存储列表失败：${messageOf(error)}`)
+      setError(c.storagePanel.readFailed(messageOf(error)))
     }
   }
 
@@ -3082,7 +3326,7 @@ function runInteractive(): void {
       sessionId = info.id ?? ''
     }
     if (sessionId.length === 0) {
-      set({ type: 'system', text: '没有可转换的会话' })
+      set({ type: 'system', text: copy().storagePanel.noSessionToConvert })
       return
     }
     if (storage.length === 0) {
@@ -3116,31 +3360,33 @@ function runInteractive(): void {
   }
 
   function modelModal(): void {
+    const c = copy().picker
     const theme = createTheme(colorEnabled(), colors())
     const options = visibleModels().map(name => ({
-      label: name, description: name === modelName ? (english() ? 'Current' : '当前') : '',
+      label: name,
+      description: name === modelName ? c.current : '',
     }))
     if (modelFilter.trim() && !modelChoices.includes(modelFilter.trim())) {
-      options.push({ label: modelFilter.trim(), description: english() ? 'Use model ID' : '使用模型名' })
+      options.push({ label: modelFilter.trim(), description: c.useModelName })
     }
-    options.push({ label: english() ? 'Manage providers' : '管理提供商', description: '/provider' })
+    options.push({ label: c.manageProviders, description: '/provider' })
     const rows = selectRows({ options, index: providerIndex, width: Math.max(1, terminal.columns - 3) }, theme)
-    const hint = english() ? 'Esc Close · Type model ID · Enter Select' : 'Esc 关闭 · 输入模型名 · Enter 选择'
     set({ type: 'modal', modal: {
-      title: english() ? 'Models' : '模型', search: modelFilter, searchActive: true,
-      searchPlaceholder: english() ? 'Search or enter a model ID' : '搜索或输入模型名',
-      lines: [...rows.map(row => row.text), theme.faint(hint)], selectCount: options.length,
-      pinned: 2, reserve: 1, ensureVisible: providerIndex,
+      title: c.modelTitle, search: modelFilter, searchActive: true,
+      searchPlaceholder: c.modelPlaceholder,
+      lines: [...rows.map(row => row.text), theme.faint(c.modelHint)], selectCount: options.length,
+      pinned: 2, reserve: 1, dismissible: true, ensureVisible: providerIndex,
     } })
   }
 
   function providerModal(): void {
     if (choosingModel) return modelModal()
+    const c = copy().picker
     const theme = createTheme(colorEnabled(), colors())
     const rows = selectRows(
       {
         options: providerPresets.map((preset) => ({
-          label: preset.model || (english() ? 'Custom connection' : '自定义连接'),
+          label: preset.model || c.customConnection,
           description: preset.model ? `${preset.label}  ${preset.baseUrl}` : '',
         })),
         index: providerIndex,
@@ -3150,16 +3396,17 @@ function runInteractive(): void {
     )
     const lines = [
       ...rows.map((row) => row.text),
-      theme.faint(english() ? 'Esc Close · Enter Select · ↑↓ Navigate' : '↑↓ 选择 · Enter 选择 · Esc 关闭'),
+      theme.faint(c.selectHint),
     ]
     set({
       type: 'modal',
       modal: {
-        title: english() ? 'Providers' : '提供商',
+        title: c.providerTitle,
         lines,
         selectCount: providerPresets.length,
         pinned: 1,
         reserve: 1,
+        dismissible: true,
         ensureVisible: providerIndex,
       },
     })
@@ -3167,20 +3414,23 @@ function runInteractive(): void {
   }
 
   async function openProviderPicker(): Promise<void> {
+    const c = copy()
     pickerScroll = state.scroll
     choosingModel = false
     try {
-      const presets = (await setup.call('presets', {})) as Preset[]
+      const presets = (await setup.call('presets', {
+        language: tuiConfig.language,
+      })) as Preset[]
       providerPresets =
         Array.isArray(presets) && presets.length > 0
           ? presets
-          : [{ id: 'custom', label: '自定义', baseUrl: '', model: '' }]
+          : [{ id: 'custom', label: c.setup.custom, baseUrl: '', model: '' }]
       providerIndex = Math.max(0, providerPresets.findIndex(item => item.model === modelName))
       settingsOpen = false
       sessionsOpen = false
       providerModal()
     } catch (error) {
-      setError(`读取提供商失败：${messageOf(error)}`)
+      setError(copy().view.readProvidersFailed(messageOf(error)))
     }
   }
 
@@ -3196,10 +3446,10 @@ function runInteractive(): void {
       set({ type: 'effort', effort })
       set({
         type: 'system',
-        text: `已选择提供商 ${preset.label}；/connect 设置密钥`,
+        text: copy().picker.providerSelected(preset.label),
       })
     } catch (error) {
-      setError(`保存提供商失败：${messageOf(error)}`)
+      setError(copy().picker.saveProviderFailed(messageOf(error)))
     }
   }
 
@@ -3207,18 +3457,19 @@ function runInteractive(): void {
     readonly baseUrl?: string
     readonly model?: string
   }): Promise<void> {
+    const c = copy().picker
     const stored = (await settings.call('all', {})) as Record<string, string>
     const baseUrl = await promptText(
-      'API 地址',
+      c.apiAddress,
       initial?.baseUrl ?? stored['model.baseUrl'] ?? '',
     )
     if (baseUrl === null) return
 
-    const apiKey = await promptText('API 密钥', stored['model.apiKey'] ?? '', true)
+    const apiKey = await promptText(c.apiKey, stored['model.apiKey'] ?? '', true)
     if (apiKey === null) return
 
     const modelValue = await promptText(
-      '模型名',
+      c.modelName,
       initial?.model ?? stored['model.model'] ?? '',
     )
     if (modelValue === null) return
@@ -3232,13 +3483,13 @@ function runInteractive(): void {
       set({ type: 'status', status: { model: modelName } })
       await refreshEffortLevels()
       set({ type: 'effort', effort })
-      await testConnection(model)
+      await testConnection(model, 15_000, tuiConfig.language)
       await settings.call('set', { key: 'model.verified', value: 'true' })
       prices = pricesFrom(process.env, (await settings.call('all', {})) as Record<string, string>)
-      set({ type: 'system', text: '连接成功，模型配置已保存' })
+      set({ type: 'system', text: c.connected })
     } catch (error) {
       await settings.call('set', { key: 'model.verified', value: 'false' }).catch(() => undefined)
-      setError(`连接失败：${messageOf(error)}`)
+      setError(c.connectionFailed(messageOf(error)))
     }
   }
 
@@ -3262,8 +3513,8 @@ function runInteractive(): void {
     void applyProvider(preset)
   }
 
-  function handleProviderKey(key: Key): void {
-    if (key.type === 'escape') {
+  function handleProviderKey(key: Key, forceCancel = false): void {
+    if (cancels(key, forceCancel)) {
       closePicker()
       return
     }
@@ -3285,7 +3536,7 @@ function runInteractive(): void {
     try {
       applyTuiConfig(patch)
     } catch (error) {
-      setError(`保存失败：${messageOf(error)}`)
+      setError(copy().autocompact.saveFailed(messageOf(error)))
     }
   }
 
@@ -3294,7 +3545,7 @@ function runInteractive(): void {
       await settings.call('set', { key, value })
       settingsValues[key] = value
     } catch (error) {
-      setError(`保存设置失败：${messageOf(error)}`)
+      setError(copy().autocompact.saveFailed(messageOf(error)))
     }
   }
 
@@ -3363,8 +3614,14 @@ function runInteractive(): void {
     settingsModal()
   }
 
-  function handleSettingsKey(key: Key): void {
+  function handleSettingsKey(key: Key, forceCancel = false): void {
     if (settingsEdit !== null) {
+      if (cancels(key, forceCancel)) {
+        settingsEdit = null
+        settingsModal()
+        return
+      }
+      if (key.type === 'escape' || key.type === 'ctrl-c') return
       const edit = settingsEdit
       const result = inlineInputKey(edit.input, key)
       if (result.cancel === true) {
@@ -3384,13 +3641,13 @@ function runInteractive(): void {
       return
     }
 
-    if (key.type === 'escape' && settingsFocus !== 'search') {
+    if (cancels(key, forceCancel) && settingsFocus !== 'search') {
       closeSettings()
       return
     }
 
     if (settingsFocus === 'search') {
-      if (key.type === 'escape') {
+      if (cancels(key, forceCancel)) {
         settingsFocus = settingsFocusBeforeSearch
       } else if (key.type === 'up') {
         settingsFocus = 'tabs'
@@ -3505,7 +3762,9 @@ function runInteractive(): void {
     const permission = target === 'mode'
     const current = permission ? mode : effort ?? 'off'
     const values = permission ? modes : ['off', ...effortLevels]
-    const label = permission ? (english() ? 'Permissions' : '权限模式') : (english() ? 'Reasoning' : '思考强度')
+    const label = permission
+      ? copy().picker.permissions
+      : copy().picker.reasoning
     const options = [current, ...values.filter(value => value !== current)]
     try {
       const choice = await chooseOption(`${label} · ${current}`, options, '')
@@ -3513,7 +3772,9 @@ function runInteractive(): void {
       if (permission) await applyMode(choice)
       else if (choice === 'off' || isEffortLevel(choice)) await saveEffort(choice === 'off' ? null : choice, false)
     } catch (error) {
-      setError(`${label}: ${messageOf(error)} · /${target}`)
+      setError(
+        `${label}${copy().common.labelSeparator}${messageOf(error)} · /${target}`,
+      )
     }
   }
 
@@ -3542,10 +3803,13 @@ function runInteractive(): void {
       effort = value
       set({ type: 'effort', effort })
       if (announce) {
-        set({ type: 'system', text: value === null ? 'effort 已关闭' : `effort 已设为 ${value}` })
+        set({
+          type: 'system',
+          text: value === null ? copy().view.effortOff : copy().view.effortSet(value),
+        })
       }
     } catch (error) {
-      setError(`保存失败：${messageOf(error)}`)
+      setError(copy().autocompact.saveFailed(messageOf(error)))
     }
   }
 
@@ -3585,28 +3849,32 @@ function runInteractive(): void {
     const rawPercent = Number(stored['autocompact.percent'] ?? '80')
     const rawTokens = Number(stored['autocompact.tokens'] ?? '100000')
     const mode = stored['autocompact.mode']
-    const report = buildContextReport({
-      pct: state.contextPct,
-      window,
-      sessionInput,
-      sessionOutput,
-      estimates: counts,
-      autocompact: {
-        mode: mode === 'tokens' ? 'tokens' : mode === 'off' ? 'off' : 'percent',
-        percent: Number.isFinite(rawPercent) ? rawPercent : 80,
-        tokens: Number.isFinite(rawTokens) ? rawTokens : 100000,
+    const report = buildContextReport(
+      {
+        pct: state.contextPct,
+        window,
+        sessionInput,
+        sessionOutput,
+        estimates: counts,
+        autocompact: {
+          mode: mode === 'tokens' ? 'tokens' : mode === 'off' ? 'off' : 'percent',
+          percent: Number.isFinite(rawPercent) ? rawPercent : 80,
+          tokens: Number.isFinite(rawTokens) ? rawTokens : 100000,
+        },
       },
-    })
+      tuiConfig.language,
+    )
 
     return settingsWarning
       ? {
-          occupancy: [...report.occupancy, '读取自动压缩设置失败，按默认值显示'],
+          occupancy: [...report.occupancy, copy().autocompact.settingsReadFailed],
           details: report.details,
         }
       : report
   }
 
   async function handleAutocompact(arg: string): Promise<void> {
+    const c = copy().autocompact
     const stored = (await settings.call('all', {})) as Record<string, string>
     const window = await modelContextWindow()
 
@@ -3618,16 +3886,16 @@ function runInteractive(): void {
           type: 'system',
           text:
             window > 0
-              ? `自动压缩：上下文 ${percent}%（窗口 ${window}，约 ${Math.floor((window * percent) / 100)} token；优先真实用量，缺失时按消息估算）`
-              : `自动压缩：上下文 ${percent}%，但当前模型没有报告窗口，百分比不会生效；/autocompact <token> 或 /doctor`,
+              ? c.context(percent, window)
+              : c.noWindow(percent),
         })
       } else if (mode === 'tokens') {
         set({
           type: 'system',
-          text: `自动压缩：${stored['autocompact.tokens'] ?? '100000'} token（优先真实用量，缺失时按消息估算）`,
+          text: c.tokens(stored['autocompact.tokens'] ?? '100000'),
         })
       } else {
-        set({ type: 'system', text: '自动压缩：关闭' })
+        set({ type: 'system', text: c.off })
       }
       return
     }
@@ -3636,7 +3904,7 @@ function runInteractive(): void {
     if (normalized === 'off') {
       await settings.call('set', { key: 'autocompact.mode', value: 'off' })
       set({ type: 'context.threshold', compactionPct: null })
-      set({ type: 'system', text: '自动压缩已关闭' })
+      set({ type: 'system', text: c.disabled })
       return
     }
 
@@ -3645,20 +3913,20 @@ function runInteractive(): void {
     if (percentMatch !== null) {
       const percent = Number(percentMatch[1])
       if (!Number.isFinite(percent) || percent <= 0 || percent >= 100) {
-        setError('百分比要在 1 到 99 之间')
+        setError(c.percentRange)
         return
       }
       if (window <= 0) {
         set({
           type: 'system',
-          text: '当前模型没有报告上下文窗口，百分比阈值不会生效；/autocompact <token>，或换一个报告窗口的模型插件',
+          text: c.noPercentWindow,
         })
         return
       }
       await settings.call('set', { key: 'autocompact.mode', value: 'percent' })
       await settings.call('set', { key: 'autocompact.percent', value: String(percent) })
       set({ type: 'context.threshold', compactionPct: percent })
-      set({ type: 'system', text: `自动压缩已设为上下文 ${percent}%` })
+      set({ type: 'system', text: c.percentSet(percent) })
       return
     }
 
@@ -3666,7 +3934,7 @@ function runInteractive(): void {
     if (tokenMatch !== null) {
       const tokens = Number(tokenMatch[1])
       if (!Number.isFinite(tokens) || tokens <= 0) {
-        setError('token 数要大于 0')
+        setError(c.tokenPositive)
         return
       }
       await settings.call('set', { key: 'autocompact.mode', value: 'tokens' })
@@ -3675,18 +3943,19 @@ function runInteractive(): void {
         type: 'context.threshold',
         compactionPct: window > 0 ? (tokens / window) * 100 : null,
       })
-      set({ type: 'system', text: `自动压缩已设为 ${tokens} token` })
+      set({ type: 'system', text: c.tokenSet(tokens) })
       return
     }
 
     set({
       type: 'system',
-      text: '用法：/autocompact off | 80% | 120000（也可写 percent 80 / tokens 120000）',
+      text: c.usage,
     })
   }
 
 
   async function doctorReport(): Promise<string[]> {
+    const c = copy().doctor
     const lines: string[] = []
     const stored = (await settings.call('all', {})) as Record<string, string>
 
@@ -3695,43 +3964,51 @@ function runInteractive(): void {
       const failed = plugins.filter((plugin) => plugin.state !== 'active')
       lines.push(
         failed.length === 0
-          ? `✓ 插件：${plugins.length} 个 active`
-          : `✗ 插件：${failed.map((plugin) => `${plugin.name} ${plugin.state}`).join('、')}`,
+          ? c.pluginsActive(plugins.length)
+          : c.pluginsFailed(
+              failed
+                .map((plugin) => `${plugin.name} ${plugin.state}`)
+                .join(copy().common.listSeparator),
+            ),
       )
     } catch (error) {
-      lines.push(`✗ 插件状态读不到：${messageOf(error)}`)
+      lines.push(c.pluginsUnavailable(messageOf(error)))
     }
 
     const baseUrl = process.env['XATION_BASE_URL'] ?? stored['model.baseUrl'] ?? ''
     const modelName = process.env['XATION_MODEL'] ?? stored['model.model'] ?? ''
     const apiKey = process.env['XATION_API_KEY'] ?? stored['model.apiKey'] ?? ''
     if (baseUrl.length > 0 && modelName.length > 0 && apiKey.length > 0) {
-      lines.push(`✓ 模型：${modelName} @ ${baseUrl}`)
+      lines.push(c.modelConfigured(modelName, baseUrl))
     } else {
-      lines.push('✗ 模型未配置完整；/provider 或 /connect')
+      lines.push(c.modelIncomplete)
     }
     lines.push(
       stored['model.verified'] === 'true'
-        ? '✓ 模型连接已验证'
-        : '· 模型连接尚未验证；/connect',
+        ? c.modelVerified
+        : c.modelUnverified,
     )
 
     lines.push(
       isTrusted(process.cwd())
-        ? '✓ 当前目录已信任'
-        : '✗ 当前目录未信任；重启并确认信任',
+        ? c.directoryTrusted
+        : c.directoryUntrusted,
     )
 
     const home = xationHome()
     const hooks = [path.join(home, 'hooks.json'), path.join(process.cwd(), '.xation', 'hooks.json')]
     lines.push(
-      hooks.some((file) => fs.existsSync(file)) ? '✓ hooks 配置存在' : '· 没有 hooks 配置',
+      hooks.some((file) => fs.existsSync(file)) ? c.hooksPresent : c.hooksMissing,
     )
     const mcp = path.join(home, 'mcp.json')
-    lines.push(fs.existsSync(mcp) ? '✓ MCP 配置存在' : '· 没有 MCP 配置')
+    lines.push(fs.existsSync(mcp) ? c.mcpPresent : c.mcpMissing)
 
     const sessions = process.env['XATION_SESSION_DIR'] ?? path.join(home, 'sessions')
-    lines.push(fs.existsSync(sessions) ? `✓ 会话目录：${sessions}` : `· 会话目录尚未创建：${sessions}`)
+    lines.push(
+      fs.existsSync(sessions)
+        ? c.sessionDirectory(sessions)
+        : c.sessionDirectoryMissing(sessions),
+    )
 
     const recapProvider = stored['recap.provider'] ?? 'current'
     if (recapProvider === 'endpoint') {
@@ -3739,30 +4016,30 @@ function runInteractive(): void {
       const recapModel = stored['recap.model'] ?? ''
       lines.push(
         recapBase.length > 0 && recapModel.length > 0
-          ? `✓ 回顾模型：${recapModel} @ ${recapBase}`
-          : '✗ 回顾模型：endpoint 未配置完整；/settings',
+          ? c.recapEndpoint(recapModel, recapBase)
+          : c.recapIncomplete,
       )
     } else {
-      lines.push('✓ 回顾模型：当前模型')
+      lines.push(c.recapCurrent)
     }
 
     const autoMode = stored['autocompact.mode'] ?? 'percent'
     if (autoMode === 'off') {
-      lines.push('· 自动压缩：关闭')
+      lines.push(c.autoOff)
     } else if (autoMode === 'tokens') {
-      lines.push(`✓ 自动压缩：${stored['autocompact.tokens'] ?? '100000'} token`)
+      lines.push(c.autoTokens(stored['autocompact.tokens'] ?? '100000'))
     } else {
       const window = await modelContextWindow()
       const percent = stored['autocompact.percent'] ?? '80'
       lines.push(
         window > 0
-          ? `✓ 自动压缩：上下文 ${percent}%（窗口 ${window}）`
-          : `✗ 自动压缩：百分比模式，但当前模型没有报告窗口；/autocompact <token>`,
+          ? c.autoContext(percent, window)
+          : c.autoNoWindow(percent),
       )
     }
 
     const runtime = process.execPath
-    lines.push(fs.existsSync(runtime) ? `✓ 运行时：${runtime}` : `✗ 运行时不存在：${runtime}`)
+    lines.push(fs.existsSync(runtime) ? c.runtimePresent(runtime) : c.runtimeMissing(runtime))
     const theme = createTheme(colorEnabled(), colors())
     return lines.map((line) => paintInfoLine(line, theme))
   }
@@ -3784,7 +4061,7 @@ function runInteractive(): void {
       const current = state.mode === 'fullscreen' ? 'fullscreen' : 'classic'
 
       if (arg.length === 0) {
-        set({ type: 'system', text: `当前视图：${current}。用 /tui fullscreen 或 /tui classic 切换` })
+        set({ type: 'system', text: copy().view.current(current) })
         return
       }
 
@@ -3804,7 +4081,7 @@ function runInteractive(): void {
         return
       }
 
-      setError(`未知视图：${arg}；/tui fullscreen 或 /tui classic`)
+      setError(copy().view.unknown(arg))
       return
     }
 
@@ -3834,7 +4111,10 @@ function runInteractive(): void {
     if (text === '/init') {
       set({
         type: 'system',
-        text: initProjectMemory(process.env['XATION_WORKSPACE'] ?? process.cwd()),
+        text: initProjectMemory(
+          process.env['XATION_WORKSPACE'] ?? process.cwd(),
+          tuiConfig.language,
+        ),
       })
       return
     }
@@ -3854,11 +4134,13 @@ function runInteractive(): void {
       if (target.length === 0) {
         set({
           type: 'system',
-          text: `当前工作区：${process.env['XATION_WORKSPACE'] ?? process.cwd()}`,
+          text: copy().view.currentWorkspace(
+            process.env['XATION_WORKSPACE'] ?? process.cwd(),
+          ),
         })
         return
       }
-      const result = await switchWorkspace(target)
+      const result = await switchWorkspace(target, tuiConfig.language)
       set({ type: 'system', text: result.message })
       if (result.ok && result.workspace !== undefined) {
         set({ type: 'cwd', text: result.workspace })
@@ -3878,7 +4160,7 @@ function runInteractive(): void {
 
     if (text === '/clear' || text.startsWith('/clear ')) {
       if (active !== null) {
-        set({ type: 'system', text: '正在回答，等这一轮结束再开新会话' })
+        set({ type: 'system', text: copy().view.busySession })
         return
       }
       const explicit = text.slice('/clear'.length).trim()
@@ -3889,7 +4171,7 @@ function runInteractive(): void {
 
     if (text === '/compact') {
       if (active !== null) {
-        set({ type: 'system', text: '正在回答，等这一轮结束再压缩' })
+        set({ type: 'system', text: copy().view.busyCompact })
         return
       }
       const result = (await loop.call('compact', {})) as {
@@ -3910,23 +4192,23 @@ function runInteractive(): void {
         type: 'system',
         text:
           result.dropped === 0
-            ? '没有需要压缩的内容'
+            ? copy().command.compactNothing
             : result.summarized
-              ? `已把 ${result.dropped} 条较早消息压缩成摘要，当前 ${result.messages} 条`
-              : `摘要失败，已丢弃 ${result.dropped} 条较早消息，当前 ${result.messages} 条`,
+              ? copy().command.compactSummarized(result.dropped, result.messages)
+              : copy().command.compactDropped(result.dropped, result.messages),
       })
       return
     }
 
     if (text === '/recap') {
       if (active !== null) {
-        set({ type: 'system', text: '正在回答，等这一轮结束再回顾' })
+        set({ type: 'system', text: copy().view.busyRecap })
         return
       }
       try {
-        const recap = await generateRecapText()
+        const recap = await generateRecapText(tuiConfig.language)
         if (recap === null) {
-          set({ type: 'system', text: '还没有可回顾的内容' })
+          set({ type: 'system', text: copy().view.noRecap })
           return
         }
         const info = (await loop.call('sessionInfo', {})) as {
@@ -3936,9 +4218,9 @@ function runInteractive(): void {
         if ((info.id ?? '').length > 0) {
           saveRecap(xationHome(), info.id ?? '', info.messages ?? 0, recap)
         }
-        set({ type: 'system', text: `回顾：${recap}` })
+        set({ type: 'system', text: copy().view.recap(recap) })
       } catch (error) {
-        setError(`回顾失败：${messageOf(error)}`)
+        setError(copy().view.recapFailed(messageOf(error)))
       }
       return
     }
@@ -3962,12 +4244,14 @@ function runInteractive(): void {
     if (text.startsWith('/provider ')) {
       const arg = text.slice('/provider'.length).trim()
       try {
-        const presets = (await setup.call('presets', {})) as Preset[]
+        const presets = (await setup.call('presets', {
+          language: tuiConfig.language,
+        })) as Preset[]
         const preset = (Array.isArray(presets) ? presets : []).find(
           (entry) => entry.id === arg || entry.label === arg,
         )
         if (preset === undefined) {
-          setError(`没有这个提供商：${arg}；/provider 查看列表`)
+          setError(copy().view.providerUnknown(arg))
           return
         }
         if (preset.id === 'custom' || preset.baseUrl.length === 0) {
@@ -3976,7 +4260,7 @@ function runInteractive(): void {
         }
         await applyProvider(preset)
       } catch (error) {
-        setError(`读取提供商失败：${messageOf(error)}`)
+        setError(copy().view.readProvidersFailed(messageOf(error)))
       }
       return
     }
@@ -4009,7 +4293,7 @@ function runInteractive(): void {
     if (text.startsWith('/model ')) {
       const name = text.slice('/model'.length).trim()
       if (process.env['XATION_MODEL']) {
-        setError(english() ? 'Model pinned by XATION_MODEL. Unset it before switching.' : '环境变量 XATION_MODEL 已固定模型，取消后再切换。')
+        setError(copy().view.modelPinned)
         return
       }
       if (name.length === 0) return
@@ -4020,15 +4304,15 @@ function runInteractive(): void {
         set({ type: 'status', status: { model: modelName } })
         await refreshEffortLevels()
         set({ type: 'effort', effort })
-        set({ type: 'system', text: `模型已设为 ${name}` })
+        set({ type: 'system', text: copy().view.modelSet(name) })
       } catch (error) {
-        setError(`切换模型失败：${messageOf(error)}`)
+        setError(copy().view.modelSwitchFailed(messageOf(error)))
       }
       return
     }
 
     if (text === '/mode') {
-      const choice = await chooseOption(`当前模式：${mode}。选择权限模式`, modes, text)
+      const choice = await chooseOption(copy().view.currentMode(mode), modes, text)
       if (choice === null) return
       try {
         await applyMode(choice)
@@ -4041,8 +4325,9 @@ function runInteractive(): void {
     if (text === '/effort' || text.startsWith('/effort ')) {
       const arg = text.slice('/effort'.length).trim()
       if (arg.length === 0) {
+        const effortOptions = effortLevels.join(' / ') || copy().view.noEffortOptions
         const choice = await chooseOption(
-          `当前 effort：${effort ?? 'off'}。当前模型支持：${effortLevels.join(' / ') || '无'}`,
+          copy().view.currentEffort(effort ?? 'off', effortOptions),
           ['off', ...effortLevels],
           text,
         )
@@ -4055,13 +4340,14 @@ function runInteractive(): void {
         return
       }
       if (!isEffortLevel(arg)) {
-        setError(`未知 effort：${arg}；/effort off|${EFFORT_LEVELS.join('|')}`)
+        setError(copy().view.effortUnknown(arg, EFFORT_LEVELS.join('|')))
         return
       }
       if (!effortLevels.includes(arg)) {
+        const effortOptions = effortLevels.join(' / ') || copy().view.noEffortOptions
         set({
           type: 'system',
-          text: `当前模型不支持 ${arg}。可选：off / ${effortLevels.join(' / ') || '无'}`,
+          text: copy().view.effortUnsupported(arg, effortOptions),
         })
         return
       }
@@ -4076,7 +4362,7 @@ function runInteractive(): void {
 
     if (text.startsWith('/')) {
       try {
-        const output = await executeCommand(text, askApproval, confirmDanger)
+        const output = await executeCommand(text, askApproval, confirmDanger, copy())
         if (output === null) {
           appendHistory(text)
           void runTurn(text)
@@ -4085,13 +4371,13 @@ function runInteractive(): void {
         if (output.length > 0) set({ type: 'system', text: output })
         set({ type: 'status', status: { mode } })
       } catch (error) {
-        setError(`出错了：${messageOf(error)}`)
+        setError(copy().view.failed(messageOf(error)))
       }
       return
     }
 
     if (active !== null) {
-      set({ type: 'system', text: '正在回答，等这一轮结束' })
+      set({ type: 'system', text: copy().view.busy })
       return
     }
 
@@ -4111,7 +4397,9 @@ function runInteractive(): void {
 
   function currentSuggestions() {
     const limit = Math.max(0, (process.stdout.rows ?? 24) - 9)
-    return limit > 0 ? commandSuggestions(state.input) : []
+    return limit > 0
+      ? commandSuggestions(state.input, Number.POSITIVE_INFINITY, tuiConfig.language)
+      : []
   }
 
   function chooseSuggestion(index: number): void {
@@ -4142,8 +4430,8 @@ function runInteractive(): void {
     }
 
     if (hit.area === 'modal' && rewindActionOpen) {
-      const action = REWIND_ACTIONS[hit.index]
-      if (action !== undefined) void executeRewind(action.mode)
+      const mode = REWIND_MODES[hit.index]
+      if (mode !== undefined) void executeRewind(mode)
       return
     }
 
@@ -4228,7 +4516,14 @@ function runInteractive(): void {
       local(value)
       return
     }
-    if (data !== null) void loop.call('answer', { id: data.id, value })
+    if (data !== null) {
+      const optionIndex = data.options.indexOf(value)
+      const canonical =
+        data.values !== undefined && optionIndex >= 0
+          ? data.values[optionIndex] ?? value
+          : value
+      void loop.call('answer', { id: data.id, value: canonical })
+    }
   }
 
   function cancelAsk(): void {
@@ -4240,13 +4535,14 @@ function runInteractive(): void {
       local(null)
       return
     }
-    if (data !== null) void loop.call('answer', { id: data.id, value: '（已取消）' })
+    if (data !== null) void loop.call('answer', { id: data.id, value: copy().ask.cancelled })
   }
 
   function openAsk(ask: {
     readonly id: string
     readonly question: string
     readonly options: readonly string[]
+    readonly values?: readonly string[]
     readonly allowInput: boolean
     readonly secret?: boolean
     readonly initial?: string
@@ -4257,6 +4553,7 @@ function runInteractive(): void {
       id: ask.id,
       question: ask.question,
       options: ask.options,
+      ...(ask.values === undefined ? {} : { values: ask.values }),
       allowInput: ask.allowInput,
       secret: ask.secret === true,
       keepInput: ask.keepInput === true,
@@ -4265,6 +4562,17 @@ function runInteractive(): void {
     askEditor = createInlineInput(initial, initial.length, ask.secret === true)
     askIndex = 0
     syncAsk()
+  }
+
+  function openApproval(request: ApprovalRequest): void {
+    const prompt = approvalPrompt(request, tuiConfig.language)
+    openAsk({
+      id: request.id,
+      question: prompt.question,
+      options: prompt.options,
+      values: prompt.values,
+      allowInput: false,
+    })
   }
 
   function promptText(question: string, initial = '', secret = false): Promise<string | null> {
@@ -4316,25 +4624,21 @@ function runInteractive(): void {
     syncAsk()
   }
 
-  function handleAskKey(key: Key): void {
+  function handleAskKey(key: Key, forceCancel = false): void {
     if (askData === null) return
 
-    if (key.type === 'ctrl-c') {
+    if (cancels(key, forceCancel)) {
       const agentAsk = localAskResolve === null
       cancelAsk()
       if (agentAsk) active?.abort()
       return
     }
+    if (key.type === 'escape' || key.type === 'ctrl-c') return
 
     const total = askData.options.length + (askData.allowInput ? 1 : 0)
     if (key.type === 'up' || key.type === 'down') {
       askIndex = moveSelect(askIndex, key.type === 'up' ? -1 : 1, total)
       syncAsk()
-      return
-    }
-
-    if (key.type === 'escape') {
-      cancelAsk()
       return
     }
 
@@ -4375,7 +4679,7 @@ function runInteractive(): void {
     const remaining = Math.max(0, 3 - dangerApproval.presses)
     const lines = [
       ...dangerApproval.lines,
-      `再按 ${remaining} 次 Enter 确认 ${dangerApproval.action} · Esc 取消`,
+      copy().common.dangerConfirm(remaining, dangerApproval.action),
     ]
     set({
       type: 'modal',
@@ -4386,6 +4690,7 @@ function runInteractive(): void {
         dangerLines: [index],
         pinned: 1,
         reserve: 1,
+        dismissible: true,
       },
     })
   }
@@ -4414,11 +4719,6 @@ function runInteractive(): void {
     if (state.setup !== null && state.setup.phase === 'credentials') return true
     if (askData !== null && askData.allowInput && askIndex === askData.options.length) return true
     return false
-  }
-
-  function hoverCard(id: string): void {
-    const index = state.messages.findIndex((message) => message.id === id)
-    if (index >= 0 && state.focusCard !== index) set({ type: 'focus.card', index })
   }
 
   function hoverList(hit: ListHit): void {
@@ -4471,7 +4771,7 @@ function runInteractive(): void {
       return
     }
     if (rewindActionOpen) {
-      if (hit.index < REWIND_ACTIONS.length && rewindActionIndex !== hit.index) {
+      if (hit.index < REWIND_MODES.length && rewindActionIndex !== hit.index) {
         rewindActionIndex = hit.index
         rewindActionModal()
       }
@@ -4500,24 +4800,137 @@ function runInteractive(): void {
     }
   }
 
-  function handleKey(key: Key): void {
-    if (key.type === 'ctrl-d') shutdown()
+  function listHitActionable(hit: ListHit): boolean {
+    if (hit.index < 0) return false
+    if (hit.area === 'suggestion') return hit.index < currentSuggestions().length
+    if (hit.area === 'ask') return askData !== null
+    if (hit.area === 'setup') {
+      const phase = state.setup?.phase
+      return phase === 'trust' || phase === 'provider' || phase === 'failed'
+    }
+    if (hit.area !== 'modal') return false
+    if (storageOpen || rewindOpen || rewindActionOpen || providerOpen) return true
+    if (sessionsOpen) return hit.index < sessionVisible.length
+    if (statusOpen) return hit.index < 3
+    if (settingsOpen) return hit.index < settingsVisibleItems().length
+    return false
+  }
 
-    if (key.type === 'mouse' && key.button !== 0) return
-    if (key.type === 'move') {
+  function panelTabsActionable(): boolean {
+    return statusOpen || pluginsOpen || mcpOpen || contextOpen || settingsOpen
+  }
+
+  function hoverPointer(x: number, y: number): void {
+    if (dangerApproval !== null) {
+      if (renderer.hitAction(x, y)) renderer.hover(x, y)
+      else renderer.clearHover()
+      return
+    }
+    if (askData !== null) {
+      if (renderer.hitAction(x, y)) {
+        renderer.hover(x, y)
+        return
+      }
       if (inputFocused()) {
         renderer.clearHover()
         return
       }
-      const listHit = renderer.hitList(key.x, key.y)
-      if (listHit !== null) hoverList(listHit)
-      renderer.hover(key.x, key.y)
+      const hit = renderer.hitList(x, y)
+      if (hit === null || hit.area !== 'ask') {
+        renderer.clearHover()
+        return
+      }
+      hoverList(hit)
+      renderer.hover(x, y)
       return
     }
-    if (key.type !== 'mouse') renderer.clearHover()
+    if (inputFocused()) {
+      if (renderer.hitAction(x, y)) renderer.hover(x, y)
+      else renderer.clearHover()
+      return
+    }
+
+    if (usage.active) {
+      const cell = renderer.hitCell(x, y)
+      usage.hover(cell)
+      if (cell !== null) {
+        renderer.hover(x, y)
+        return
+      }
+    }
+
+    const listHit = renderer.hitList(x, y)
+    if (listHit !== null) {
+      if (!listHitActionable(listHit)) {
+        renderer.clearHover()
+        return
+      }
+      hoverList(listHit)
+    } else if (renderer.hitTab(x, y) !== null && !panelTabsActionable()) {
+      renderer.clearHover()
+      return
+    }
+    renderer.hover(x, y)
+  }
+
+  function handleKey(key: Key, forceCancel = false): void {
+    const binding = forceCancel
+      ? ({ type: 'action', action: 'cancel' } as const)
+      : resolveKeybinding(tuiConfig.bindings, key)
+    const action = binding?.type === 'action' ? binding.action : null
+    const cancel = action === 'cancel'
+
+    if (action === 'none') return
+    if (action === 'quit') {
+      shutdown()
+      return
+    }
+    if (action === 'interrupt') {
+      active?.abort()
+      return
+    }
+    if (action === 'redraw') {
+      renderer.redraw()
+      return
+    }
+
+    if (key.type === 'drag') {
+      if (scrollbarDrag === null) return
+      const scroll = renderer.dragScrollbar(scrollbarDrag.target, key.y, scrollbarDrag.grabOffset)
+      if (scroll !== null) scrollTo(scroll)
+      return
+    }
+
+    if (key.type === 'release') {
+      if (scrollbarDrag !== null) {
+        scrollbarDrag = null
+        hoverPointer(key.x, key.y)
+      }
+      return
+    }
+
+    if (key.type !== 'mouse' && key.type !== 'move') {
+      scrollbarDrag = null
+      renderer.clearHover()
+    }
+
+    if (key.type === 'mouse') {
+      if (key.button !== 0) return
+      scrollbarDrag = null
+      renderer.clearHover()
+    }
+
+    if (key.type === 'move') {
+      hoverPointer(key.x, key.y)
+      return
+    }
 
     if (dangerApproval !== null) {
-      if (key.type === 'escape') {
+      if (key.type === 'mouse') {
+        if (renderer.hitAction(key.x, key.y)) finishDanger(false)
+        return
+      }
+      if (cancel) {
         finishDanger(false)
         return
       }
@@ -4531,15 +4944,29 @@ function runInteractive(): void {
 
     if (askData !== null) {
       if (key.type === 'mouse') {
+        if (renderer.hitAction(key.x, key.y)) {
+          handleAskKey({ type: 'escape' }, true)
+          return
+        }
         const hit = renderer.hitList(key.x, key.y)
         if (hit !== null && hit.area === 'ask') handleAskHit(hit.index)
         return
       }
-      handleAskKey(key)
+      handleAskKey(key, forceCancel)
       return
     }
 
     if (key.type === 'mouse') {
+      const scrollbar = inputFocused() ? null : renderer.hitScrollbar(key.x, key.y)
+      if (scrollbar !== null) {
+        renderer.hover(key.x, key.y)
+        if (scrollbar.kind === 'thumb') {
+          scrollbarDrag = { target: scrollbar.target, grabOffset: scrollbar.grabOffset }
+        } else {
+          scrollTo(scrollbar.scroll)
+        }
+        return
+      }
       const tab = renderer.hitTab(key.x, key.y)
       if (tab !== null && selectPanelTab(tab)) return
       if (renderer.hitSearch(key.x, key.y)) {
@@ -4565,22 +4992,28 @@ function runInteractive(): void {
           return
         }
       }
+      if (renderer.hitAction(key.x, key.y)) {
+        handleKey({ type: 'escape' }, true)
+        return
+      }
       if (usage.active && usage.click(renderer.hitCell(key.x, key.y))) return
       const listHit = renderer.hitList(key.x, key.y)
       if (listHit !== null) {
         handleListClick(listHit)
         return
       }
-      if (state.modal !== null || state.setup !== null || state.transcript) return
       const link = renderer.hitLink(key.x, key.y)
       if (link !== null) {
         openExternal(link)
         return
       }
+      if (state.modal !== null || state.setup !== null || state.transcript) return
       const card = renderer.hitCard(key.x, key.y)
       if (card !== null) {
-        hoverCard(card)
+        // 鼠标只使用悬停态；点击不改键盘焦点，避免收起后残留选中高亮。
+        if (state.focusCard >= 0) set({ type: 'focus.card', index: -1 })
         set({ type: 'card.toggle', id: card })
+        renderer.hover(key.x, key.y)
         return
       }
       const target = renderer.hit(key.x, key.y)
@@ -4589,7 +5022,7 @@ function runInteractive(): void {
         return
       }
       if (active !== null && (target === 'mode' || target === 'effort' || target === 'model')) {
-        set({ type: 'system', text: english() ? 'Finish or stop the current turn before switching.' : '请等待当前轮次结束或停止生成后再切换。' })
+        set({ type: 'system', text: copy().view.switchWhileBusy })
         return
       }
       if (target === 'mode' || target === 'effort') void selectStatusValue(target)
@@ -4598,46 +5031,72 @@ function runInteractive(): void {
     }
 
     if (usage.active) {
-      usage.key(key)
+      if (key.type === 'wheel') {
+        const step = 3
+        set({
+          type: 'scroll',
+          scroll:
+            key.direction === 'up'
+              ? state.scroll + step
+              : Math.max(0, state.scroll - step),
+        })
+        return
+      }
+      if (cancel) usage.key({ type: 'escape' })
+      else if (key.type !== 'escape' && key.type !== 'ctrl-c') usage.key(key)
       return
     }
 
     if (statusOpen) {
-      handleStatusKey(key)
+      handleStatusKey(key, forceCancel)
       return
     }
 
     if (pluginsOpen) {
-      handlePluginsKey(key)
+      handlePluginsKey(key, forceCancel)
       return
     }
 
     if (mcpOpen) {
-      handleMcpKey(key)
+      handleMcpKey(key, forceCancel)
       return
     }
 
     if (contextOpen) {
-      handleContextKey(key)
+      handleContextKey(key, forceCancel)
       return
     }
 
     if (storageOpen) {
-      handleStorageKey(key)
+      handleStorageKey(key, forceCancel)
       return
     }
 
     if (rewindOpen) {
-      handleRewindKey(key)
+      handleRewindKey(key, forceCancel)
       return
     }
 
     if (rewindActionOpen) {
-      handleRewindActionKey(key)
+      handleRewindActionKey(key, forceCancel)
       return
     }
 
-    if (providerOpen && key.type === 'wheel') return handleProviderKey(key)
+    if (providerOpen) {
+      handleProviderKey(key, forceCancel)
+      return
+    }
+
+    if (sessionsOpen) {
+      handleSessionsKey(key, forceCancel)
+      return
+    }
+
+    if (settingsOpen) {
+      handleSettingsKey(key, forceCancel)
+      return
+    }
+
     if (key.type === 'wheel') {
       if (state.transcript) {
         const step = 3
@@ -4657,7 +5116,7 @@ function runInteractive(): void {
     }
 
     if (state.transcript) {
-      if ((key.type === 'ctrl' && key.key === 'o') || key.type === 'escape') {
+      if (cancel || action === 'transcript') {
         set({ type: 'transcript', open: false })
         return
       }
@@ -4675,81 +5134,9 @@ function runInteractive(): void {
       return
     }
 
-    const typingCommand =
-      state.modal === null &&
-      state.setup === null &&
-      !settingsOpen &&
-      !modalClose &&
-      approval === null
-    const suggestions = typingCommand ? currentSuggestions() : []
-
-    if (suggestions.length > 0 && (key.type === 'up' || key.type === 'down')) {
-      set({
-        type: 'completion.index',
-        index: moveSelect(
-          state.completionIndex,
-          key.type === 'up' ? -1 : 1,
-          suggestions.length,
-        ),
-      })
-      return
-    }
-
-    if (suggestions.length > 0 && key.type === 'enter') {
-      chooseSuggestion(state.completionIndex)
-      return
-    }
-
-    if (
-      key.type === 'ctrl' &&
-      (key.key === 'j' || key.key === 'k') &&
-      state.setup === null &&
-      !settingsOpen
-    ) {
-      const cards = state.messages
-        .map((message, index) => ({ message, index }))
-        .filter((entry) => entry.message.role === 'tool' || entry.message.role === 'thinking')
-      if (cards.length > 0) {
-        const current = cards.findIndex((entry) => entry.index === state.focusCard)
-        const step = key.key === 'j' ? 1 : -1
-        const next = (current + step + cards.length) % cards.length
-        set({ type: 'focus.card', index: cards[next]?.index ?? -1 })
-      }
-      return
-    }
-
-    if (key.type === 'escape' && state.focusCard >= 0) {
-      set({ type: 'focus.card', index: -1 })
-      return
-    }
-
-    if (key.type === 'text' && state.focusCard >= 0) {
-      set({ type: 'focus.card', index: -1 })
-    }
-
-    if (key.type === 'enter' && state.focusCard >= 0) {
-      const focused = state.messages[state.focusCard]
-      if (focused !== undefined && (focused.role === 'tool' || focused.role === 'thinking')) {
-        set({ type: 'card.toggle', id: focused.id })
-      }
-      return
-    }
-
-    if (
-      key.type === 'ctrl' &&
-      key.key === 'o' &&
-      state.setup === null &&
-      !settingsOpen &&
-      !modalClose &&
-      approval === null
-    ) {
-      set({ type: 'transcript', open: true })
-      return
-    }
-
     if (state.setup !== null) {
       if (state.setup.phase === 'trust') {
-        if (key.type === 'escape') {
+        if (cancel) {
           shutdown()
           return
         }
@@ -4762,10 +5149,12 @@ function runInteractive(): void {
         return
       }
 
-      if (key.type === 'escape') {
+      if (cancel) {
         backSetup()
         return
       }
+
+      if (key.type === 'escape' || key.type === 'ctrl-c') return
 
       if (state.setup.phase === 'provider') {
         if (key.type === 'up') {
@@ -4797,61 +5186,19 @@ function runInteractive(): void {
       }
 
       if (state.setup.phase === 'testing') return
-      if (key.type === 'shift-tab') return
+      if (action === 'cycle-mode') return
       if (
         state.setup.phase === 'credentials' &&
         key.type === 'enter' &&
         editor.text.trim().length === 0
       ) {
         const field = setupFieldsMeta[setupFieldIndex]
-        setupMessage = `${field?.label ?? '这一项'} 不能为空`
+        setupMessage = copy().view.fieldRequired(
+          field?.label ?? copy().common.thisItem,
+        )
         publishSetup()
         return
       }
-    }
-
-    if (providerOpen) {
-      handleProviderKey(key)
-      return
-    }
-
-    if (sessionsOpen) {
-      handleSessionsKey(key)
-      return
-    }
-
-    if (settingsOpen) {
-      handleSettingsKey(key)
-      return
-    }
-
-    if (key.type === 'shift-tab') {
-      void cycleMode()
-      return
-    }
-
-    if (key.type === 'ctrl') {
-      if (key.key === 'i') {
-        if (currentSuggestions().length > 0) {
-          chooseSuggestion(state.completionIndex)
-          return
-        }
-        const completed = completeCommand(state.input)
-        if (completed !== null) {
-          editor = { ...editor, text: completed, cursor: completed.length, historyIndex: -1 }
-          set({ type: 'input', text: completed })
-          set({ type: 'cursor', cursor: completed.length })
-          set({ type: 'completion.index', index: 0 })
-        }
-        return
-      }
-      if (key.key === 'e') {
-        set({ type: 'expand.tools', expanded: !state.expandTools })
-        return
-      }
-      const command = tuiConfig.bindings[`ctrl-${key.key}`]
-      if (command !== undefined && !modalClose && approval === null) void submit(command)
-      return
     }
 
     if (modalClose) {
@@ -4869,22 +5216,109 @@ function runInteractive(): void {
       return
     }
 
-    if (key.type === 'ctrl-l') {
-      renderer.redraw()
-      return
-    }
-
-    if (key.type === 'ctrl-c') {
+    if (cancel) {
       if (active !== null) {
         active.abort()
+        return
+      }
+      if (state.focusCard >= 0) {
+        set({ type: 'focus.card', index: -1 })
         return
       }
       if (editor.text.length > 0) {
         editor = createEditor(editor.history)
         set({ type: 'input', text: '' })
+        set({ type: 'cursor', cursor: 0 })
+        set({ type: 'completion.index', index: 0 })
         return
       }
-      shutdown()
+      if (key.type === 'ctrl-c') shutdown()
+      return
+    }
+
+    const typingCommand =
+      state.modal === null &&
+      state.setup === null &&
+      !settingsOpen &&
+      !modalClose &&
+      approval === null
+    const suggestions = typingCommand ? currentSuggestions() : []
+
+    if (suggestions.length > 0 && (key.type === 'up' || key.type === 'down')) {
+      set({
+        type: 'completion.index',
+        index: moveSelect(
+          state.completionIndex,
+          key.type === 'up' ? -1 : 1,
+          suggestions.length,
+        ),
+      })
+      return
+    }
+
+    if (suggestions.length > 0 && key.type === 'enter') {
+      chooseSuggestion(state.completionIndex)
+      return
+    }
+
+    if (action === 'next-card' || action === 'previous-card') {
+      const cards = state.messages
+        .map((message, index) => ({ message, index }))
+        .filter((entry) => entry.message.role === 'tool' || entry.message.role === 'thinking')
+      if (cards.length > 0) {
+        const current = cards.findIndex((entry) => entry.index === state.focusCard)
+        const step = action === 'next-card' ? 1 : -1
+        const next = (current + step + cards.length) % cards.length
+        set({ type: 'focus.card', index: cards[next]?.index ?? -1 })
+      }
+      return
+    }
+
+    if (key.type === 'text' && state.focusCard >= 0) {
+      set({ type: 'focus.card', index: -1 })
+    }
+
+    if (key.type === 'enter' && state.focusCard >= 0) {
+      const focused = state.messages[state.focusCard]
+      if (focused !== undefined && (focused.role === 'tool' || focused.role === 'thinking')) {
+        set({ type: 'card.toggle', id: focused.id })
+      }
+      return
+    }
+
+    if (action === 'transcript') {
+      set({ type: 'transcript', open: true })
+      return
+    }
+
+    if (action === 'toggle-tools') {
+      set({ type: 'expand.tools', expanded: !state.expandTools })
+      return
+    }
+
+    if (action === 'complete') {
+      if (currentSuggestions().length > 0) {
+        chooseSuggestion(state.completionIndex)
+        return
+      }
+      const completed = completeCommand(state.input)
+      if (completed !== null) {
+        editor = { ...editor, text: completed, cursor: completed.length, historyIndex: -1 }
+        set({ type: 'input', text: completed })
+        set({ type: 'cursor', cursor: completed.length })
+        set({ type: 'completion.index', index: 0 })
+      }
+      return
+    }
+
+    if (action === 'cycle-mode') {
+      void cycleMode()
+      return
+    }
+
+    if (binding?.type === 'command') {
+      void submit(binding.command)
+      return
     }
 
     if (
@@ -4917,8 +5351,28 @@ function runInteractive(): void {
   process.stdout.on('resize', () => renderer.render(state))
   process.stdin.setRawMode(true)
   process.stdin.resume()
+
+  function consumeKeyInput(final: boolean): void {
+    if (keyFlushTimer !== null) {
+      clearTimeout(keyFlushTimer)
+      keyFlushTimer = null
+    }
+
+    const parsed = parseKeyChunk(pendingKeyInput, final)
+    pendingKeyInput = parsed.pending
+    for (const key of parsed.keys) handleKey(key)
+
+    if (pendingKeyInput.length > 0) {
+      keyFlushTimer = setTimeout(() => {
+        keyFlushTimer = null
+        consumeKeyInput(true)
+      }, KEY_SEQUENCE_FLUSH_MS)
+    }
+  }
+
   process.stdin.on('data', (chunk: Buffer) => {
-    for (const key of parseKeys(chunk)) handleKey(key)
+    pendingKeyInput += chunk.toString('utf8')
+    consumeKeyInput(false)
   })
 
   function showTrust(): void {
@@ -4967,6 +5421,9 @@ function runInteractive(): void {
 }
 
 async function runPipe(): Promise<void> {
+  const loaded = loadTuiConfig()
+  const language = loaded.config.language
+  const copy = terminalCopy(language)
   const lines = readline.createInterface({ input: process.stdin, terminal: false })
   const iterator = lines[Symbol.asyncIterator]()
   const noApproval: Ask = async () => false
@@ -4986,7 +5443,7 @@ async function runPipe(): Promise<void> {
 
     if (text.startsWith('/')) {
       try {
-        const output = await executeCommand(text, noApproval)
+        const output = await executeCommand(text, noApproval, undefined, copy)
         if (output !== null) {
           process.stdout.write(`${output}\n`)
           continue
@@ -4998,10 +5455,23 @@ async function runPipe(): Promise<void> {
     }
 
     try {
-      const view = createTurnView((chunk) => process.stdout.write(chunk))
+      const view = createTurnView(
+        (chunk) => process.stdout.write(chunk),
+        language,
+      )
       view.begin()
-      for await (const event of loop.stream('turn', { text })) {
-        const chunk = event as { type?: string; text?: string; name?: string; output?: string }
+      for await (const event of loop.stream('turn', { text, language })) {
+        const chunk = event as {
+          type?: string
+          text?: string
+          name?: string
+          output?: string
+          id?: string
+        }
+        if (chunk.type === 'approval' && chunk.id !== undefined) {
+          await loop.call('answer', { id: chunk.id, value: 'deny' })
+          continue
+        }
         if (chunk.type === 'text') view.event({ type: 'text', text: chunk.text ?? '' })
         if (chunk.type === 'tool') {
           view.event({ type: 'tool', name: chunk.name ?? '', output: chunk.output ?? '' })
@@ -5012,27 +5482,27 @@ async function runPipe(): Promise<void> {
       const message = messageOf(error)
 
       if (needsConfig(message)) {
-        const fields = await setupFields()
+        const fields = await setupFields(language)
         const answers: Record<string, string> = {}
 
         for (const field of fields) {
-          process.stdout.write(`${field.label}：`)
+          process.stdout.write(`${field.label}${copy.pipe.promptSeparator}`)
           const answer = await nextText()
           if (answer === null) {
-            process.stderr.write('配置没填完；重新运行并按提示依次输入\n')
+            process.stderr.write(`${copy.pipe.incompleteConfig}\n`)
             runtime.close()
             process.exit(1)
           }
           answers[field.key] = answer
         }
 
-        await setup.call('submit', answers)
+        await setup.call('submit', { values: answers, language })
         try {
-          await testConnection(model)
+          await testConnection(model, 15_000, language)
           await settings.call('set', { key: 'model.verified', value: 'true' })
-          process.stdout.write('连接成功\n')
+          process.stdout.write(`${copy.pipe.connected}\n`)
         } catch (error) {
-          process.stderr.write(`连接失败：${messageOf(error)}\n`)
+          process.stderr.write(`${copy.pipe.connectionFailed(messageOf(error))}\n`)
           continue
         }
         await turn(
@@ -5043,9 +5513,14 @@ async function runPipe(): Promise<void> {
           () => {},
           () => {},
           (ask) => {
-            void loop.call('answer', { id: ask.id, value: '（管道模式无法交互提问）' })
+            void loop.call('answer', { id: ask.id, value: copy.ask.pipelineCannotAsk })
           },
+          (approval) => {
+            void loop.call('answer', { id: approval.id, value: 'deny' })
+          },
+          () => {},
           null,
+          copy,
         )
         process.stdout.write('\n')
         continue

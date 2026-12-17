@@ -4,7 +4,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { xationHome } from '../../sdk/src/index.ts'
-import type { ThemeColors } from '../../tui/src/index.ts'
+import type { ThemeColors, TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
+import type { TerminalCopy } from './copy.ts'
+import { canonicalBindingKey } from './keybindings.ts'
+import { UserFacingError } from './message.ts'
 
 export type TuiTheme = 'margin-dark' | 'margin-light'
 export type TuiSpacing = 'compact' | 'comfortable'
@@ -13,7 +17,7 @@ export type TuiNotify = 'on' | 'off'
 export type TuiScrollbar = 'always' | 'hidden' | 'overflow' | 'scrolling'
 
 export interface TuiConfig {
-  readonly language: 'en' | 'zh-CN'
+  readonly language: TuiLanguage
   readonly theme: TuiTheme
   readonly spacing: TuiSpacing
   readonly banner: TuiBanner
@@ -69,6 +73,7 @@ function pickEnum<Value extends string>(
   allowed: readonly Value[],
   fallback: Value,
   warnings: string[],
+  copy: TerminalCopy,
 ): Value {
   const value = raw[key]
   if (value === undefined) return fallback
@@ -77,7 +82,7 @@ function pickEnum<Value extends string>(
     return value as Value
   }
 
-  warnings.push(`${key} 只能是 ${allowed.join(' / ')}，已用默认值 ${fallback}`)
+  warnings.push(copy.config.invalidChoice(key, allowed.join(' / '), fallback))
   return fallback
 }
 
@@ -86,13 +91,14 @@ function pickText(
   key: string,
   fallback: string,
   warnings: string[],
+  copy: TerminalCopy,
 ): string {
   const value = raw[key]
   if (value === undefined) return fallback
 
   if (typeof value === 'string' && value.length > 0) return value
 
-  warnings.push(`${key} 必须是非空字符串，已用默认值`)
+  warnings.push(copy.config.nonEmptyString(key))
   return fallback
 }
 
@@ -101,11 +107,12 @@ function pickOptionalText(
   key: string,
   fallback: string,
   warnings: string[],
+  copy: TerminalCopy,
 ): string {
   const value = raw[key]
   if (value === undefined) return fallback
   if (typeof value === 'string') return value
-  warnings.push(`${key} 必须是字符串，已用默认值`)
+  warnings.push(copy.config.stringValue(key))
   return fallback
 }
 
@@ -116,6 +123,7 @@ function pickPositiveInt(
   minimum: number,
   maximum: number,
   warnings: string[],
+  copy: TerminalCopy,
 ): number {
   const value = raw[key]
   if (value === undefined) return fallback
@@ -127,45 +135,67 @@ function pickPositiveInt(
   ) {
     return value
   }
-  warnings.push(`${key} 必须是 ${minimum}–${maximum} 的整数，已用默认值 ${fallback}`)
+  warnings.push(copy.config.integerRange(key, minimum, maximum, fallback))
   return fallback
 }
 
 function pickBindings(
   raw: Record<string, unknown>,
   warnings: string[],
+  copy: TerminalCopy,
 ): Record<string, string> {
   const value = raw['bindings']
   if (value === undefined) return {}
 
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    warnings.push('bindings 必须是“按键: 命令”的对象，已忽略')
+    warnings.push(copy.config.bindingsObject)
     return {}
   }
 
   const bindings: Record<string, string> = {}
   for (const [key, command] of Object.entries(value)) {
-    if (typeof command === 'string' && command.length > 0) bindings[key] = command
+    if (typeof command !== 'string' || command.trim().length === 0) continue
+    const canonical = canonicalBindingKey(key)
+    if (canonical === null) {
+      warnings.push(copy.config.bindingKey(key))
+      continue
+    }
+    bindings[canonical] = command.trim()
   }
   return bindings
 }
 
 export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
+  const fallbackCopy = terminalCopy('en')
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { config: DEFAULT_TUI_CONFIG, warning: 'tui.json 必须是对象，已用默认配置' }
+    return { config: DEFAULT_TUI_CONFIG, warning: fallbackCopy.config.configObject }
   }
 
   const source = raw as Record<string, unknown>
+  const initialLanguage: TuiLanguage = source['language'] === 'zh-CN' ? 'zh-CN' : 'en'
+  const copy = terminalCopy(initialLanguage)
   const warnings: string[] = []
 
   const config: TuiConfig = {
-    language: pickEnum(source, 'language', ['en', 'zh-CN'] as const, 'en', warnings),
-    theme: pickEnum(source, 'theme', THEMES, DEFAULT_TUI_CONFIG.theme, warnings),
-    spacing: pickEnum(source, 'spacing', SPACINGS, DEFAULT_TUI_CONFIG.spacing, warnings),
-    banner: pickEnum(source, 'banner', BANNERS, DEFAULT_TUI_CONFIG.banner, warnings),
-    prompt: pickText(source, 'prompt', DEFAULT_TUI_CONFIG.prompt, warnings),
-    workingFormat: pickText(source, 'workingFormat', DEFAULT_TUI_CONFIG.workingFormat, warnings),
-    workedFormat: pickText(source, 'workedFormat', DEFAULT_TUI_CONFIG.workedFormat, warnings),
+    language: pickEnum(source, 'language', ['en', 'zh-CN'] as const, 'en', warnings, copy),
+    theme: pickEnum(source, 'theme', THEMES, DEFAULT_TUI_CONFIG.theme, warnings, copy),
+    spacing: pickEnum(source, 'spacing', SPACINGS, DEFAULT_TUI_CONFIG.spacing, warnings, copy),
+    banner: pickEnum(source, 'banner', BANNERS, DEFAULT_TUI_CONFIG.banner, warnings, copy),
+    prompt: pickText(source, 'prompt', DEFAULT_TUI_CONFIG.prompt, warnings, copy),
+    workingFormat: pickText(
+      source,
+      'workingFormat',
+      DEFAULT_TUI_CONFIG.workingFormat,
+      warnings,
+      copy,
+    ),
+    workedFormat: pickText(
+      source,
+      'workedFormat',
+      DEFAULT_TUI_CONFIG.workedFormat,
+      warnings,
+      copy,
+    ),
     suggestionWidth: pickPositiveInt(
       source,
       'suggestionWidth',
@@ -173,6 +203,7 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       12,
       120,
       warnings,
+      copy,
     ),
     suggestionLimit: pickPositiveInt(
       source,
@@ -181,6 +212,7 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       1,
       20,
       warnings,
+      copy,
     ),
     panelHeight: pickPositiveInt(
       source,
@@ -189,25 +221,41 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       4,
       30,
       warnings,
+      copy,
     ),
-    scrollbar: pickEnum(source, 'scrollbar', SCROLLBARS, DEFAULT_TUI_CONFIG.scrollbar, warnings),
-    notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings),
+    scrollbar: pickEnum(
+      source,
+      'scrollbar',
+      SCROLLBARS,
+      DEFAULT_TUI_CONFIG.scrollbar,
+      warnings,
+      copy,
+    ),
+    notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings, copy),
     scrollOnSend: pickEnum(
       source,
       'scrollOnSend',
       NOTIFY,
       DEFAULT_TUI_CONFIG.scrollOnSend,
       warnings,
+      copy,
     ),
-    themeFile: pickOptionalText(source, 'themeFile', DEFAULT_TUI_CONFIG.themeFile, warnings),
-    bindings: pickBindings(source, warnings),
+    themeFile: pickOptionalText(
+      source,
+      'themeFile',
+      DEFAULT_TUI_CONFIG.themeFile,
+      warnings,
+      copy,
+    ),
+    bindings: pickBindings(source, warnings, copy),
   }
 
-  return { config, warning: warnings.length === 0 ? null : warnings.join('；') }
+  return { config, warning: warnings.length === 0 ? null : warnings.join(copy.common.clause) }
 }
 
 export function loadTuiConfig(source: string | URL = tuiConfigPath()): LoadedTuiConfig {
   const file = typeof source === 'string' ? source : fileURLToPath(source)
+  const copy = terminalCopy('en')
   if (!existsSync(file)) {
     return { config: DEFAULT_TUI_CONFIG, warning: null }
   }
@@ -218,7 +266,7 @@ export function loadTuiConfig(source: string | URL = tuiConfigPath()): LoadedTui
   } catch (error) {
     return {
       config: DEFAULT_TUI_CONFIG,
-      warning: `读不到 tui.json：${error instanceof Error ? error.message : String(error)}`,
+      warning: copy.config.readFailed(error instanceof Error ? error.message : String(error)),
     }
   }
 
@@ -227,7 +275,7 @@ export function loadTuiConfig(source: string | URL = tuiConfigPath()): LoadedTui
   } catch (error) {
     return {
       config: DEFAULT_TUI_CONFIG,
-      warning: `tui.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+      warning: copy.config.invalidJson(error instanceof Error ? error.message : String(error)),
     }
   }
 }
@@ -284,17 +332,23 @@ function colorCode(value: string, background: boolean): string | null {
   return null
 }
 
-export function loadThemeFile(file: string): {
+export function loadThemeFile(
+  file: string,
+  language: TuiLanguage = 'en',
+): {
   colors: Partial<ThemeColors> | null
   warning: string | null
 } {
   if (file.length === 0) return { colors: null, warning: null }
-  if (!existsSync(file)) return { colors: null, warning: `主题文件不存在：${file}` }
+  const copy = terminalCopy(language)
+  if (!existsSync(file)) {
+    return { colors: null, warning: copy.config.themeMissing(file) }
+  }
 
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { colors: null, warning: `主题文件必须是对象：${file}` }
+      return { colors: null, warning: copy.config.themeObject(file) }
     }
 
     const record = parsed as Record<string, unknown>
@@ -307,11 +361,11 @@ export function loadThemeFile(file: string): {
       const background = BACKGROUND_KEYS.has(key)
       const code = typeof raw === 'string' ? colorCode(raw, background) : null
       if (code === null) {
-        warnings.push(`${key} 需要 #RRGGBB 或 ANSI 代码`)
+        warnings.push(copy.config.colorValue(key))
         continue
       }
       if (background && !code.startsWith('48')) {
-        warnings.push(`${key} 是背景色，需要 #RRGGBB 或 48;… 代码`)
+        warnings.push(copy.config.backgroundValue(key))
         continue
       }
       colors[key] = code
@@ -319,12 +373,14 @@ export function loadThemeFile(file: string): {
 
     return {
       colors: colors as Partial<ThemeColors>,
-      warning: warnings.length > 0 ? warnings.join('；') : null,
+      warning: warnings.length > 0 ? warnings.join(copy.common.clause) : null,
     }
   } catch (error) {
     return {
       colors: null,
-      warning: `主题文件读不到或不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+      warning: copy.config.themeReadFailed(
+        error instanceof Error ? error.message : String(error),
+      ),
     }
   }
 }
@@ -349,7 +405,9 @@ export function saveTuiConfig(
 
   const merged = { ...raw, ...patch }
   const { config, warning } = parseTuiConfig(merged)
-  if (warning !== null) throw new Error(`${warning}；下一步改回合法取值，或删掉 tui.json 用默认配置`)
+  if (warning !== null) {
+    throw new UserFacingError(terminalCopy(config.language).config.nextStep(warning))
+  }
 
   writeFileSync(
     file,

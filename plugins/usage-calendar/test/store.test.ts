@@ -59,7 +59,7 @@ test('usage-calendar: 日历按周排列，用量有强度，月份有汇总', (
       },
     },
   }
-  const panel = buildCalendar(usage, 2026, 12)
+  const panel = buildCalendar(usage, 2026, 12, 'zh-CN')
   assert.equal(panel.cells.length, 31)
   assert.equal(panel.weekdays.length, 7)
   assert.equal(panel.empty, false)
@@ -73,7 +73,7 @@ test('usage-calendar: 日历按周排列，用量有强度，月份有汇总', (
 })
 
 test('usage-calendar: 空月份给出明确空状态', () => {
-  const panel = buildCalendar({ days: {} }, 2026, 12)
+  const panel = buildCalendar({ days: {} }, 2026, 12, 'zh-CN')
   assert.equal(panel.empty, true)
   assert.equal(panel.summary, '本月 · 输入 0 tok · 输出 0 tok · 工具 0 次')
   assert.ok(panel.cells.every((cell) => cell.intensity === 0))
@@ -111,7 +111,7 @@ test('usage-calendar: 用量按四档强度映射', () => {
 })
 
 test('usage-calendar: 某天没有记录时明细给空状态，有记录时列出会话/模型/工具', () => {
-  const empty = buildDetails({ days: {} }, '2026-12-11')
+  const empty = buildDetails({ days: {} }, '2026-12-11', 'zh-CN')
   assert.ok(empty.lines.some((line) => line.includes('没有记录')))
 
   const details = buildDetails(
@@ -127,9 +127,49 @@ test('usage-calendar: 某天没有记录时明细给空状态，有记录时列�
       },
     },
     '2026-12-11',
+    'zh-CN',
   )
   assert.ok(details.lines.some((line) => line.includes('合计：输入 12 tok')))
   assert.ok(details.lines.some((line) => line.includes('s1')))
   assert.ok(details.lines.some((line) => line.includes('m1')))
   assert.ok(details.lines.some((line) => line.includes('read 2')))
+})
+
+test('usage-calendar: 英文模式不输出中文', () => {
+  const panel = buildCalendar(
+    {
+      days: {
+        '2026-12-11': {
+          input: 10,
+          output: 5,
+          sessions: {},
+          models: {},
+          tools: {},
+        },
+      },
+    },
+    2026,
+    12,
+    'en',
+  )
+  assert.match(panel.summary, /This month · Input 10 tok/)
+  assert.equal(panel.weekdays[0], 'Mon')
+  assert.doesNotMatch(JSON.stringify(panel), /\p{Script=Han}/u)
+
+  const details = buildDetails(
+    {
+      days: {
+        '2026-12-11': {
+          input: 12,
+          output: 6,
+          sessions: { s1: { input: 10, output: 5 } },
+          models: { m1: { input: 12, output: 6 } },
+          tools: { read: 2 },
+        },
+      },
+    },
+    '2026-12-11',
+    'en',
+  )
+  assert.doesNotMatch(JSON.stringify(details), /\p{Script=Han}/u)
 })

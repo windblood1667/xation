@@ -83,7 +83,7 @@
 |---|---|---|
 | 全屏 / 经典视图 | `tui` 设置、`/tui fullscreen` | 已有 |
 | 主题 | `theme`、`claudex-theme.json` | 已做：内置两套 + 自定义主题文件 |
-| 键位自定义 | `keybindings.json`（上下文 + 动作） | 部分：支持 Ctrl 键到命令的映射，方向键等仍固定 |
+| 键位自定义 | `keybindings.json`（上下文 + 动作） | 部分：`tui.json` 的 `bindings` 支持 Ctrl 键、Esc、Tab、方向键到动作或命令的映射；还没有独立上下文分组 |
 | 状态栏命令 | `statusLine.command` + `statusline.sh` | 部分：内置优先级状态栏，不支持外部命令 |
 | 提示动词 | `spinnerVerbs` | 部分：Working 文案可配 |
 | 通知 | `preferredNotifChannel` | 已做：一轮结束响铃开关 |
@@ -122,7 +122,7 @@
 - Hooks：四类事件，退出码 2 阻止，其余输出附加到结果。
 - 规则化权限：`permissions.json` 的 allow / ask / deny，规则优先于模式。
 - worktree：文件工具新增 list / create / remove。
-- 通知、主题文件、Ctrl 键位映射。
+- 通知、主题文件、按键到动作/命令的映射。
 - 自动压缩：超长时丢弃较早消息并保留 user 边界。
 - 自动记忆：可选记录每轮摘要并注入。
 - 输入历史：持久文件 + `/history` 关键词搜索。

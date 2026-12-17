@@ -202,6 +202,30 @@ test('config.bindings.empty: 默认没有自定义键位', () => {
   assert.deepEqual(config.bindings, {})
 })
 
+test('config.bindings.actions: 规范按键名并支持动作映射', () => {
+  const { config, warning } = parseTuiConfig({
+    bindings: {
+      'Ctrl+X': 'cancel',
+      ESC: 'none',
+      tab: 'complete',
+    },
+  })
+  assert.equal(warning, null)
+  assert.deepEqual(config.bindings, {
+    'ctrl-x': 'cancel',
+    escape: 'none',
+    'ctrl-i': 'complete',
+  })
+})
+
+test('config.bindings.invalid: 不支持的按键名会被忽略并提示', () => {
+  const { config, warning } = parseTuiConfig({
+    bindings: { f12: '/settings', 'ctrl-g': 'interrupt' },
+  })
+  assert.deepEqual(config.bindings, { 'ctrl-g': 'interrupt' })
+  assert.match(warning ?? '', /bindings\.f12/)
+})
+
 test('invalid JSON falls back to defaults and explains why', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xation-tui-config-'))
   const file = join(dir, 'tui.json')
@@ -284,4 +308,12 @@ test('config.language.zh-CN: legacy palette is rejected', () => {
   assert.equal(config.language, 'zh-CN')
   assert.equal(config.theme, 'margin-dark')
   assert.ok(warning?.includes('theme'))
+  assert.ok(warning?.includes('只能是'))
+})
+
+test('config.language.en: warnings use the selected language', () => {
+  const { config, warning } = parseTuiConfig({ language: 'en', theme: 'mono' })
+  assert.equal(config.language, 'en')
+  assert.ok(warning?.includes('must be one of'))
+  assert.doesNotMatch(warning ?? '', /\p{Script=Han}/u)
 })

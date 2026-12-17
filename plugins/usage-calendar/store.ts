@@ -1,5 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { usageCopy } from './copy.ts'
+import type { UsageCopy, UsageLanguage } from './copy.ts'
+
+export class UsageCalendarError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'UsageCalendarError'
+  }
+}
 
 export interface TokenPair {
   readonly input: number
@@ -87,12 +96,17 @@ export function usageFile(home: string, year: number, month: number): string {
   return path.join(home, 'usage', `${monthKey(year, month)}.json`)
 }
 
-export function loadMonth(home: string, year: number, month: number): MonthUsage {
+export function loadMonth(
+  home: string,
+  year: number,
+  month: number,
+  language: UsageLanguage = 'en',
+): MonthUsage {
   const file = usageFile(home, year, month)
   if (!fs.existsSync(file)) return { days: {} }
   const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`用量文件不是对象：${file}。下一步：备份后删除或修正该文件`)
+    throw new UsageCalendarError(usageCopy(language).fileNotObject(file))
   }
   const days = (parsed as { days?: unknown }).days
   if (days === null || typeof days !== 'object' || Array.isArray(days)) {
@@ -185,7 +199,13 @@ function dayDate(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
-export function buildCalendar(usage: MonthUsage, year: number, month: number): CalendarPanel {
+export function buildCalendar(
+  usage: MonthUsage,
+  year: number,
+  month: number,
+  language: UsageLanguage = 'en',
+): CalendarPanel {
+  const copy = usageCopy(language)
   const totals = Object.values(usage.days).map((day) => day.input + day.output)
   const max = totals.length === 0 ? 0 : Math.max(...totals)
   const totalInput = Object.values(usage.days).reduce((sum, day) => sum + day.input, 0)
@@ -211,57 +231,70 @@ export function buildCalendar(usage: MonthUsage, year: number, month: number): C
   }
 
   return {
-    title: `用量日历 ${monthKey(year, month)}`,
-    hint: '←→↑↓ 选日 · Enter 明细 · [ ] 换月 · Esc 关闭',
-    weekdays: ['一', '二', '三', '四', '五', '六', '日'],
-    summary: `本月 · 输入 ${totalInput} tok · 输出 ${totalOutput} tok · 工具 ${totalTools} 次`,
+    title: copy.calendarTitle(monthKey(year, month)),
+    hint: copy.calendarHint,
+    weekdays: [...copy.weekdays],
+    summary: copy.summary(totalInput, totalOutput, totalTools),
     empty: Object.keys(usage.days).length === 0,
     cells,
   }
 }
 
-function pairLine(label: string, pair: TokenPair): string {
-  return `${label}：输入 ${pair.input} tok · 输出 ${pair.output} tok`
+function pairLine(copy: UsageCopy, label: string, pair: TokenPair): string {
+  return copy.pair(label, pair.input, pair.output)
 }
 
-export function buildDetails(usage: MonthUsage, date: string): DetailPanel {
+export function buildDetails(
+  usage: MonthUsage,
+  date: string,
+  language: UsageLanguage = 'en',
+): DetailPanel {
+  const copy = usageCopy(language)
   const day = usage.days[date]
   if (day === undefined) {
     return {
-      title: `用量明细 ${date}`,
-      lines: ['（这一天没有记录）'],
-      hint: 'Esc 返回日历',
+      title: copy.detailTitle(date),
+      lines: [copy.noRecords],
+      hint: copy.detailHint,
     }
   }
 
-  const lines = [pairLine('合计', { input: day.input, output: day.output })]
+  const lines = [pairLine(copy, copy.total, { input: day.input, output: day.output })]
   const sessions = Object.entries(day.sessions)
   lines.push(
     sessions.length === 0
-      ? '会话：没有记录'
-      : `会话 ${sessions.length} 个：${sessions
-          .map(([id, pair]) => `${id}（${pair.input}/${pair.output}）`)
-          .join('、')}`,
+      ? copy.sessionsNone
+      : copy.sessions(
+          sessions.length,
+          sessions
+            .map(([id, pair]) => copy.pairEntry(id, pair.input, pair.output))
+            .join(copy.listSeparator),
+        ),
   )
   const models = Object.entries(day.models)
   lines.push(
     models.length === 0
-      ? '模型：没有记录'
-      : `模型：${models
-          .map(([name, pair]) => `${name}（${pair.input}/${pair.output}）`)
-          .join('、')}`,
+      ? copy.modelsNone
+      : copy.models(
+          models
+            .map(([name, pair]) => copy.pairEntry(name, pair.input, pair.output))
+            .join(copy.listSeparator),
+        ),
   )
   const tools = Object.entries(day.tools)
   lines.push(
     tools.length === 0
-      ? '工具调用：没有记录'
-      : `工具调用 ${tools.reduce((sum, [, count]) => sum + count, 0)} 次：${tools
-          .map(([name, count]) => `${name} ${count}`)
-          .join('、')}`,
+      ? copy.toolsNone
+      : copy.tools(
+          tools.reduce((sum, [, count]) => sum + count, 0),
+          tools
+            .map(([name, count]) => copy.toolEntry(name, count))
+            .join(copy.listSeparator),
+        ),
   )
   return {
-    title: `用量明细 ${date}`,
+    title: copy.detailTitle(date),
     lines,
-    hint: 'Esc 返回日历',
+    hint: copy.detailHint,
   }
 }

@@ -22,7 +22,7 @@ const plain = createTheme(false)
 const painted = createTheme(true, CLAUDE_COLORS, true)
 
 test('usage-view: 网格只显示日号，不含旧密度字符或星号', () => {
-  const lines = renderUsageCalendar(panel, plain, '2026-12-02', '2026-12-03')
+  const lines = renderUsageCalendar(panel, plain, '2026-12-02', '2026-12-03', 'zh-CN')
   const grid = lines.slice(1, 7).join('\n')
   for (const glyph of ['*', '·', '░', '▒', '▓', '█']) {
     assert.ok(!grid.includes(glyph), `网格不应包含 ${glyph}`)
@@ -33,7 +33,7 @@ test('usage-view: 网格只显示日号，不含旧密度字符或星号', () =>
 })
 
 test('usage-view: 每周固定 28 列，汇总与图例在网格之后', () => {
-  const lines = renderUsageCalendar(panel, plain, '2026-12-02', '2026-12-03')
+  const lines = renderUsageCalendar(panel, plain, '2026-12-02', '2026-12-03', 'zh-CN')
   assert.equal(lines.length, 10)
   for (const line of lines.slice(0, 7)) {
     assert.equal(textWidth(stripAnsi(line)), 28)
@@ -44,7 +44,7 @@ test('usage-view: 每周固定 28 列，汇总与图例在网格之后', () => {
 })
 
 test('usage-view: 背景强度、今天与选中使用不同底色', () => {
-  const lines = renderUsageCalendar(panel, painted, '2026-12-01', '2026-12-03')
+  const lines = renderUsageCalendar(panel, painted, '2026-12-01', '2026-12-03', 'zh-CN')
   const week = lines[1] ?? ''
   assert.ok(week.includes('48;2;56;39;33'), '第 2 档底色')
   assert.ok(week.includes('48;2;90;58;46'), '第 4 档底色')
@@ -52,8 +52,22 @@ test('usage-view: 背景强度、今天与选中使用不同底色', () => {
   assert.ok(week.includes('48;2;48;34;29'), '选中格用更强底色')
 })
 
+test('usage-view: 鼠标悬停的日期单独高亮，不改变选中项', () => {
+  const lines = renderUsageCalendar(
+    panel,
+    painted,
+    '2026-12-01',
+    '2026-12-03',
+    'zh-CN',
+    '2026-12-02',
+  )
+  const week = lines[1] ?? ''
+  assert.ok(week.includes(painted.selection(painted.bold('  1'))))
+  assert.ok(week.includes(painted.hover(painted.bold(painted.accent('  2')))))
+})
+
 test('usage-view: 月度汇总中的 tok 使用品牌色', () => {
-  const lines = renderUsageCalendar(panel, painted, '2026-12-02', '2026-12-03')
+  const lines = renderUsageCalendar(panel, painted, '2026-12-02', '2026-12-03', 'zh-CN')
   const summary = lines[7] ?? ''
   assert.ok(summary.includes(painted.accent('10 tok')))
   assert.ok(summary.includes(painted.accent('5 tok')))
@@ -70,8 +84,29 @@ test('usage-view: 空月份在网格后给出空状态，警告单独显示', ()
     plain,
     '2026-12-02',
     '2026-12-03',
+    'zh-CN',
   )
   const emptyIndex = empty.findIndex((line) => line.includes('（本月暂无用量）'))
   assert.ok(emptyIndex >= 7)
   assert.ok(empty.some((line) => line.includes('记录警告：用量文件只读')))
+})
+
+test('usage-view: 英文模式使用英文空状态和图例', () => {
+  const lines = renderUsageCalendar(
+    {
+      title: 'Usage calendar 2026-12',
+      hint: '←→↑↓ Day · Enter Details · [ ] Month · Esc Close',
+      weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      summary: 'This month · Input 10 tok · Output 5 tok · Tools 1',
+      empty: true,
+      cells: [],
+    },
+    plain,
+    '2026-12-02',
+    '2026-12-03',
+    'en',
+  )
+  assert.ok(lines.some((line) => line.includes('No usage this month')))
+  assert.ok(lines.some((line) => line.includes('Darker background')))
+  assert.doesNotMatch(lines.join('\n'), /\p{Script=Han}/u)
 })

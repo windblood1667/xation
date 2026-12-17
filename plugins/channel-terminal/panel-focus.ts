@@ -1,4 +1,6 @@
 import type { Key } from '../../tui/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
 
 export type PanelFocus = 'tabs' | 'search' | 'content'
 
@@ -34,11 +36,15 @@ export function stepFocus<Focus extends PanelFocus>(
   return order[Math.max(0, Math.min(order.length - 1, next))] ?? current
 }
 
-export function filterPanelLines(lines: readonly string[], query: string): string[] {
+export function filterPanelLines(
+  lines: readonly string[],
+  query: string,
+  language: TuiLanguage = 'en',
+): string[] {
   const needle = query.trim().toLowerCase()
   if (needle.length === 0) return [...lines]
   const matched = lines.filter((line) => line.toLowerCase().includes(needle))
-  return matched.length > 0 ? matched : ['（没有匹配项）']
+  return matched.length > 0 ? matched : [terminalCopy(language).panel.noMatches]
 }
 
 export function panelKeyAction(state: PanelKeyState, key: Key): PanelKeyAction {

@@ -29,11 +29,10 @@ export function macProfile(workspace: string): string {
   const root = escapeProfile(workspace)
   return [
     '(version 1)',
-    '(deny default)',
-    '(allow process-exec)',
-    '(allow process-fork)',
-    '(allow file-read*)',
-    `(allow file-write* (subpath "${root}"))`,
+    '(allow default)',
+    '(deny network*)',
+    '(deny file-write*)',
+    `(allow file-write* (subpath "${root}") (literal "/dev/null"))`,
   ].join('\n')
 }
 
@@ -71,6 +70,10 @@ export function buildSandbox(
         '--chdir',
         workspace,
         '--unshare-net',
+        '--dev',
+        '/dev',
+        '--proc',
+        '/proc',
         command,
         ...args,
       ],

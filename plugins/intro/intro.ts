@@ -2,6 +2,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { xationHome } from '../../sdk/src/index.ts'
+import { introCopy } from './copy.ts'
+import type { IntroLanguage } from './copy.ts'
+
+class IntroError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'IntroError'
+  }
+}
 
 export interface Field {
   readonly key: string
@@ -17,7 +26,7 @@ export interface Preset {
   readonly model: string
 }
 
-const CUSTOM: Preset = { id: 'custom', label: '自定义', baseUrl: '', model: '' }
+const CUSTOM: Preset = { id: 'custom', label: '', baseUrl: '', model: '' }
 
 function providersFile(): string {
   return process.env['XATION_PROVIDERS_FILE'] ?? path.join(xationHome(), 'providers.json')
@@ -58,14 +67,19 @@ export interface SettingsClient {
   call(method: string, payload?: unknown): Promise<unknown>
 }
 
-const FIELDS: readonly Field[] = [
+const FIELD_DEFS: readonly {
+  readonly key: 'model.baseUrl' | 'model.apiKey' | 'model.model'
+  readonly labelKey: 'apiAddress' | 'apiKey' | 'model'
+  readonly example: string
+  readonly secret?: boolean
+}[] = [
   {
     key: 'model.baseUrl',
-    label: 'API 地址',
+    labelKey: 'apiAddress',
     example: 'https://your-endpoint/v1',
   },
-  { key: 'model.apiKey', label: 'API 密钥', example: 'sk-...', secret: true },
-  { key: 'model.model', label: '模型名', example: 'your-model' },
+  { key: 'model.apiKey', labelKey: 'apiKey', example: 'sk-...', secret: true },
+  { key: 'model.model', labelKey: 'model', example: 'your-model' },
 ]
 
 export function createIntro(settings: SettingsClient) {
@@ -76,25 +90,42 @@ export function createIntro(settings: SettingsClient) {
   async function needsSetup(): Promise<boolean> {
     const values = await stored()
     if (values['model.verified'] === 'false') return true
-    return FIELDS.some((field) => (values[field.key] ?? '').trim().length === 0)
+    return FIELD_DEFS.some((field) => (values[field.key] ?? '').trim().length === 0)
   }
 
   return {
-    fields: () => FIELDS.map((field) => ({ ...field })),
+    fields: (language: IntroLanguage = 'en'): Field[] => {
+      const copy = introCopy(language)
+      return FIELD_DEFS.map((field) => ({
+        key: field.key,
+        label: copy[field.labelKey],
+        example: field.example,
+        ...(field.secret === undefined ? {} : { secret: field.secret }),
+      }))
+    },
 
-    presets: () => loadPresets(),
+    presets: (language: IntroLanguage = 'en'): Preset[] => {
+      const customLabel = introCopy(language).custom
+      return loadPresets().map((preset) =>
+        preset.id === 'custom' ? { ...preset, label: customLabel } : preset,
+      )
+    },
 
     needsSetup,
 
-    async submit(values: Record<string, unknown>): Promise<{ saved: boolean }> {
-      for (const field of FIELDS) {
+    async submit(
+      values: Record<string, unknown>,
+      language: IntroLanguage = 'en',
+    ): Promise<{ saved: boolean }> {
+      const copy = introCopy(language)
+      for (const field of FIELD_DEFS) {
         const value = String(values[field.key] ?? '').trim()
         if (value.length === 0) {
-          throw new Error(`缺少 ${field.label}。下一步：重新填写 ${field.key}`)
+          throw new IntroError(copy.missing(copy[field.labelKey], field.key))
         }
       }
 
-      for (const field of FIELDS) {
+      for (const field of FIELD_DEFS) {
         await settings.call('set', {
           key: field.key,
           value: String(values[field.key] ?? '').trim(),

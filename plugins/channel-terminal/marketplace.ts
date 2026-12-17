@@ -4,6 +4,9 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { xationHome } from '../../sdk/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
+import { UserFacingError } from './message.ts'
 
 const NAME = /^[a-z0-9][a-z0-9._-]*$/
 
@@ -31,15 +34,20 @@ interface ManifestShape {
   readonly main?: unknown
 }
 
-function readManifest(directory: string): ManifestShape {
+function readManifest(directory: string, language: TuiLanguage): ManifestShape {
+  const copy = terminalCopy(language)
   const file = path.join(directory, 'manifest.json')
   if (!fs.existsSync(file)) {
-    throw new Error(`不是插件目录：${directory}（缺少 manifest.json）；下一步指向含 manifest.json 的目录`)
+    throw new UserFacingError(copy.marketplace.notPluginDirectory(directory))
   }
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as ManifestShape
   } catch (error) {
-    throw new Error(`manifest.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}；下一步修正 manifest.json`)
+    throw new UserFacingError(
+      copy.marketplace.manifestInvalidJson(
+        error instanceof Error ? error.message : String(error),
+      ),
+    )
   }
 }
 
@@ -60,20 +68,22 @@ function copyPlugin(
   requestedTrust: boolean,
   root: string,
   trust: string,
+  language: TuiLanguage,
 ): InstallResult {
+  const copy = terminalCopy(language)
   if (!requestedTrust) {
-    throw new Error('安装插件需要显式信任；下一步在命令末尾加 --trust，并确认来源可信')
+    throw new UserFacingError(copy.marketplace.installTrust)
   }
 
-  const manifest = readManifest(source)
+  const manifest = readManifest(source, language)
   const name = typeof manifest.name === 'string' ? manifest.name : ''
   if (!NAME.test(name) || typeof manifest.main !== 'string' || manifest.main.length === 0) {
-    throw new Error('插件清单缺少合法的 name/main；下一步修正 manifest.json')
+    throw new UserFacingError(copy.marketplace.invalidManifest)
   }
 
   const target = path.join(root, name)
   if (fs.existsSync(target)) {
-    throw new Error(`插件已存在：${name}；下一步先 /market remove ${name} --trust`)
+    throw new UserFacingError(copy.marketplace.alreadyExists(name))
   }
 
   fs.mkdirSync(root, { recursive: true })
@@ -87,12 +97,14 @@ export function installLocal(
   requestedTrust: boolean,
   root: string = pluginsRoot(),
   trust: string = trustFile(),
+  language: TuiLanguage = 'en',
 ): InstallResult {
+  const copy = terminalCopy(language)
   const absolute = path.resolve(source)
   if (!fs.existsSync(absolute) || !fs.statSync(absolute).isDirectory()) {
-    throw new Error(`本地插件目录不存在：${source}；下一步检查路径`)
+    throw new UserFacingError(copy.marketplace.localMissing(source))
   }
-  return copyPlugin(absolute, requestedTrust, root, trust)
+  return copyPlugin(absolute, requestedTrust, root, trust, language)
 }
 
 export function installGit(
@@ -100,12 +112,14 @@ export function installGit(
   requestedTrust: boolean,
   root: string = pluginsRoot(),
   trust: string = trustFile(),
+  language: TuiLanguage = 'en',
 ): InstallResult {
+  const copy = terminalCopy(language)
   if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(url)) {
-    throw new Error(`不支持的 git 地址：${url}；下一步用 https:// 或 git@ 开头的地址`)
+    throw new UserFacingError(copy.marketplace.invalidGit(url))
   }
   if (!requestedTrust) {
-    throw new Error('安装插件需要显式信任；下一步在命令末尾加 --trust，并确认来源可信')
+    throw new UserFacingError(copy.marketplace.installTrust)
   }
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-plugin-'))
@@ -116,9 +130,13 @@ export function installGit(
       timeout: 120_000,
     })
     if (result.status !== 0) {
-      throw new Error(`git clone 失败：${(result.stderr || result.stdout || '').trim() || '没有输出'}；下一步检查网络与地址`)
+      throw new UserFacingError(
+        copy.marketplace.gitCloneFailed(
+          (result.stderr || result.stdout || '').trim() || copy.marketplace.noOutput,
+        ),
+      )
     }
-    return copyPlugin(checkout, requestedTrust, root, trust)
+    return copyPlugin(checkout, requestedTrust, root, trust, language)
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }
@@ -136,7 +154,7 @@ export function listInstalled(root: string = pluginsRoot()): InstalledPlugin[] {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     try {
-      const manifest = readManifest(path.join(root, entry.name))
+      const manifest = readManifest(path.join(root, entry.name), 'en')
       if (typeof manifest.name === 'string' && typeof manifest.version === 'string') {
         plugins.push({ name: manifest.name, version: manifest.version })
       }
@@ -147,11 +165,17 @@ export function listInstalled(root: string = pluginsRoot()): InstalledPlugin[] {
   return plugins.sort((left, right) => left.name.localeCompare(right.name))
 }
 
-export function removePlugin(name: string, requestedTrust: boolean, root: string = pluginsRoot()): boolean {
+export function removePlugin(
+  name: string,
+  requestedTrust: boolean,
+  root: string = pluginsRoot(),
+  language: TuiLanguage = 'en',
+): boolean {
+  const copy = terminalCopy(language)
   if (!requestedTrust) {
-    throw new Error('删除插件需要显式信任；下一步加 --trust')
+    throw new UserFacingError(copy.marketplace.removeTrust)
   }
-  if (!NAME.test(name)) throw new Error(`插件名不合法：${name}；下一步用清单里的 name`)
+  if (!NAME.test(name)) throw new UserFacingError(copy.marketplace.invalidName(name))
   const target = path.join(root, name)
   if (!fs.existsSync(target)) return false
   fs.rmSync(target, { recursive: true, force: true })

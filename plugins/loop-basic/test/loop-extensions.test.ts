@@ -185,7 +185,12 @@ test('项目约定以 system 消息进入模型请求，但不算对话记录', 
     const seen: ModelRequest[] = []
     const model = fakeModel(() => [{ type: 'done', reason: 'stop' }], seen)
 
-    await collect(turnWith(model)({ text: '你好' }, { signal: new AbortController().signal }))
+    await collect(
+      turnWith(model)(
+        { text: '你好', language: 'zh-CN' },
+        { signal: new AbortController().signal },
+      ),
+    )
 
     assert.equal(seen[0]?.messages[0]?.role, 'system')
     assert.match(String(seen[0]?.messages[0]?.content), /项目约定：先写测试/)
@@ -232,7 +237,12 @@ test('系统提示使用工作目录、模型名与可用工具', async () => {
     const seen: ModelRequest[] = []
     const model = fakeModel(() => [{ type: 'done', reason: 'stop' }], seen)
 
-    await collect(turnWith(model)({ text: '你好' }, { signal: new AbortController().signal }))
+    await collect(
+      turnWith(model)(
+        { text: '你好', language: 'zh-CN' },
+        { signal: new AbortController().signal },
+      ),
+    )
 
     const system = String(seen[0]?.messages[0]?.content)
     assert.equal(seen[0]?.messages[0]?.role, 'system')

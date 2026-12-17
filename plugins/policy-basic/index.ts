@@ -4,7 +4,7 @@ import path from 'node:path'
 import { serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import { createPolicy } from './policy.ts'
-import type { DecideInput, Mode, Policy } from './policy.ts'
+import type { DecideInput, Mode, Policy, SessionAllowInput, ToolKind } from './policy.ts'
 import { MODES } from './policy.ts'
 import { loadRules } from './permissions.ts'
 import { createReviewer } from './review.ts'
@@ -12,6 +12,13 @@ import { createReviewer } from './review.ts'
 function initialMode(): Mode {
   const value = process.env['XATION_MODE']
   return value === 'acceptEdits' || value === 'plan' || value === 'auto' ? value : 'manual'
+}
+
+function parseToolKind(value: unknown): ToolKind | undefined {
+  if (value === 'read' || value === 'edit' || value === 'execute' || value === 'network') {
+    return value
+  }
+  return undefined
 }
 
 let policy: Policy | undefined
@@ -32,8 +39,28 @@ const runtime = await serve({
     getMode: () => current().getMode(),
     modes: () => [...MODES],
     permissions: () => loadRules(),
-    allowForSession: (payload) =>
-      current().allowForSession(String((payload as { name?: unknown }).name ?? '')),
+    allowForSession: (payload) => {
+      if (typeof payload === 'string') return current().allowForSession(payload)
+      const input = (payload ?? {}) as {
+        name?: unknown
+        kind?: unknown
+        args?: unknown
+        scope?: unknown
+      }
+      if (typeof input.name !== 'string' || input.name.trim().length === 0) {
+        throw new Error('本会话授权缺少工具名。下一步：传入工具名')
+      }
+
+      const kind = parseToolKind(input.kind)
+
+      const request: SessionAllowInput = {
+        name: input.name,
+        ...(kind === undefined ? {} : { kind }),
+        ...(input.args === undefined ? {} : { args: input.args }),
+        ...(typeof input.scope === 'string' ? { scope: input.scope } : {}),
+      }
+      return current().allowForSession(request)
+    },
     setWorkspace: (payload) => {
       const target = path.resolve(String((payload as { path?: unknown }).path ?? ''))
       if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {

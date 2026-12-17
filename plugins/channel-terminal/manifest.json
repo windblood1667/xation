@@ -13,7 +13,7 @@
     "workedFormat": "一轮结束总结模板（{duration} {tokens}）",
     "notify": "on | off：一轮结束后响铃",
     "themeFile": "自定义主题 JSON 路径",
-    "bindings": "按键到命令的映射"
+    "bindings": "按键到动作或命令的映射（cancel、interrupt 或 /command）"
   },
   "optionalRequires": { "usage-calendar": "^1.0.0" },
   "requires": {

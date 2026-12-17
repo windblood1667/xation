@@ -1,10 +1,13 @@
 import type { Client } from '../../sdk/src/index.ts'
 import type { Key, Theme, ViewEvent } from '../../tui/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
 import { paintInfoLine } from './info-line.ts'
 import { messageOf } from './message.ts'
+import { UserFacingError } from './message.ts'
 import { asUsageCalendarPanel, asUsageDetailPanel } from './usage-response.ts'
 import { renderUsageCalendar } from './usage-view.ts'
 import type { UsageCalendarPanel } from './usage-view.ts'
+import { terminalCopy } from './copy.ts'
 
 function localDay(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -16,24 +19,37 @@ export function createUsagePanel(
   set: (event: ViewEvent) => void,
   theme: () => Theme,
   height: () => number,
+  language: () => TuiLanguage = () => 'en',
 ) {
   let before = 0
   let month: UsageCalendarPanel | null = null
   let selected = ''
   let detail = false
+  let hovered = -1
   let pending: AbortController | undefined
 
-  function draw(): void {
+  function draw(resetScroll = true): void {
     if (!month) return
     const row = month.cells.find((cell) => cell.date === selected)?.row ?? 0
-    set({ type: 'scroll', scroll: Math.max(0, row - Math.max(1, height()) + 1) })
+    const hoveredDate = hovered >= 0 ? month.cells[hovered]?.date ?? '' : ''
+    if (resetScroll) {
+      set({ type: 'scroll', scroll: Math.max(0, row - Math.max(1, height()) + 1) })
+    }
     set({
       type: 'modal',
       modal: {
         title: month.title,
-        lines: renderUsageCalendar(month, theme(), selected, localDay(new Date())),
+        lines: renderUsageCalendar(
+          month,
+          theme(),
+          selected,
+          localDay(new Date()),
+          language(),
+          hoveredDate,
+        ),
         pinned: 1,
         reserve: 1,
+        dismissible: true,
         cells: month.cells.map((cell, index) => ({
           index,
           row: cell.row,
@@ -47,27 +63,30 @@ export function createUsagePanel(
   // 退出后，迟到的插件响应不能重新打开面板。
   async function load(date: string, day: boolean, signal: AbortSignal): Promise<void> {
     if (!client) return
+    const currentLanguage = language()
+    const copy = terminalCopy(currentLanguage)
     let timeout: NodeJS.Timeout | undefined
     let cancel: (() => void) | undefined
     const cancelled = new Promise<void>((resolve, reject) => {
       cancel = resolve
       signal.addEventListener('abort', cancel, { once: true })
       timeout = setTimeout(() => {
-        reject(new Error('用量插件响应超时。下一步：检查插件状态后重试 /usage'))
+        reject(new UserFacingError(copy.usage.timeout))
       }, 5000)
     })
     try {
       const reply = day
-        ? client.call('details', { date })
+        ? client.call('details', { date, language: currentLanguage })
         : client.call('calendar', {
             year: Number(date.slice(0, 4)),
             month: Number(date.slice(5, 7)),
+            language: currentLanguage,
           })
       const raw = await Promise.race([reply, cancelled])
       if (signal.aborted) return
       if (day) {
         const panel = asUsageDetailPanel(raw)
-        if (!panel) throw new Error('明细插件返回的形状不对。下一步：重新构建或安装 usage-calendar')
+        if (!panel) throw new UserFacingError(copy.usage.badDetails)
         const colors = theme()
         const lines = panel.lines.map((line) => paintInfoLine(line, colors))
         if (panel.warning !== undefined) lines.push(colors.yellow(panel.warning))
@@ -75,18 +94,31 @@ export function createUsagePanel(
         selected = date
         detail = true
         set({ type: 'scroll', scroll: 0 })
-        set({ type: 'modal', modal: { title: panel.title, lines, pinned: 1, reserve: 1 } })
+        set({
+          type: 'modal',
+          modal: {
+            title: panel.title,
+            lines,
+            pinned: 1,
+            reserve: 1,
+            dismissible: true,
+          },
+        })
       } else {
         const panel = asUsageCalendarPanel(raw)
-        if (!panel) throw new Error('日历插件返回的形状不对。下一步：重新构建或安装 usage-calendar')
+        if (!panel) throw new UserFacingError(copy.usage.badCalendar)
         month = panel
         selected = date
         detail = false
+        hovered = -1
         draw()
       }
     } catch (error) {
       if (!signal.aborted) {
-        const text = `读取用量${day ? '明细' : '日历'}失败：${messageOf(error)}`
+        const text = copy.usage.readFailed(
+          day ? copy.usage.detailsKind : copy.usage.calendarKind,
+          messageOf(error),
+        )
         set({ type: 'system', text, tone: 'error' })
       }
     } finally {
@@ -99,22 +131,26 @@ export function createUsagePanel(
   function request(date: string, day: boolean): Promise<void> {
     pending?.abort()
     pending = new AbortController()
+    if (!day) hovered = -1
     return load(date, day, pending.signal)
   }
 
   function open(scroll: number): Promise<void> {
+    const copy = terminalCopy(language())
     if (!client) {
-      set({ type: 'system', text: '没有安装用量日历插件；安装 usage-calendar 后可用 /usage' })
+      set({ type: 'system', text: copy.usage.pluginMissing })
       return Promise.resolve()
     }
     before = scroll
+    hovered = -1
     return request(localDay(new Date()), false)
   }
 
   function key(key: Key): void {
-    if (key.type === 'escape') {
+    if (key.type === 'escape' || key.type === 'ctrl-c') {
       pending?.abort()
       pending = undefined
+      hovered = -1
       if (detail) {
         detail = false
         draw()
@@ -156,10 +192,31 @@ export function createUsagePanel(
     return true
   }
 
+  function hover(index: number | null): boolean {
+    if (
+      month === null ||
+      detail ||
+      pending !== undefined ||
+      index === null ||
+      index < 0 ||
+      index >= month.cells.length
+    ) {
+      if (hovered === -1) return false
+      hovered = -1
+      if (month !== null && !detail) draw(false)
+      return true
+    }
+    if (hovered === index) return false
+    hovered = index
+    draw(false)
+    return true
+  }
+
   return {
     get active() { return month !== null || pending !== undefined },
     open,
     key,
     click,
+    hover,
   }
 }

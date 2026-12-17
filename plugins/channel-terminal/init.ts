@@ -1,10 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
 
-export function initProjectMemory(workspace: string): string {
+export function initProjectMemory(workspace: string, language: TuiLanguage = 'en'): string {
+  const copy = terminalCopy(language)
   const target = path.join(workspace, 'XATION.md')
   if (fs.existsSync(target)) {
-    return `XATION.md 已存在：${target}。没有覆盖`
+    return copy.init.alreadyExists(target)
   }
 
   let entries: string[] = []
@@ -21,7 +24,7 @@ export function initProjectMemory(workspace: string): string {
       .map((entry) => `${entry.name}${entry.isDirectory() ? '/' : ''}`)
       .slice(0, 24)
   } catch {
-    return `读不到目录：${workspace}；确认路径存在且可读`
+    return copy.init.directoryUnreadable(workspace)
   }
 
   const detected: string[] = []
@@ -33,11 +36,11 @@ export function initProjectMemory(workspace: string): string {
       const parsed = JSON.parse(fs.readFileSync(packageFile, 'utf8')) as {
         scripts?: Record<string, string>
       }
-      if (parsed.scripts?.['test'] !== undefined) commands.push(`- 测试：${parsed.scripts['test']}`)
-      if (parsed.scripts?.['build'] !== undefined) commands.push(`- 构建：${parsed.scripts['build']}`)
-      if (parsed.scripts?.['dev'] !== undefined) commands.push(`- 开发：${parsed.scripts['dev']}`)
+      if (parsed.scripts?.['test'] !== undefined) commands.push(copy.init.scriptTest(parsed.scripts['test']))
+      if (parsed.scripts?.['build'] !== undefined) commands.push(copy.init.scriptBuild(parsed.scripts['build']))
+      if (parsed.scripts?.['dev'] !== undefined) commands.push(copy.init.scriptDev(parsed.scripts['dev']))
     } catch {
-      detected.push('package.json 无法解析')
+      detected.push(copy.init.packageUnreadable)
     }
   }
   if (fs.existsSync(path.join(workspace, 'go.mod'))) detected.push('Go')
@@ -46,28 +49,30 @@ export function initProjectMemory(workspace: string): string {
   if (fs.existsSync(path.join(workspace, 'README.md'))) detected.push('README')
 
   const content = [
-    '# 项目约定',
+    copy.init.title,
     '',
-    '由 `/init` 生成；按项目实际情况修改。',
+    copy.init.generatedNote,
     '',
-    '## 项目概览',
+    copy.init.overview,
     '',
-    `- 路径：${workspace}`,
-    `- 识别到：${detected.length > 0 ? detected.join('、') : '未识别语言标记'}`,
+    copy.init.path(workspace),
+    copy.init.detected(
+      detected.length > 0 ? detected.join(copy.common.listSeparator) : copy.init.undetected,
+    ),
     '',
-    '## 常用命令',
+    copy.init.commands,
     '',
-    ...(commands.length > 0 ? commands : ['- 还没有从 package.json 识别到 script']),
+    ...(commands.length > 0 ? commands : [copy.init.noScripts]),
     '',
-    '## 目录',
+    copy.init.directory,
     '',
     ...entries.map((entry) => `- ${entry}`),
     '',
-    '## 规则',
+    copy.init.rules,
     '',
-    '- 修改前先读相关文件。',
-    '- 修改后运行对应测试；不能运行时说明原因。',
-    '- 不确定就提问，不要猜。',
+    copy.init.ruleRead,
+    copy.init.ruleTest,
+    copy.init.ruleAsk,
     '',
   ].join('\n')
 
@@ -75,7 +80,7 @@ export function initProjectMemory(workspace: string): string {
     fs.writeFileSync(target, content, 'utf8')
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    return `写不了 XATION.md：${reason}；检查目录权限`
+    return copy.init.writeFailed(reason)
   }
-  return `已生成 ${target}，可以继续编辑`
+  return copy.init.generated(target)
 }

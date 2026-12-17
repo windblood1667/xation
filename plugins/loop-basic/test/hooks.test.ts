@@ -176,7 +176,10 @@ test('hooks: PreToolUse 退出码 2 时工具不执行', async () => {
       fakeEvents(),
     ).turn
     const events = await collect(
-      turn({ text: '写文件' }, { signal: new AbortController().signal }),
+      turn(
+        { text: '写文件', language: 'zh-CN' },
+        { signal: new AbortController().signal },
+      ),
     )
 
     assert.deepEqual(executions, [])
@@ -211,7 +214,10 @@ test('hooks: UserPromptSubmit 退出码 2 时不调用模型', async () => {
       fakeEvents(),
     ).turn
     const events = await collect(
-      turn({ text: '你好' }, { signal: new AbortController().signal }),
+      turn(
+        { text: '你好', language: 'zh-CN' },
+        { signal: new AbortController().signal },
+      ),
     )
 
     assert.equal(seen.length, 0)

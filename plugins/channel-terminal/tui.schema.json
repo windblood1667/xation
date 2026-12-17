@@ -68,8 +68,8 @@
     },
     "bindings": {
       "type": "object",
-      "additionalProperties": { "type": "string" },
-      "description": "按键到命令的映射，例如 { \"ctrl-t\": \"/settings\" }"
+      "additionalProperties": { "type": "string", "minLength": 1 },
+      "description": "按键到动作或命令的映射。动作：cancel / interrupt / none / quit / redraw / transcript / toggle-tools / next-card / previous-card / complete / cycle-mode；其他值作为输入命令执行。例如 { \"ctrl-t\": \"/settings\", \"ctrl-x\": \"cancel\", \"ctrl-g\": \"interrupt\" }"
     }
   }
 }

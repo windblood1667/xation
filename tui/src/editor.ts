@@ -94,6 +94,8 @@ export function applyKey(editor: EditorState, key: Key): KeyResult {
     case 'ctrl':
     case 'shift-tab':
     case 'mouse':
+    case 'drag':
+    case 'release':
     case 'wheel':
       return { editor }
   }

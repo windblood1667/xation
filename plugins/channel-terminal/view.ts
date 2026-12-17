@@ -1,6 +1,12 @@
 import type { TurnView } from '../../contracts/channel/types.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
 
-export function createTurnView(write: (text: string) => void): TurnView {
+export function createTurnView(
+  write: (text: string) => void,
+  language: TuiLanguage = 'en',
+): TurnView {
+  const copy = terminalCopy(language)
   return {
     begin() {},
     event(event) {
@@ -8,7 +14,7 @@ export function createTurnView(write: (text: string) => void): TurnView {
         write(event.text)
         return
       }
-      write(`\n工› ${event.name}: ${event.output.slice(0, 200)}\n`)
+      write(`\n${copy.pipe.toolPrefix} ${event.name}: ${event.output.slice(0, 200)}\n`)
     },
     end() {
       write('\n')

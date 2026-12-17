@@ -17,6 +17,17 @@ test('usage 换算上下文百分比并累计会话 token', () => {
   assert.equal(state.status.tokens, 30)
 })
 
+test('worked 作为助手消息后的独立时间线分支保存', () => {
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'worked',
+    text: 'Worked for 3m 4s, took 3465 tok.',
+  })
+
+  assert.equal(state.messages[0]?.role, 'worked')
+  assert.equal(state.messages[0]?.text, 'Worked for 3m 4s, took 3465 tok.')
+  assert.equal(state.messages[0]?.done, true)
+})
+
 test('窗口未知时不伪造上下文百分比', () => {
   const state = applyEvent(initialState('fullscreen'), {
     type: 'usage',

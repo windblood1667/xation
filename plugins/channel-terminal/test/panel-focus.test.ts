@@ -105,7 +105,8 @@ test('filter: 空查询返回全部，命中只保留匹配行，无结果给明
   const lines = ['alpha', 'Beta', 'gamma']
   assert.deepEqual(filterPanelLines(lines, ''), lines)
   assert.deepEqual(filterPanelLines(lines, 'bet'), ['Beta'])
-  assert.deepEqual(filterPanelLines(lines, 'zzz'), ['（没有匹配项）'])
+  assert.deepEqual(filterPanelLines(lines, 'zzz', 'zh-CN'), ['（没有匹配项）'])
+  assert.deepEqual(filterPanelLines(lines, 'zzz', 'en'), ['(No matches)'])
 })
 
 test('panel-focus: Esc 关闭，Enter 刷新，Shift+Tab 回标签', () => {

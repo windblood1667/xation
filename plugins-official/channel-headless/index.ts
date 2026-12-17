@@ -43,7 +43,17 @@ for await (const line of lines) {
   view.begin()
 
   for await (const event of loop.stream('turn', { text: request.text })) {
-    const chunk = event as { type?: string; text?: string; name?: string; output?: string }
+    const chunk = event as {
+      type?: string
+      text?: string
+      name?: string
+      output?: string
+      id?: string
+    }
+    if (chunk.type === 'approval' && chunk.id !== undefined) {
+      await loop.call('answer', { id: chunk.id, value: 'deny' })
+      continue
+    }
     if (chunk.type === 'text') view.event({ type: 'text', text: chunk.text ?? '' })
     if (chunk.type === 'tool') {
       view.event({ type: 'tool', name: chunk.name ?? '', output: chunk.output ?? '' })

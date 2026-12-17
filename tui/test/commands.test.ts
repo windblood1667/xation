@@ -1,7 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { commandSuggestions, completeCommand, isKnownCommand, matchingCommands } from '../src/commands.ts'
+import {
+  commandSuggestions,
+  commandsFor,
+  completeCommand,
+  isKnownCommand,
+  matchingCommands,
+} from '../src/commands.ts'
 
 test('命令补全：唯一匹配直接补全', () => {
   assert.equal(completeCommand('/he'), '/help')
@@ -35,4 +41,21 @@ test('命令补全：候选列表与完整命令', () => {
   )
   assert.equal(isKnownCommand('/mode'), true)
   assert.equal(isKnownCommand('/nope'), false)
+})
+
+test('命令说明按界面语言切换', () => {
+  const english = commandsFor('en')
+  assert.equal(english.length, 48)
+  assert.equal(
+    english.find((command) => command.name === '/resume')?.description,
+    'Resume a session (latest or id)',
+  )
+  assert.ok(english.every((command) => !/\p{Script=Han}/u.test(command.description)))
+
+  const chinese = matchingCommands('/resume', 'zh-CN')
+  assert.equal(chinese[0]?.description, '恢复会话（latest 或 id）')
+  assert.equal(
+    commandSuggestions('/resu', Number.POSITIVE_INFINITY, 'en')[0]?.description,
+    'Resume a session (latest or id)',
+  )
 })

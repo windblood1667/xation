@@ -1,6 +1,14 @@
 import type { Client } from '../../sdk/src/index.ts'
+import type { TuiLanguage } from '../../tui/src/index.ts'
+import { terminalCopy } from './copy.ts'
+import { UserFacingError } from './message.ts'
 
-export async function testConnection(model: Client, timeoutMs = 15_000): Promise<string> {
+export async function testConnection(
+  model: Client,
+  timeoutMs = 15_000,
+  language: TuiLanguage = 'en',
+): Promise<string> {
+  const copy = terminalCopy(language)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
@@ -9,7 +17,7 @@ export async function testConnection(model: Client, timeoutMs = 15_000): Promise
 
     for await (const event of model.stream(
       'stream',
-      { messages: [{ role: 'user', content: '只回复 ok 两个字符' }], tools: [] },
+      { messages: [{ role: 'user', content: copy.connectivity.probe }], tools: [] },
       { signal: controller.signal },
     )) {
       const chunk = event as { readonly type?: string; readonly text?: string }
@@ -20,11 +28,11 @@ export async function testConnection(model: Client, timeoutMs = 15_000): Promise
     return reply.trim()
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error(`连接超时（${timeoutMs} 毫秒）；下一步检查网络、地址或密钥后重试`)
+      throw new UserFacingError(copy.connectivity.timeout(timeoutMs))
     }
 
     if (error instanceof Error) throw error
-    throw new Error(`连接失败；下一步检查网络、地址或密钥后重试`)
+    throw new UserFacingError(copy.connectivity.failed)
   } finally {
     clearTimeout(timer)
   }

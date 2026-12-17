@@ -9,7 +9,7 @@
 ## 现状
 
 - 微内核（Go）+ 插件 SDK（TypeScript）
-- 默认插件：对话循环、工具聚合、文件工具、MCP、会话路由、终端、策略等（另有可选真模型和树形会话）
+- 默认插件：对话循环、工具聚合、文件工具、命令工具、MCP、会话路由、终端、策略等（另有可选真模型和树形会话）
 - 端到端可用：输入一句话，回答流式逐字出现
 - 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）
 - 体检 24 段，全绿
@@ -49,6 +49,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - 工具调用显示为卡片，默认折叠成一行（工具名 + 行数）；点击卡片或 `Ctrl+E` 展开/收起，`Ctrl+J/K` 可移动焦点后按 `Enter` 切换单张。
 - 思考流单独显示为“思考”卡片，同样支持鼠标点击、`Ctrl+E` 与焦点展开；两个真模型实现分别解析 OpenAI 的 reasoning_content 与 Anthropic 的 thinking_delta。
 - 全屏视图支持鼠标滚轮滚动，也可用 `PgUp` / `PgDn` 翻页、`Ctrl+Home` / `Ctrl+End` 到顶/底；转录视图用 ↑↓ 或滚轮滚动。
+- 鼠标悬停会高亮日历日期、列表项、标签、卡片和底部返回/关闭提示；点击提示行即可返回上一层，不用强制按 Esc。
+- `Esc` 与 `Ctrl+C` 共用取消语义：先关闭当前弹窗或返回上一层；没有弹窗时会中断正在运行的 Agent。输入框有草稿时清空草稿，空输入下 `Ctrl+C` 退出。
 - `/trust` / `/trust add` —— 查看当前目录是否已信任；`/trust add` 信任当前目录，项目 MCP 配置要再 `/cd .` 才会加载
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本
@@ -61,7 +63,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - 回顾模型：`/settings` 的“回顾模型”可选 `current`（跟随当前模型）或 `endpoint`（任意 OpenAI 兼容端点，填地址、模型名、密钥）。本地端点可以把回顾成本降到零，不影响主模型
 - `/doctor` —— 体检插件、模型、信任、hooks、MCP、会话目录和运行时，并给出下一步
 - `/autocompact off|80%|120000` —— 设置自动压缩：关闭、按上下文百分比或按绝对 token 数
-- `/mode <模式>` —— 交给策略插件；`manual` 写文件前会问，允许后本会话不再问
+- `/mode <模式>` —— 交给策略插件；`manual` 写文件或执行命令前弹审批，可选允许本次或本会话允许相同调用
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）
 - `/status` —— 可切换“概览 / 插件 / MCP”标签的状态面板，←→/↑↓ 切换、Enter 刷新、Esc 关闭
 - `/version` —— 内核与插件版本
@@ -79,7 +81,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/connect` —— 用内联输入框填写地址、密钥、模型，保存并测试连接
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
 - `/config` —— 打开设置页，和 `/settings` 相同
-- `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮，点击即回到底部；新内容会显示在按钮上。
+- `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮（英文界面为 `Back to bottom`），点击即回到底部；新内容会显示在按钮上。
 - `Shift+Tab` —— 按 `manual → acceptEdits → plan → auto` 循环权限模式；四种模式按 Pi 配色：manual 灰、plan 青绿、acceptEdits 紫、auto 橙
 - `/help` —— 以系统消息列出全部命令；命令结果也是系统消息，不会显示成工具卡片
 - 输入 `/` 会弹出命令候选：↑↓ 选择、Enter 选中、`Tab` 补全，也可以直接点击；输入框里的有效命令用强调色显示
@@ -88,7 +90,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 状态栏
 
-全屏底部一行按优先级装箱：**上下文百分比 → 思考强度 → 会话 token → 模型**。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度，上下文最后保留。`ctx` 与 token 数正常使用品牌强调色；上下文达到自动压缩阈值或逼近 85% 上限时，整段 `ctx` 在品牌色内以随机速度加亮、变暗，不使用错误红，`/context` 占用条同步加亮。点模式循环权限模式，点模型打开设置页。所有标记只用 `> · │ ! ✓ ✗` 这类常见字符，不依赖特殊字体。
+全屏底部一行按优先级装箱：**上下文百分比 → 完整工作区路径 → 思考强度 → 会话 token → 模型**，各项用 `·` 分隔。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度；完整路径放不下时只省略路径，不挤掉思考强度，上下文最后保留。`ctx` 与 token 数正常使用品牌强调色；上下文达到自动压缩阈值或逼近 85% 上限时，整段 `ctx` 在品牌色内以随机速度加亮、变暗，不使用错误红，`/context` 占用条同步加亮。点模式循环权限模式，点模型打开设置页。所有标记只用 `> · │ ! ✓ ✗` 这类常见字符，不依赖特殊字体。
 
 界面采用统一的极浅底色层级：选中/悬停行、面板标题、卡片标题和状态栏共用一套底色带；`/usage` 日历每格只显示日号，底色四档表示用量，今天用高亮色，选中格底色更强。
 
@@ -110,8 +112,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退最近一次写入；`/rewind` 按消息时间点回退。`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。回退点之后新建且没有旧内容的文件没有检查点，不会被删除。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
-- **自动审批器**：Shift+Tab 的 auto 模式不再无条件放行，而是把工具名、参数、工作目录交给审批器。在 `/settings` 里切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。审批器出错或回答不明确时转人工确认。
-- **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
+- **命令执行**：模型可以通过命令工具在工作目录执行 shell 命令或结构化命令。需要确认时，交互终端显示工具、原因和参数，提供“允许本次 / 本会话允许相同调用 / 拒绝”；本会话授权只绑定相同命令参数、当前会话和当前工作区，不会放行其他命令。管道和无界面通道无法交互，默认拒绝需要确认的命令。
+- **自动审批器**：Shift+Tab 的 auto 模式把工具名、参数、工作目录和用户请求交给当前模型提供方审查，审查放行才执行，拒绝则不执行，要求确认或回答不明确时转人工审批。可在 `/settings` 切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。
+- **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录、禁止联网），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
 - **MCP**：由独立插件 `tool-mcp` 提供，工具经 `tool-hub` 聚合。默认检测 `~/.xation/mcp.json`、`<工作区>/mcp.json`、`<工作区>/.xation/mcp.json`，后读到的同名服务器覆盖前面的；项目文件只在目录已信任时加载。`/settings` 的“MCP 配置检测”可以用逗号分隔的路径替换默认列表，支持 `~` 和相对工作区的路径；`XATION_MCP_FILE` 单文件覆盖、`XATION_MCP_FILES` 列表覆盖仍可用。改完重启或 `/cd` 生效。每个文件仍是 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
 - **插件市场**：`/market list`、`/market install <目录或 git 地址> --trust`、`/market reload <名字>`、`/market remove <名字> --trust [--force]`；安装和删除会先尝试热装载/热卸载，不重启应用，信任来源记录到 `~/.xation/plugin-trust.json`。卸载仍有消费者的插件会显示依赖和危险警告，需要连按 3 次 Enter 确认；管道模式必须显式加 `--force`。
@@ -140,12 +143,16 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
   "notify": "off",
   "scrollOnSend": "on",
   "themeFile": "",
-  "bindings": { "ctrl-t": "/settings" }
+  "bindings": {
+    "ctrl-t": "/settings",
+    "ctrl-x": "cancel",
+    "ctrl-g": "interrupt"
+  }
 }
 ```
 
 - `theme`：`margin-dark` 深色（默认） / `margin-light` 浅色。在 `/settings` → General 切换。旧主题名不再支持。
-- `language`：`en` / `zh-CN`，用于全屏主页、时间线和设置页；部分插件输出仍为中文。
+- `language`：`en` / `zh-CN`，用于终端主页、时间线、命令说明、命令结果、系统消息、设置/会话/回退/存储/市场/诊断面板、首次引导和用量日历；工具、模型与会话存储插件内部的机器结果和错误仍沿用各自输出。
 - `spacing`：`comfortable` 消息之间空一行 / `compact` 紧排
 - `banner`：空会话是否显示启动横幅
 - `prompt`：输入行提示符
@@ -153,11 +160,14 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `suggestionWidth`：命令补全描述的最大列数，默认 36；调小可以避免把输入行挤掉
 - `suggestionLimit`：命令补全最多同时显示几条，默认 8；也可以在 `/config` 的“补全条数”里改
 - `panelHeight`：输入框上方弹窗的固定行数，默认 8；内容不足补空行，超出则滚动
-- `scrollbar`：滚动条策略：`always` 永久、`overflow` 内容超出、`scrolling` 滚动中及后 5 秒、`hidden` 隐藏
+- `scrollbar`：滚动条策略：`always` 永久、`overflow` 内容超出、`scrolling` 滚动中及后 5 秒、`hidden` 隐藏；滚动条支持悬停高亮、点击轨道定位和拖动滑块，正文与弹窗内容都可操作
 - `notify`：一轮结束是否响铃
 - `scrollOnSend`：发送新消息时是否自动回到底部，默认 `on`；关掉后保留当前滚动位置
 - `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。背景角色用 `surface` / `surfaceStrong` / `cell1`–`cell4`，十六进制会自动转成底色；旧文件缺键时回退默认值。模式颜色用 `muted`（manual）、`blue`（plan）、`purple`（acceptEdits）、`accent`（auto）；effort 全部使用品牌强调色，`high` / `xhigh` / `max` 额外使用 `splash` 作为流光高亮
-- `bindings`：Ctrl 键到命令的映射，例如 `{ "ctrl-t": "/settings" }`
+- `bindings`：按键到动作或命令的映射，例如 `{ "ctrl-t": "/settings", "ctrl-x": "cancel", "ctrl-g": "interrupt" }`；直接编辑 `~/.xation/tui.json` 后重启生效。
+  - 按键可写 `escape`（别名 `esc`）、`enter`、`backspace`、`delete`、方向键、`pageup` / `pagedown`、`home` / `end`、`ctrl-home` / `ctrl-end`、`shift-tab`、`tab`（等价 `ctrl-i`）以及 `ctrl-a`–`ctrl-z`（也接受 `Ctrl+X` 写法）。
+  - 动作包括 `cancel`（上下文返回/取消，空闲时打断 Agent）、`interrupt`（只打断运行中的 Agent）、`none`（停用该键）、`quit`、`redraw`、`transcript`、`toggle-tools`、`next-card`、`previous-card`、`complete`、`cycle-mode`；其他字符串会作为输入命令提交，通常以 `/` 开头。
+  - 未写入的键沿用默认值：`Esc` / `Ctrl+C` = `cancel`，`Ctrl+D` = `quit`，`Ctrl+L` = `redraw`，`Ctrl+O` = `transcript`，`Ctrl+E` = `toggle-tools`，`Ctrl+J/K` = 卡片焦点，`Tab` / `Ctrl+I` = 补全，`Shift+Tab` = 循环模式。
 
 配置写错不会让界面起不来：对应的键回退默认值，并作为系统消息说明原因。token 数目前按流式文本估算；等模型插件回报真实用量后会替换。
 

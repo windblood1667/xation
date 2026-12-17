@@ -19,9 +19,16 @@ export type Key =
   | { readonly type: 'ctrl'; readonly key: string }
   | { readonly type: 'shift-tab' }
   | { readonly type: 'mouse'; readonly x: number; readonly y: number; readonly button: number }
+  | { readonly type: 'drag'; readonly x: number; readonly y: number }
+  | { readonly type: 'release'; readonly x: number; readonly y: number }
   | { readonly type: 'move'; readonly x: number; readonly y: number }
   | { readonly type: 'wheel'; readonly direction: 'up' | 'down'; readonly x: number; readonly y: number }
   | { readonly type: 'escape' }
+
+export interface ParsedKeyChunk {
+  readonly keys: Key[]
+  readonly pending: string
+}
 
 const SEQUENCES: ReadonlyArray<{ readonly text: string; readonly key: Key }> = [
   { text: '\x1b[A', key: { type: 'up' } },
@@ -40,8 +47,15 @@ const SEQUENCES: ReadonlyArray<{ readonly text: string; readonly key: Key }> = [
   { text: '\x1b[Z', key: { type: 'shift-tab' } },
 ]
 
-export function parseKeys(chunk: Buffer | string): Key[] {
-  const input = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+function isCsiBody(code: number): boolean {
+  return code >= 0x20 && code <= 0x3f
+}
+
+function isCsiFinal(code: number): boolean {
+  return code >= 0x40 && code <= 0x7e
+}
+
+export function parseKeyChunk(input: string, final = false): ParsedKeyChunk {
   const characters = Array.from(input)
   const keys: Key[] = []
 
@@ -52,19 +66,25 @@ export function parseKeys(chunk: Buffer | string): Key[] {
 
     if (mouse !== null) {
       const button = Number(mouse[1])
+      const x = Number(mouse[2])
+      const y = Number(mouse[3])
       if (mouse[4] === 'M' && button === 0) {
-        keys.push({ type: 'mouse', x: Number(mouse[2]), y: Number(mouse[3]), button })
+        keys.push({ type: 'mouse', x, y, button })
+      } else if (mouse[4] === 'M' && button === 32) {
+        keys.push({ type: 'drag', x, y })
       } else if (mouse[4] === 'M' && button === 35) {
-        keys.push({ type: 'move', x: Number(mouse[2]), y: Number(mouse[3]) })
+        keys.push({ type: 'move', x, y })
       } else if (mouse[4] === 'M' && (button === 64 || button === 65)) {
         keys.push({
           type: 'wheel',
           direction: button === 64 ? 'up' : 'down',
-          x: Number(mouse[2]),
-          y: Number(mouse[3]),
+          x,
+          y,
         })
+      } else if (mouse[4] === 'm' && button === 0) {
+        keys.push({ type: 'release', x, y })
       }
-      index += Array.from(mouse[0]).length
+      index += mouse[0].length
       continue
     }
 
@@ -73,6 +93,59 @@ export function parseKeys(chunk: Buffer | string): Key[] {
     if (sequence !== undefined) {
       keys.push(sequence.key)
       index += Array.from(sequence.text).length
+      continue
+    }
+
+    if (rest.startsWith('\x1b[')) {
+      let end = 2
+      while (end < rest.length) {
+        const code = rest.charCodeAt(end)
+        if (isCsiFinal(code)) break
+        if (!isCsiBody(code)) break
+        end += 1
+      }
+
+      const code = rest.charCodeAt(end)
+      if (end < rest.length && isCsiFinal(code)) {
+        // 未识别的控制序列也必须整体吞掉，不能把参数漏进输入框。
+        index += end + 1
+        continue
+      }
+      if (end < rest.length) {
+        keys.push({ type: 'escape' })
+        index += 1
+        continue
+      }
+      if (!final) return { keys, pending: rest }
+      return { keys, pending: '' }
+    }
+
+    if (rest.startsWith('\x1b]')) {
+      const bell = rest.indexOf('\x07', 2)
+      const terminator = rest.indexOf('\x1b\\', 2)
+      const ends = [bell, terminator].filter((position) => position >= 0)
+      if (ends.length > 0) {
+        const end = Math.min(...ends)
+        index += end + (rest.startsWith('\x1b\\', end) ? 2 : 1)
+        continue
+      }
+      if (!final) return { keys, pending: rest }
+      return { keys, pending: '' }
+    }
+
+    if (rest.startsWith('\x1bO')) {
+      if (rest.length < 3) {
+        if (!final) return { keys, pending: rest }
+        return { keys, pending: '' }
+      }
+      index += 3
+      continue
+    }
+
+    if (rest === '\x1b') {
+      if (!final) return { keys, pending: rest }
+      keys.push({ type: 'escape' })
+      index += 1
       continue
     }
 
@@ -111,5 +184,10 @@ export function parseKeys(chunk: Buffer | string): Key[] {
     index += 1
   }
 
-  return keys
+  return { keys, pending: '' }
+}
+
+export function parseKeys(chunk: Buffer | string): Key[] {
+  const input = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+  return parseKeyChunk(input, true).keys
 }

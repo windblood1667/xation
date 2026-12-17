@@ -55,8 +55,8 @@ INPUT=$(printf '你好\nhttp://127.0.0.1:%s/v1\nsk-test\nfake-model\n' "$PORT")
 OUT1=$(printf '%s\n' "$INPUT" | XATION_SETTINGS_FILE="$SETTINGS" XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
 printf '%s\n' "$OUT1"
 
-printf '%s' "$OUT1" | grep -q 'API 地址：'
-printf '%s' "$OUT1" | grep -q '连接成功'
+printf '%s' "$OUT1" | grep -q 'API endpoint:'
+printf '%s' "$OUT1" | grep -q 'Connection succeeded'
 printf '%s' "$OUT1" | grep -q '配置成功，我在。'
 printf '首次运行完成引导并对话\n'
 
@@ -66,7 +66,7 @@ printf '配置已写入设置文件并通过连通性测试\n'
 
 OUT2=$(printf '你好\n' | XATION_SETTINGS_FILE="$SETTINGS" XATION_SESSION_DIR="$SESSIONS" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
 printf '%s' "$OUT2" | grep -q '配置成功，我在。'
-if printf '%s' "$OUT2" | grep -q 'API 地址：'; then
+if printf '%s' "$OUT2" | grep -q 'API endpoint:'; then
   printf '第二次运行仍然要求配置\n' >&2
   exit 1
 fi
