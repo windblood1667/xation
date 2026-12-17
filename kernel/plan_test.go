@@ -182,3 +182,10 @@ func TestPlanOrderRejectsOptionalSelfDependency(t *testing.T) {
 	_, err := PlanOrder([]*Plugin{selfish}, nil)
 	mustContain(t, err, "session")
 }
+func TestPlanOrderMalformedVersions(t *testing.T) {
+	for _, tc := range [][2]string{{"invalid", "1.0.0"}, {"^1.0.0", "invalid"}} {
+		p := plugin("consumer", nil, map[string]string{"a": tc[0]})
+		_, err := PlanOrder([]*Plugin{p}, map[string]string{"a": tc[1]})
+		mustContain(t, err, "版本")
+	}
+}

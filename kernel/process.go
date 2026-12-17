@@ -15,6 +15,7 @@ import (
 type PluginState string
 
 const (
+	StateUnknown PluginState = "unknown"
 	StatePending PluginState = "pending"
 	StateActive  PluginState = "active"
 	StateFailed  PluginState = "failed"
@@ -43,46 +44,21 @@ type Endpoint interface {
 }
 
 type runningProcess struct {
-	mu       sync.Mutex
-	dir      string
-	manifest *Manifest
-	cmd      *exec.Cmd
-	conn     net.Conn
-	listen   string
-	token    string
-	state    PluginState
-	exitErr  error
-	exited   chan struct{}
-	revokes  []func()
+	writes    sync.Mutex
+	dir       string
+	manifest  *Manifest
+	cmd       *exec.Cmd
+	conn      net.Conn
+	listen    string
+	token     string
+	state     PluginState
+	reason    string
+	discovery bool
+	exited    chan struct{}
 }
 
 func (p *runningProcess) Binding() (string, string, bool) {
 	return p.listen, p.token, p.listen != ""
-}
-
-func (p *runningProcess) State() PluginState {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.state
-}
-
-func (p *runningProcess) setState(state PluginState) {
-	p.mu.Lock()
-	p.state = state
-	p.mu.Unlock()
-}
-
-func (p *runningProcess) wait() {
-	err := p.cmd.Wait()
-
-	p.mu.Lock()
-	p.exitErr = err
-	if p.state == StateActive {
-		p.state = StateFailed
-	}
-	p.mu.Unlock()
-
-	close(p.exited)
 }
 
 func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console bool, log io.Writer, extra ...string) (*exec.Cmd, error) {
@@ -103,9 +79,13 @@ func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console
 		cmd.Stderr = os.Stderr
 	} else {
 		cmd.Stdout = io.Discard
+		if log == nil {
+			log = os.Stderr
+		}
 		cmd.Stderr = log
 	}
 
+	cmd.WaitDelay = 250 * time.Millisecond
 	if err := cmd.Start(); err != nil {
 		return nil, &DependencyError{
 			Plugin:     plugin.Manifest.Name,
@@ -145,22 +125,28 @@ func sameCapabilities(left, right map[string]string) bool {
 	return maps.Equal(left, right)
 }
 
-func (p *runningProcess) stop(timeout time.Duration) {
-	if p.State() == StateStopped {
-		return
+func (p *runningProcess) send(msg Message, deadline time.Time) error {
+	p.writes.Lock()
+	defer p.writes.Unlock()
+	p.conn.SetWriteDeadline(deadline)
+	return WriteMessage(p.conn, msg)
+}
+func (p *runningProcess) stop(deadline time.Time) {
+	if p.conn != nil {
+		p.send(Message{Type: "shutdown"}, deadline)
+		p.conn.Close()
 	}
-
-	_ = WriteMessage(p.conn, Message{Type: "shutdown"})
-	_ = p.conn.Close()
-
 	select {
 	case <-p.exited:
-	case <-time.After(timeout):
-		if p.cmd.Process != nil {
-			_ = p.cmd.Process.Kill()
+		return
+	case <-time.After(time.Until(deadline)):
+		if p.cmd != nil && p.cmd.Process != nil {
+			p.cmd.Process.Kill()
 		}
-		<-p.exited
 	}
-
-	p.setState(StateStopped)
+	select {
+	case <-p.exited:
+	case <-time.After(250 * time.Millisecond):
+		fmt.Fprintf(os.Stderr, "插件 %s 未确认退出。下一步：检查进程状态\n", p.manifest.Name)
+	}
 }

@@ -1,11 +1,8 @@
 package kernel
 
 import (
-	"fmt"
-	"sort"
-	"strings"
-
 	"github.com/Masterminds/semver/v3"
+	"strings"
 )
 
 type Plugin struct {
@@ -14,157 +11,82 @@ type Plugin struct {
 }
 
 func PlanOrder(plugins []*Plugin, builtins map[string]string) ([]*Plugin, error) {
-	providers := make(map[string]*Plugin, len(plugins))
-
-	for _, plugin := range plugins {
-		for capability := range plugin.Manifest.Provides {
-			if _, builtin := builtins[capability]; builtin {
-				return nil, &DependencyError{
-					Plugin:     plugin.Manifest.Name,
-					Capability: capability,
-					Reason:     "该能力由内核自带，插件不能再提供",
+	providers := map[string]*Plugin{}
+	names := map[string]bool{}
+	edges := map[*Plugin]map[*Plugin]bool{}
+	for _, p := range plugins {
+		name := p.Manifest.Name
+		if names[name] {
+			return nil, &ManifestError{"name", "插件重名：" + name}
+		}
+		names[name] = true
+		edges[p] = map[*Plugin]bool{}
+		for k, v := range p.Manifest.Provides {
+			if _, ok := builtins[k]; ok {
+				return nil, &DependencyError{name, k, "不能重复提供内核自带能力"}
+			}
+			if providers[k] != nil {
+				return nil, &DependencyError{name, k, "重复提供，已有 " + providers[k].Manifest.Name}
+			}
+			if _, err := semver.StrictNewVersion(v); err != nil {
+				return nil, &DependencyError{name, k, "版本不合法：" + v}
+			}
+			providers[k] = p
+		}
+	}
+	for _, p := range plugins {
+		m := p.Manifest
+		for i, deps := range []map[string]string{m.Requires, m.OptionalRequires} {
+			for k, c := range deps {
+				required, err := semver.NewConstraint(c)
+				if err != nil {
+					return nil, &DependencyError{m.Name, k, "版本范围不合法：" + c}
 				}
-			}
-			if other, taken := providers[capability]; taken {
-				return nil, &DependencyError{
-					Plugin:     plugin.Manifest.Name,
-					Capability: capability,
-					Reason:     "被重复提供，已由 " + other.Manifest.Name + " 提供",
-				}
-			}
-			providers[capability] = plugin
-		}
-	}
-
-	position := make(map[*Plugin]int, len(plugins))
-	for index, plugin := range plugins {
-		position[plugin] = index
-	}
-
-	indegree := make(map[*Plugin]int, len(plugins))
-	dependents := make(map[*Plugin][]*Plugin, len(plugins))
-	for _, plugin := range plugins {
-		indegree[plugin] = 0
-	}
-
-	for _, plugin := range plugins {
-		if err := linkDependencies(plugin, plugin.Manifest.Requires, providers, builtins, true, indegree, dependents); err != nil {
-			return nil, err
-		}
-		if err := linkDependencies(plugin, plugin.Manifest.OptionalRequires, providers, nil, false, indegree, dependents); err != nil {
-			return nil, err
-		}
-	}
-
-	ready := make([]*Plugin, 0, len(plugins))
-	for _, plugin := range plugins {
-		if indegree[plugin] == 0 {
-			ready = append(ready, plugin)
-		}
-	}
-
-	ordered := make([]*Plugin, 0, len(plugins))
-	for len(ready) > 0 {
-		sort.SliceStable(ready, func(left, right int) bool {
-			return position[ready[left]] < position[ready[right]]
-		})
-
-		next := ready[0]
-		ready = ready[1:]
-		ordered = append(ordered, next)
-
-		for _, dependent := range dependents[next] {
-			indegree[dependent]--
-			if indegree[dependent] == 0 {
-				ready = append(ready, dependent)
-			}
-		}
-	}
-
-	if len(ordered) != len(plugins) {
-		remaining := make([]string, 0, len(plugins)-len(ordered))
-		for _, plugin := range plugins {
-			placed := false
-			for _, done := range ordered {
-				if done == plugin {
-					placed = true
-					break
-				}
-			}
-			if !placed {
-				remaining = append(remaining, plugin.Manifest.Name)
-			}
-		}
-
-		return nil, &DependencyError{
-			Plugin:     strings.Join(remaining, "、"),
-			Capability: "循环依赖",
-			Reason:     "这些插件互相依赖，无法确定顺序：" + strings.Join(remaining, "、"),
-		}
-	}
-
-	return ordered, nil
-}
-
-func linkDependencies(
-	plugin *Plugin,
-	requires map[string]string,
-	providers map[string]*Plugin,
-	builtins map[string]string,
-	required bool,
-	indegree map[*Plugin]int,
-	dependents map[*Plugin][]*Plugin,
-) error {
-	for capability, constraint := range requires {
-		provider, found := providers[capability]
-		if !found {
-			if version, builtin := builtins[capability]; builtin {
-				wanted, _ := semver.NewConstraint(constraint)
-				provided, _ := semver.StrictNewVersion(version)
-				if !wanted.Check(provided) {
-					return &DependencyError{
-						Plugin:     plugin.Manifest.Name,
-						Capability: capability,
-						Reason:     "内核自带版本 " + version + " 不满足 " + constraint,
+				version, ok := builtins[k]
+				if source := providers[k]; source != nil {
+					if source == p {
+						return nil, &DependencyError{m.Name, k, "不能依赖自身"}
 					}
+					edges[p][source] = true
+					version, ok = source.Manifest.Provides[k]
 				}
-				continue
-			}
-			if !required {
-				continue
-			}
-			return &DependencyError{
-				Plugin:     plugin.Manifest.Name,
-				Capability: capability,
-				Reason:     "没有插件提供该能力",
-			}
-		}
-
-		if provider == plugin {
-			return &DependencyError{
-				Plugin:     plugin.Manifest.Name,
-				Capability: capability,
-				Reason:     "不能依赖自己提供的能力",
+				if !ok && i == 1 {
+					continue
+				}
+				if !ok {
+					return nil, &DependencyError{m.Name, k, "没有插件提供该能力"}
+				}
+				v, err := semver.StrictNewVersion(version)
+				if err != nil || !required.Check(v) {
+					return nil, &DependencyError{m.Name, k, "版本 " + version + " 不满足 " + c}
+				}
 			}
 		}
-
-		provided, _ := semver.StrictNewVersion(provider.Manifest.Provides[capability])
-		wanted, _ := semver.NewConstraint(constraint)
-		if !wanted.Check(provided) {
-			return &DependencyError{
-				Plugin:     plugin.Manifest.Name,
-				Capability: capability,
-				Reason: fmt.Sprintf(
-					"要求 %s，但 %s 提供的是 %s",
-					constraint,
-					provider.Manifest.Name,
-					provider.Manifest.Provides[capability],
-				),
-			}
-		}
-
-		indegree[plugin]++
-		dependents[provider] = append(dependents[provider], plugin)
 	}
-	return nil
+	// 每轮选择输入中第一个就绪项，保持稳定顺序。
+	var order []*Plugin
+	for len(edges) > 0 {
+		var next *Plugin
+		for _, p := range plugins {
+			if e, ok := edges[p]; ok && len(e) == 0 {
+				next = p
+				break
+			}
+		}
+		if next == nil {
+			var blocked []string
+			for _, p := range plugins {
+				if edges[p] != nil {
+					blocked = append(blocked, p.Manifest.Name)
+				}
+			}
+			return nil, &DependencyError{strings.Join(blocked, "、"), "循环依赖", "无法确定启动顺序"}
+		}
+		delete(edges, next)
+		for _, e := range edges {
+			delete(e, next)
+		}
+		order = append(order, next)
+	}
+	return order, nil
 }

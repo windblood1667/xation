@@ -1,8 +1,9 @@
 package kernel
 
 import (
+	"context"
 	"crypto/rand"
-	"encoding/hex"
+	"fmt"
 	"io"
 	"sort"
 	"sync"
@@ -10,306 +11,231 @@ import (
 )
 
 type Supervisor struct {
-	launcher         Launcher
-	loader           func(dir string) (*Plugin, error)
-	handshakeTimeout time.Duration
-	log              io.Writer
-	registry         *Registry
-	console          string
-	pluginsRoot      string
-
-	mu      sync.Mutex
-	control *controlServer
-	running []*runningProcess
-	byName  map[string]*runningProcess
-	failed  map[string]PluginStatus
-	revokes []func()
-	host    *hostService
+	mu                   sync.Mutex
+	launcher             Launcher
+	loader               func(string) (*Plugin, error)
+	handshakeTimeout     time.Duration
+	log                  io.Writer
+	registry             *Registry
+	console, pluginsRoot string
+	byName               map[string]*runningProcess
+	history              map[string]PluginStatus
+	busy                 map[string]bool
+	host                 *hostService
+	revoke               func()
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	ops                  sync.WaitGroup
+	booting              bool
+	closed               chan struct{}
 }
 
-// reusedBinding lets a restarted plugin keep the address and token consumers
-// already hold, so they can reconnect without being rebound.
-type reusedBinding struct {
-	listen string
-	token  string
+func NewSupervisor(launcher Launcher, timeout time.Duration, log io.Writer) *Supervisor {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Supervisor{launcher: launcher, handshakeTimeout: timeout, log: log, registry: NewRegistry(), byName: map[string]*runningProcess{}, history: map[string]PluginStatus{}, busy: map[string]bool{}, ctx: ctx, cancel: cancel, closed: make(chan struct{})}
 }
-
-func NewSupervisor(launcher Launcher, handshakeTimeout time.Duration, log io.Writer) *Supervisor {
-	return &Supervisor{
-		launcher:         launcher,
-		handshakeTimeout: handshakeTimeout,
-		log:              log,
-		registry:         NewRegistry(),
-		running:          make([]*runningProcess, 0, 8),
-		byName:           make(map[string]*runningProcess, 8),
-		failed:           make(map[string]PluginStatus, 4),
-	}
-}
-
-func (s *Supervisor) SetConsole(pluginName string) {
-	s.console = pluginName
-}
-
+func (s *Supervisor) SetConsole(name string) { s.console = name }
 func (s *Supervisor) SetPluginsRoot(root string) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.pluginsRoot = root
-	s.mu.Unlock()
 }
-
-func (s *Supervisor) SetLoader(loader func(dir string) (*Plugin, error)) {
+func (s *Supervisor) SetLoader(loader func(string) (*Plugin, error)) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.loader = loader
-	s.mu.Unlock()
 }
-
-func (s *Supervisor) Registry() *Registry {
-	return s.registry
-}
-
-func builtinCapabilities() map[string]string {
-	return map[string]string{"host": "1.0.0"}
-}
-
-func BuiltinCapabilities() map[string]string {
-	return builtinCapabilities()
-}
-
-func newToken() string {
-	buffer := make([]byte, 16)
-	if _, err := rand.Read(buffer); err != nil {
-		return ""
-	}
-	return hex.EncodeToString(buffer)
-}
-
-func (s *Supervisor) Boot(plugins []*Plugin) error {
+func (s *Supervisor) Registry() *Registry    { return s.registry }
+func builtinCapabilities() map[string]string { return map[string]string{"host": "1.0.0"} }
+func BuiltinCapabilities() map[string]string { return builtinCapabilities() }
+func newToken() string                       { return rand.Text() }
+func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 	order, err := PlanOrder(plugins, builtinCapabilities())
 	if err != nil {
 		return err
 	}
-
-	control, err := newControlServer()
+	s.mu.Lock()
+	if s.booting || s.host != nil || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		return fmt.Errorf("宿主不可重复启动。下一步：重新创建宿主")
+	}
+	s.booting = true
+	s.ops.Add(1)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.booting = false
+		s.mu.Unlock()
+		s.ops.Done()
+		if err != nil {
+			s.Shutdown()
+		}
+	}()
+	h, err := newHostService(s)
 	if err != nil {
 		return err
 	}
-
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.control = control
-
-	host, err := newHostService(s)
+	s.host = h
+	s.revoke, err = s.registry.Provide("host", "1.0.0", h)
+	s.mu.Unlock()
 	if err != nil {
-		return s.failBoot(nil, err, false)
+		return err
 	}
-	s.host = host
-
-	revokeHost, err := s.registry.Provide("host", "1.0.0", host)
-	if err != nil {
-		return s.failBoot(nil, err, false)
-	}
-	s.revokes = append(s.revokes, revokeHost)
-
-	for _, plugin := range order {
-		if _, err := s.startLocked(plugin, nil); err != nil {
-			return s.failBoot(nil, err, false)
+	for _, p := range order {
+		if _, err = s.activate(p, nil); err != nil {
+			return err
 		}
 	}
-
 	return nil
 }
-
-func (s *Supervisor) startLocked(plugin *Plugin, reuse *reusedBinding) (*runningProcess, error) {
-	env := make([]string, 0, 2)
-	token := newToken()
-	if reuse != nil {
-		env = append(env, "XATION_LISTEN="+reuse.listen, "XATION_TOKEN="+reuse.token)
-		token = reuse.token
+func (s *Supervisor) activate(plugin *Plugin, old *runningProcess) (PluginStatus, error) {
+	if err := s.ctx.Err(); err != nil {
+		return PluginStatus{}, err
 	}
-
-	cmd, err := spawnProcess(plugin, s.launcher, s.control.endpoint, plugin.Manifest.Name == s.console, s.log, env...)
+	p, err := s.launch(s.ctx, plugin, old)
 	if err != nil {
-		return nil, err
+		return PluginStatus{}, err
 	}
-
-	process := &runningProcess{
-		dir:      plugin.Dir,
-		manifest: plugin.Manifest,
-		cmd:      cmd,
-		exited:   make(chan struct{}),
-		state:    StatePending,
-		token:    token,
-	}
-	go process.wait()
-
-	entry, err := s.control.Await(s.handshakeTimeout)
+	s.mu.Lock()
+	status, err := s.commit(p, old)
+	s.mu.Unlock()
 	if err != nil {
-		return nil, s.discardLocked(process, err, false)
+		p.stop(time.Now())
+		return status, err
 	}
-
-	process.conn = entry.conn
-	if entry.hello.Name != plugin.Manifest.Name {
-		return nil, s.discardLocked(process, &DependencyError{
-			Plugin:     plugin.Manifest.Name,
-			Capability: "握手",
-			Reason:     "控制通道上先连上来的是 " + entry.hello.Name + "，与清单不符",
-		}, false)
+	if p.discovery {
+		go s.resolve(p)
 	}
-
-	if err := verifyHello(plugin.Manifest, entry.hello); err != nil {
-		return nil, s.discardLocked(process, err, false)
+	if old != nil {
+		old.stop(time.Now().Add(4 * time.Second))
 	}
-
-	process.listen = entry.hello.Listen
-
-	bindings, err := s.bindingsFor(plugin)
-	if err != nil {
-		return nil, s.discardLocked(process, err, true)
-	}
-
-	welcome := Message{
-		Type:     "welcome",
-		Protocol: ProtocolVersion,
-		Token:    process.token,
-		Bindings: bindings,
-	}
-	if err := WriteMessage(process.conn, welcome); err != nil {
-		return nil, s.discardLocked(process, err, true)
-	}
-
-	process.setState(StateActive)
-	for capability, version := range plugin.Manifest.Provides {
-		revoke, err := s.registry.Provide(capability, version, process)
-		if err != nil {
-			return nil, s.discardLocked(process, err, true)
-		}
-		process.revokes = append(process.revokes, revoke)
-	}
-
-	s.running = append(s.running, process)
-	s.byName[plugin.Manifest.Name] = process
-	delete(s.failed, plugin.Manifest.Name)
-	return process, nil
+	return status, nil
 }
-
-func (s *Supervisor) discardLocked(process *runningProcess, err error, graceful bool) error {
-	for index := len(process.revokes) - 1; index >= 0; index-- {
-		process.revokes[index]()
+func (s *Supervisor) commit(p, old *runningProcess) (PluginStatus, error) {
+	m := p.manifest
+	if s.ctx.Err() != nil || s.byName[m.Name] != old || p.state == StateFailed {
+		return PluginStatus{}, handshakeError(m, "启动期间状态发生变化")
 	}
-	process.revokes = nil
-
-	if graceful {
-		process.stop(2 * time.Second)
-	} else {
-		if process.conn != nil {
-			_ = process.conn.Close()
+	if old != nil && old.listen != p.listen {
+		for _, dep := range s.dependentsLocked(m.Name) {
+			if !s.byName[dep.Plugin].discovery {
+				return PluginStatus{}, handshakeError(m, "已有消费者不支持地址刷新，请重启")
+			}
 		}
-		if process.cmd.Process != nil {
-			_ = process.cmd.Process.Kill()
-		}
-		<-process.exited
 	}
-	process.setState(StateStopped)
-	return err
+	if old != nil && (!p.discovery || p.listen == "") {
+		return PluginStatus{}, handshakeError(m, "候选缺少就绪确认或监听地址，请重启")
+	}
+	if !s.booting {
+		if err := s.validate(&Plugin{p.dir, m}, old); err != nil {
+			return PluginStatus{}, err
+		}
+	}
+	if _, err := s.bindingsFor(&Plugin{p.dir, m}); err != nil {
+		return PluginStatus{}, err
+	}
+	if err := s.registry.replace(old, p); err != nil {
+		return PluginStatus{}, err
+	}
+	p.state = StateActive
+	s.byName[m.Name] = p
+	delete(s.history, m.Name)
+	return statusOf(p), nil
 }
-
-func (s *Supervisor) failBoot(process *runningProcess, err error, graceful bool) error {
-	if process != nil {
-		s.discardLocked(process, err, graceful)
-	}
-	s.shutdownLocked()
-	return err
-}
-
-func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
-	all := make(map[string]string, len(plugin.Manifest.Requires)+len(plugin.Manifest.OptionalRequires))
-	for capability, constraint := range plugin.Manifest.Requires {
-		all[capability] = constraint
-	}
-	for capability, constraint := range plugin.Manifest.OptionalRequires {
-		if s.registry.Has(capability) {
-			all[capability] = constraint
+func (s *Supervisor) bindingsFor(p *Plugin) (map[string]Binding, error) {
+	out := map[string]Binding{}
+	for i, deps := range []map[string]string{p.Manifest.Requires, p.Manifest.OptionalRequires} {
+		for k, c := range deps {
+			if i == 1 && !s.registry.Has(k) {
+				continue
+			}
+			b, err := s.bindingFor(p, k, c)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = b
 		}
 	}
-
-	bindings := make(map[string]Binding, len(all))
-	for capability, constraint := range all {
-		binding, err := s.bindingFor(plugin, capability, constraint)
-		if err != nil {
-			return nil, err
-		}
-		bindings[capability] = binding
-	}
-	return bindings, nil
+	return out, nil
 }
-
-func (s *Supervisor) bindingFor(plugin *Plugin, capability, constraint string) (Binding, error) {
-	endpoint, err := s.registry.Consume(capability, constraint)
+func (s *Supervisor) bindingFor(p *Plugin, k, c string) (Binding, error) {
+	raw, err := s.registry.Consume(k, c)
 	if err != nil {
 		return Binding{}, err
 	}
-
-	provider, ok := endpoint.(Endpoint)
-	if !ok {
-		return Binding{}, &DependencyError{
-			Plugin:     plugin.Manifest.Name,
-			Capability: capability,
-			Reason:     "提供者不是可连接的端口",
+	if provider, ok := raw.(Endpoint); ok {
+		if a, t, valid := provider.Binding(); valid && a != "" {
+			return Binding{a, t}, nil
 		}
 	}
-
-	address, token, ok := provider.Binding()
-	if !ok || address == "" {
-		return Binding{}, &DependencyError{
-			Plugin:     plugin.Manifest.Name,
-			Capability: capability,
-			Reason:     "提供者没有报告监听地址",
-		}
-	}
-
-	return Binding{Address: address, Token: token}, nil
+	return Binding{}, &DependencyError{p.Manifest.Name, k, "提供者没有报告监听地址"}
 }
-
 func (s *Supervisor) Shutdown() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.shutdownLocked()
-}
-
-func (s *Supervisor) shutdownLocked() {
-	for _, revoke := range s.revokes {
-		revoke()
-	}
-	s.revokes = nil
-
-	for len(s.running) > 0 {
-		s.removeLocked(s.running[len(s.running)-1])
-	}
-	s.running = nil
-	s.byName = make(map[string]*runningProcess)
-	s.failed = make(map[string]PluginStatus)
-
-	if s.control != nil {
-		s.control.Close()
-		s.control = nil
-	}
-
-	if s.host != nil {
-		s.host.Close()
-		s.host = nil
-	}
-}
-
-func (s *Supervisor) WaitConsole() {
-	s.mu.Lock()
-	process := s.byName[s.console]
-	s.mu.Unlock()
-
-	if process == nil {
+	if s.ctx.Err() != nil {
+		s.mu.Unlock()
+		<-s.closed
 		return
 	}
-
-	<-process.exited
+	s.cancel()
+	defer close(s.closed)
+	deadline := time.Now().Add(4 * time.Second)
+	groups := [][]*runningProcess{}
+	for len(s.byName) > 0 {
+		var group []*runningProcess
+		for name, p := range s.byName {
+			if p.state == StateFailed || len(s.dependentsLocked(name)) == 0 {
+				group = append(group, p)
+			}
+		}
+		if len(group) == 0 {
+			panic("依赖图出现循环")
+		}
+		for _, p := range group {
+			s.detach(p)
+		}
+		groups = append(groups, group)
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.ops.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		fmt.Fprintln(s.logWriter(), "插件操作未完成。下一步：检查启动日志")
+	}
+	s.mu.Lock()
+	host := s.host
+	if s.revoke != nil {
+		s.revoke()
+	}
+	s.mu.Unlock()
+	if host != nil {
+		host.Close()
+	}
+	for i, group := range groups {
+		end := time.Now().Add(time.Until(deadline) / time.Duration(len(groups)-i))
+		var wg sync.WaitGroup
+		for _, p := range group {
+			wg.Go(func() { p.stop(end) })
+		}
+		wg.Wait()
+	}
+}
+func (s *Supervisor) logWriter() io.Writer {
+	if s.log != nil {
+		return s.log
+	}
+	return io.Discard
+}
+func (s *Supervisor) WaitConsole() {
+	s.mu.Lock()
+	p := s.byName[s.console]
+	s.mu.Unlock()
+	if p != nil {
+		<-p.exited
+	}
 }
 
 type PluginStatus struct {
@@ -321,43 +247,36 @@ type PluginStatus struct {
 	Reason   string            `json:"reason,omitempty"`
 }
 
-func statusOf(process *runningProcess) PluginStatus {
-	return PluginStatus{
-		Name:     process.manifest.Name,
-		Version:  process.manifest.Version,
-		State:    process.State(),
-		Provides: process.manifest.Provides,
-		Requires: process.manifest.Requires,
-	}
+func statusOf(p *runningProcess) PluginStatus {
+	m := p.manifest
+	return PluginStatus{m.Name, m.Version, p.state, m.Provides, m.Requires, p.reason}
 }
-
 func (s *Supervisor) Status() []PluginStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	out := make([]PluginStatus, 0, len(s.running)+len(s.failed))
-	for _, process := range s.running {
-		out = append(out, statusOf(process))
+	out := []PluginStatus{}
+	for _, p := range s.byName {
+		out = append(out, statusOf(p))
 	}
-	for _, status := range s.failed {
-		out = append(out, status)
+	for _, v := range s.history {
+		if v.State == StateFailed {
+			out = append(out, v)
+		}
 	}
-
-	sort.Slice(out, func(left, right int) bool { return out[left].Name < out[right].Name })
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
-
 func (s *Supervisor) StateOf(name string) PluginState {
 	s.mu.Lock()
-	process, found := s.byName[name]
-	failed, missing := s.failed[name]
-	s.mu.Unlock()
-
-	if found {
-		return process.State()
+	defer s.mu.Unlock()
+	if p := s.byName[name]; p != nil {
+		return p.state
 	}
-	if missing {
-		return failed.State
+	if s.busy[name] {
+		return StatePending
 	}
-	return StatePending
+	if v, ok := s.history[name]; ok {
+		return v.State
+	}
+	return StateUnknown
 }

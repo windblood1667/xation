@@ -47,6 +47,7 @@ func TestHelperProcess(t *testing.T) {
 		Version:  version,
 		Provides: provides,
 		Listen:   listen,
+		Method:   "resolve",
 	}
 
 	endpoint := os.Getenv("XATION_CONTROL")
@@ -66,6 +67,9 @@ func TestHelperProcess(t *testing.T) {
 	}
 
 	if _, err := ReadMessage(conn); err != nil {
+		os.Exit(1)
+	}
+	if err := WriteMessage(conn, Message{Type: "ready"}); err != nil {
 		os.Exit(1)
 	}
 

@@ -191,9 +191,6 @@ func homeDir() string {
 }
 
 func seedHome() {
-	if os.Getenv("XATION_HOME") != "" {
-		return
-	}
 	template, home := filepath.Join(executableDir(), ".xation"), homeDir()
 	// Nothing to seed when the template already is the data root.
 	if seedMissing(template, home) {

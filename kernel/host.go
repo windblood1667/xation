@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"time"
 )
 
 type hostService struct {
@@ -50,11 +51,13 @@ func (h *hostService) acceptLoop() {
 func (h *hostService) handle(conn net.Conn) {
 	defer conn.Close()
 
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	hello, err := ReadMessage(conn)
 	if err != nil || hello.Type != "connect" || hello.Token != h.token {
 		return
 	}
 
+	conn.SetReadDeadline(time.Time{})
 	for {
 		message, err := ReadMessage(conn)
 		if err != nil {

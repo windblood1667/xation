@@ -1,37 +1,14 @@
 package kernel
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"context"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"time"
 )
-
-type controlConn struct {
-	conn  net.Conn
-	hello Message
-}
-
-type controlServer struct {
-	listener net.Listener
-	endpoint string
-	incoming chan *controlConn
-	closed   chan struct{}
-	once     sync.Once
-}
-
-func uniqueSuffix() string {
-	buffer := make([]byte, 8)
-	if _, err := rand.Read(buffer); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(buffer)
-}
 
 func runtimeDir() (string, error) {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
@@ -59,7 +36,7 @@ func listenLocal(prefix string) (net.Listener, string, error) {
 		return nil, "", err
 	}
 
-	socket := filepath.Join(dir, fmt.Sprintf("%s-%d-%s.sock", prefix, os.Getpid(), uniqueSuffix()))
+	socket := filepath.Join(dir, fmt.Sprintf("%s-%d-%s.sock", prefix, os.Getpid(), newToken()[:12]))
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return nil, "", fmt.Errorf("无法监听 %s：%v。下一步：检查该目录是否可写", socket, err)
@@ -68,74 +45,109 @@ func listenLocal(prefix string) (net.Listener, string, error) {
 	return listener, socket, nil
 }
 
-func newControlServer() (*controlServer, error) {
-	listener, address, err := listenLocal("control")
+// 每次启动独享一个短期监听器，不存在跨代的握手队列。
+func (s *Supervisor) launch(ctx context.Context, plugin *Plugin, old *runningProcess) (*runningProcess, error) {
+	listener, endpoint, err := listenLocal("control")
 	if err != nil {
 		return nil, err
 	}
-
-	endpoint := address
+	defer listener.Close()
 	if runtime.GOOS != "windows" {
-		endpoint = "unix:" + address
+		endpoint = "unix:" + endpoint
 	}
-
-	server := &controlServer{
-		listener: listener,
-		endpoint: endpoint,
-		incoming: make(chan *controlConn, 8),
-		closed:   make(chan struct{}),
+	ctx, cancel := context.WithTimeout(ctx, s.handshakeTimeout)
+	defer cancel()
+	defer context.AfterFunc(ctx, func() { listener.Close() })()
+	m := plugin.Manifest
+	cmd, err := spawnProcess(plugin, s.launcher, endpoint, m.Name == s.console, s.log)
+	if err != nil {
+		return nil, err
 	}
-
-	go server.acceptLoop()
-	return server, nil
+	p := &runningProcess{manifest: m, dir: plugin.Dir, cmd: cmd, token: newToken(), exited: make(chan struct{}), state: StatePending}
+	if old != nil {
+		p.token = old.token
+	}
+	go func() {
+		err := cmd.Wait()
+		cancel()
+		s.mu.Lock()
+		p.state = StateFailed
+		if s.byName[m.Name] == p {
+			s.registry.replace(p, nil)
+			p.reason = fmt.Sprintf("插件 %s 退出：%v。下一步：检查日志后手动重载", m.Name, err)
+			if p.conn != nil {
+				p.conn.Close()
+			}
+		}
+		close(p.exited)
+		s.mu.Unlock()
+	}()
+	conn, err := listener.Accept()
+	if err == nil {
+		p.conn = conn
+		deadline, _ := ctx.Deadline()
+		conn.SetDeadline(deadline)
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		err = s.handshake(p, plugin)
+		if stop() && err == nil {
+			conn.SetDeadline(time.Time{})
+			return p, nil
+		}
+	}
+	expired := ctx.Err() == context.DeadlineExceeded || os.IsTimeout(err)
+	p.stop(time.Now())
+	if expired {
+		return nil, handshakeError(m, "握手超时")
+	}
+	return nil, handshakeError(m, fmt.Sprint(err))
 }
-
-func (s *controlServer) acceptLoop() {
+func (s *Supervisor) handshake(p *runningProcess, plugin *Plugin) error {
+	hello, err := ReadMessage(p.conn)
+	if err != nil {
+		return err
+	}
+	if err = verifyHello(p.manifest, hello); err != nil {
+		return err
+	}
+	p.listen = hello.Listen
+	bindings, err := s.bindingsFor(plugin)
+	if err != nil {
+		return err
+	}
+	if err = WriteMessage(p.conn, Message{Type: "welcome", Protocol: ProtocolVersion, Token: p.token, Bindings: bindings, Method: "resolve"}); err != nil {
+		return err
+	}
+	if hello.Method == "resolve" {
+		ready, err := ReadMessage(p.conn)
+		if err != nil || ready.Type != "ready" {
+			return handshakeError(p.manifest, "启动未确认")
+		}
+		p.discovery = true
+	}
+	return nil
+}
+func (s *Supervisor) resolve(p *runningProcess) {
 	for {
-		conn, err := s.listener.Accept()
-		if err != nil {
+		req, err := ReadMessage(p.conn)
+		if err != nil || req.Type != "resolve" {
 			return
 		}
-		go s.handle(conn)
-	}
-}
-
-func (s *controlServer) handle(conn net.Conn) {
-	hello, err := ReadMessage(conn)
-	if err != nil {
-		_ = conn.Close()
-		return
-	}
-
-	entry := &controlConn{conn: conn, hello: hello}
-
-	select {
-	case s.incoming <- entry:
-	case <-s.closed:
-		_ = conn.Close()
-	}
-}
-
-func (s *controlServer) Await(timeout time.Duration) (*controlConn, error) {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case entry := <-s.incoming:
-		return entry, nil
-	case <-timer.C:
-		return nil, fmt.Errorf("握手超时：插件没有在 %s 内连上控制通道。下一步：检查它是否读取 XATION_CONTROL 环境变量", timeout)
-	case <-s.closed:
-		return nil, fmt.Errorf("控制通道已关闭")
-	}
-}
-
-func (s *controlServer) Close() {
-	s.once.Do(func() {
-		close(s.closed)
-		_ = s.listener.Close()
-		if runtime.GOOS != "windows" {
-			_ = os.Remove(s.endpoint[len("unix:"):])
+		s.mu.Lock()
+		m := p.manifest
+		c, ok := m.Requires[req.Name]
+		if !ok {
+			c, ok = m.OptionalRequires[req.Name]
 		}
-	})
+		reply := Message{Type: "resolved", ID: req.ID}
+		if ok && s.byName[m.Name] == p && p.state == StateActive {
+			b, err := s.bindingFor(&Plugin{p.dir, m}, req.Name, c)
+			if err == nil {
+				reply.Bindings = map[string]Binding{req.Name: b}
+			}
+		}
+		s.mu.Unlock()
+		if p.send(reply, time.Now().Add(time.Second)) != nil {
+			return
+		}
+	}
 }

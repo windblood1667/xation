@@ -1,6 +1,7 @@
 package kernel
 
 type Manifest struct {
+	ParallelStart    bool              `json:"parallelStart,omitempty"`
 	Name             string            `json:"name"`
 	Version          string            `json:"version"`
 	Main             string            `json:"main"`

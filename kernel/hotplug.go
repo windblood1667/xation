@@ -23,7 +23,7 @@ func (s *Supervisor) dependentsLocked(name string) []Dependent {
 	}
 
 	out := make([]Dependent, 0, 4)
-	for _, process := range s.running {
+	for _, process := range s.byName {
 		if process == target {
 			continue
 		}
@@ -54,123 +54,95 @@ func (s *Supervisor) Dependents(name string) []Dependent {
 	return s.dependentsLocked(name)
 }
 
-func (s *Supervisor) loaderFor(dir string) (*Plugin, error) {
-	if s.loader == nil {
-		return nil, fmt.Errorf("没有配置插件加载器，无法热装载。下一步：检查启动参数")
+func (s *Supervisor) validate(plugin *Plugin, old *runningProcess) error {
+	all := []*Plugin{plugin}
+	for _, p := range s.byName {
+		if p != old && p.state == StateActive {
+			all = append(all, &Plugin{p.dir, p.manifest})
+		}
 	}
-	return s.loader(dir)
+	_, err := PlanOrder(all, builtinCapabilities())
+	return err
 }
-
 func (s *Supervisor) Load(name string) (PluginStatus, error) {
+	st, _, err := s.change(name, false)
+	return st, err
+}
+func (s *Supervisor) Reload(name string) ([]Dependent, error) {
+	_, deps, err := s.change(name, true)
+	return deps, err
+}
+func (s *Supervisor) change(name string, reload bool) (status PluginStatus, deps []Dependent, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if _, running := s.byName[name]; running {
-		return PluginStatus{}, fmt.Errorf("插件 %s 已经在运行。下一步：用 reload 替换它", name)
+	old, root, loader := s.byName[name], s.pluginsRoot, s.loader
+	if s.host == nil || s.booting || s.ctx.Err() != nil || s.busy[name] || loader == nil || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) {
+		s.mu.Unlock()
+		return status, nil, fmt.Errorf("无法装载 %q。下一步：检查名称和宿主状态", name)
 	}
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return PluginStatus{}, fmt.Errorf("插件名不合法：%q。下一步：用清单里的 name", name)
+	if old != nil && !reload || old == nil && root == "" {
+		s.mu.Unlock()
+		return status, nil, fmt.Errorf("插件 %s 状态不符。下一步：检查安装目录或使用 reload", name)
 	}
-	if s.pluginsRoot == "" {
-		return PluginStatus{}, fmt.Errorf("没有配置插件目录，无法热装载。下一步：用 --plugins 指定目录")
+	dir := filepath.Join(root, name)
+	if old != nil {
+		dir = old.dir
+		deps = s.dependentsLocked(name)
 	}
-
-	plugin, err := s.loaderFor(filepath.Join(s.pluginsRoot, name))
+	s.busy[name] = true
+	s.ops.Add(1)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.busy, name)
+		if err != nil && old == nil {
+			s.history[name] = PluginStatus{Name: name, State: StateFailed, Reason: err.Error()}
+		}
+		s.mu.Unlock()
+		s.ops.Done()
+	}()
+	plugin, err := loader(dir)
 	if err != nil {
-		return PluginStatus{}, err
+		return status, deps, err
 	}
 	if plugin.Manifest.Name != name {
-		return PluginStatus{}, fmt.Errorf("目录名 %s 与清单 name %s 不一致。下一步：改成一致后重试", name, plugin.Manifest.Name)
+		return status, deps, handshakeError(plugin.Manifest, "目录名与清单不符")
 	}
-
-	all := make([]*Plugin, 0, len(s.running)+1)
-	for _, process := range s.running {
-		all = append(all, &Plugin{Dir: process.dir, Manifest: process.manifest})
-	}
-	all = append(all, plugin)
-	if _, err := PlanOrder(all, builtinCapabilities()); err != nil {
-		s.markFailedLocked(plugin, err)
-		return PluginStatus{}, err
-	}
-	process, err := s.startLocked(plugin, nil)
-	if err != nil {
-		s.markFailedLocked(plugin, err)
-		return PluginStatus{}, err
-	}
-	return statusOf(process), nil
-}
-
-func (s *Supervisor) Reload(name string) ([]Dependent, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	process, found := s.byName[name]
-	if !found {
-		return nil, fmt.Errorf("插件 %s 没有在运行。下一步：先安装或装载它", name)
+	err = s.validate(plugin, old)
+	if old != nil && old.state == StateActive && (name == s.console || !old.manifest.ParallelStart || !plugin.Manifest.ParallelStart) {
+		err = fmt.Errorf("插件 %s 不能并行试启。下一步：重启应用", name)
 	}
-
-	dependents := s.dependentsLocked(name)
-	reuse := &reusedBinding{listen: process.listen, token: process.token}
-	dir := process.dir
-	s.removeLocked(process)
-
-	plugin, err := s.loaderFor(dir)
+	s.mu.Unlock()
 	if err == nil {
-		_, err = s.startLocked(plugin, reuse)
+		status, err = s.activate(plugin, old)
 	}
-	if err != nil {
-		s.markFailedLocked(&Plugin{Dir: dir, Manifest: process.manifest}, err)
-		return dependents, err
-	}
-	return dependents, nil
+	return status, deps, err
 }
-
+func (s *Supervisor) detach(p *runningProcess) {
+	s.registry.replace(p, nil)
+	delete(s.byName, p.manifest.Name)
+	s.history[p.manifest.Name] = PluginStatus{Name: p.manifest.Name, State: StateStopped}
+}
 func (s *Supervisor) Unload(name string, force bool) ([]Dependent, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	process, found := s.byName[name]
-	if !found {
-		return nil, fmt.Errorf("插件 %s 没有在运行。下一步：它可能已经卸载或装载失败", name)
+	p := s.byName[name]
+	deps := s.dependentsLocked(name)
+	if p == nil || s.busy[name] || s.booting || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("无法卸载 %s。下一步：检查运行状态", name)
 	}
-
-	dependents := s.dependentsLocked(name)
-	if len(dependents) > 0 && !force {
-		names := make([]string, 0, len(dependents))
-		for _, dependent := range dependents {
-			names = append(names, dependent.Plugin)
-		}
-		return dependents, &DependencyError{
-			Plugin:     name,
-			Capability: "卸载",
-			Reason:     "还有插件在用它：" + strings.Join(names, "、") + "。下一步：确认风险后加 force 再卸载",
-		}
+	if len(deps) > 0 && !force {
+		s.mu.Unlock()
+		return deps, &DependencyError{name, "卸载", "还有插件在用它"}
 	}
-
-	s.removeLocked(process)
-	return dependents, nil
-}
-
-func (s *Supervisor) removeLocked(process *runningProcess) {
-	for index := len(process.revokes) - 1; index >= 0; index-- {
-		process.revokes[index]()
-	}
-	process.revokes = nil
-
-	delete(s.byName, process.manifest.Name)
-	delete(s.failed, process.manifest.Name)
-	for index, candidate := range s.running {
-		if candidate == process {
-			s.running = append(s.running[:index], s.running[index+1:]...)
-			break
-		}
-	}
-	process.stop(5 * time.Second)
-}
-
-func (s *Supervisor) markFailedLocked(plugin *Plugin, err error) {
-	status := statusOf(&runningProcess{manifest: plugin.Manifest})
-	status.State = StateFailed
-	status.Reason = err.Error()
-	s.failed[plugin.Manifest.Name] = status
+	s.busy[name] = true
+	s.ops.Add(1)
+	s.detach(p)
+	s.mu.Unlock()
+	p.stop(time.Now().Add(4 * time.Second))
+	s.mu.Lock()
+	delete(s.busy, name)
+	s.mu.Unlock()
+	s.ops.Done()
+	return deps, nil
 }
