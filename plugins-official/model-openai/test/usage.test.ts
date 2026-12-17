@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
-import { usageOf } from '../../../contracts/chat-model/testkit.ts'
-import type { EffortLevel, ModelChunk } from '../../../contracts/chat-model/types.ts'
+import { usageOf } from '../contracts/chat-model/testkit.ts'
+import type { EffortLevel, ModelChunk } from '../contracts/chat-model/types.ts'
 
 function streamOf(text: string): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
@@ -129,7 +129,7 @@ test('effort: 映射为 reasoning_effort，未设置时不出现', async () => {
     fetchImpl: async (_url, init) => {
       bodies.push(String(init?.body ?? ''))
       return new Response(
-        streamOf(`${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\n`),
+        streamOf(`${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\ndata: [DONE]\n\n`),
         { status: 200 },
       )
     },
@@ -151,7 +151,7 @@ test('effort: 不支持的 xhigh/max 被忽略', async () => {
     fetchImpl: async (_url, init) => {
       bodies.push(String(init?.body ?? ''))
       return new Response(
-        streamOf(`${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\n`),
+        streamOf(`${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\ndata: [DONE]\n\n`),
         { status: 200 },
       )
     },

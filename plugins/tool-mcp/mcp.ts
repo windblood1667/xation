@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 
-import type { ToolDescriptor } from '../../contracts/tool/types.ts'
+import type { ToolDescriptor } from './contracts/tool/types.ts'
 
 interface ServerConfig {
   readonly command?: string

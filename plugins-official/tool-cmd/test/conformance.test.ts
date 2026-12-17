@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { runToolConformance } from '../../../contracts/tool/testkit.ts'
+import { runToolConformance } from '../contracts/tool/testkit.ts'
 import { createCommandTool } from '../tool.ts'
 
 runToolConformance('命令工具', () =>

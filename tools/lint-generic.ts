@@ -48,6 +48,38 @@ function collect(root: string): Loaded[] {
   return found
 }
 
+function readTree(directory: string): Map<string, string> {
+  const files = new Map<string, string>()
+
+  function visit(current: string): void {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.DS_Store') continue
+      const full = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        visit(full)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const relative = path.relative(directory, full).split(path.sep).join('/')
+      files.set(relative, fs.readFileSync(full, 'utf8'))
+    }
+  }
+
+  visit(directory)
+  return files
+}
+
+function differingFiles(left: Map<string, string>, right: Map<string, string>): string[] {
+  const differences = new Set<string>()
+  for (const [file, content] of left) {
+    if (right.get(file) !== content) differences.add(file)
+  }
+  for (const file of right.keys()) {
+    if (!left.has(file)) differences.add(file)
+  }
+  return [...differences].sort()
+}
+
 const root = process.argv[2] ?? '.'
 const plugins = collect(root)
 const pluginNames = plugins.map((plugin) => plugin.manifest.name)
@@ -102,7 +134,52 @@ for (const plugin of plugins) {
   }
 }
 
-// 2. 源码规则：未使用的泛型参数、空成员、按实现名特判。
+// 2. 契约归属：每个插件自带副本，不再有仓库级公共契约。
+const publicContracts = path.resolve(root, 'contracts')
+if (fs.existsSync(publicContracts)) {
+  fail(
+    '仓库根目录仍有公共契约 contracts/',
+    '把契约副本放进使用它的插件自己的 contracts/ 目录，再删除公共目录',
+  )
+}
+
+const contractCopies = new Map<string, Array<{ readonly plugin: string; readonly dir: string }>>()
+
+for (const plugin of plugins) {
+  const contractsDir = path.join(plugin.dir, 'contracts')
+  if (!fs.existsSync(contractsDir)) continue
+
+  for (const entry of fs.readdirSync(contractsDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) {
+      fail(
+        `插件 ${plugin.manifest.name} 的契约 ${entry.name} 是符号链接`,
+        '复制一份真实契约到该插件自己的 contracts/ 目录，避免依赖公共目录',
+      )
+      continue
+    }
+    if (!entry.isDirectory()) continue
+    const copies = contractCopies.get(entry.name) ?? []
+    copies.push({ plugin: plugin.manifest.name, dir: path.join(contractsDir, entry.name) })
+    contractCopies.set(entry.name, copies)
+  }
+}
+
+for (const [capability, copies] of contractCopies) {
+  const baseline = copies[0]
+  if (baseline === undefined || copies.length < 2) continue
+  const baselineFiles = readTree(baseline.dir)
+
+  for (const copy of copies.slice(1)) {
+    const differences = differingFiles(baselineFiles, readTree(copy.dir))
+    if (differences.length === 0) continue
+    fail(
+      `同名契约 ${capability} 在 ${baseline.plugin} 与 ${copy.plugin} 之间不一致：${differences.join('、')}`,
+      '同名能力必须携带同一份契约；若形状或行为不同，请改用独立能力名，并由兼容层插件桥接',
+    )
+  }
+}
+
+// 3. 源码规则：未使用的泛型参数、空成员、按实现名特判。
 const codeTargets = ['sdk', 'plugins', 'plugins-official', 'tui']
   .map((name) => path.resolve(root, name))
   .filter((directory) => fs.existsSync(directory))
@@ -152,7 +229,7 @@ for (const target of codeTargets) {
   }
 }
 
-// 3. 配置项：每个声明的配置键，测试里必须出现至少两种取值（config.<key>.<value>）。
+// 4. 配置项：每个声明的配置键，测试里必须出现至少两种取值（config.<key>.<value>）。
 let configured = 0
 
 for (const plugin of plugins) {

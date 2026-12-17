@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import type { SessionRecord } from '../../../contracts/session/types.ts'
+import type { SessionRecord } from '../contracts/session/types.ts'
 import { createRouter } from '../router.ts'
 import type { Backend } from '../types.ts'
 

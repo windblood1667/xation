@@ -40,7 +40,7 @@ session-memory      提供 session-memory（开发/测试用内存存储）
 ## 能力契约
 
 - `session`（1.0.0，路由提供）：`append`、`load`、`latest`、`list`，与现有契约一致。
-- 路由扩展（插件自有，不进 `contracts/`）：
+- 路由扩展（插件自有，不放进各插件共有的 `session` 配套契约）：
   - `create({ storage? })`：新建逻辑会话，记录存储选择。
   - `backends()`：返回可用后端、默认后端。
   - `storageOf({ sessionId })`：返回某会话使用的后端。

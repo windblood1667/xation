@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 
 import { buildSandbox, sandboxMode } from './sandbox.ts'
-import type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
+import type { ToolCall, ToolDescriptor, Tools } from './contracts/tool/types.ts'
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const DEFAULT_MAX_BUFFER = 2_000_000

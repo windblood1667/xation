@@ -14,7 +14,7 @@
 | 会话记录 | `data/projects/*.jsonl`、`data/sessions` | 已有：磁盘 JSONL / 内存两种会话实现 |
 | 续接会话 | 会话文件、`--resume` | 已有：`XATION_RESUME=latest` |
 | 历史输入 | `data/history.jsonl` | 已做：持久到 `~/.xation/history.jsonl`，`/history` 搜索 |
-| 计划文件 | `data/plans/*.md` | 部分：手动 `/outline save/list/show/delete`，还没有 plan 模式自动落盘 |
+| 计划文件 | `data/plans/*.md` | 已做：`/plan` 自动保存、查看、批准执行、继续未完成计划和重启提示；`/outline` 仍可手管 |
 | 文件检查点 | `data/file-history`、`fileCheckpointingEnabled` | 已做：写入前存旧内容，`/undo` 回退，每文件保留 20 份 |
 | 后台任务 | `data/jobs/*`、`data/daemon` | 部分：独立插件管理进程任务（启动/日志/停止），没有守护与持久化 |
 | 会话成本 / 用量 | `.claude.json` 的 `lastCost`、token 字段、`stats-cache.json` | 已做：真实 token + 可配置单价估算，`/cost` 查看；没有统计缓存 |
@@ -28,7 +28,7 @@
 | Anthropic 官方 API | `settings.json` 的 `ANTHROPIC_*` | 已有：Anthropic 插件 |
 | 任意 OpenAI 兼容端点 | 自定义 `ANTHROPIC_BASE_URL` 的模式 | 已有：OpenAI 兼容插件 |
 | 首次选择提供商 | 安装目录无 agents/skills，但首次引导状态在 `.claude.json` | 已有：整屏向导 + 预设 + 连通性测试 |
-| 模型切换 | `switchModelsOnFlag`、`modelSettings` | 部分：启动时从设置读一个模型 |
+| 模型切换 | `switchModelsOnFlag`、`modelSettings` | 已做：保存多个提供商与模型，`/model` 快速搜索切换，`/provider` 分组管理；OpenAI 兼容插件自动兼容 Chat Completions 与 Responses 协议 |
 | 思考强度 | 状态栏脚本的 `effort` / `ultracode` | 已有：`/effort`，映射两个真实现 |
 | 上下文窗口与用量 | 状态栏脚本 `context_window.used_percentage` | 已有：真实输入 / 输出 token 与窗口 |
 | Bedrock / Vertex / Foundry | 官方文档 | 未做：需要新的真实模型实现，不能只加配置 |
@@ -38,9 +38,9 @@
 
 | 能力 | 本地证据 | 本项目状态 |
 |---|---|---|
-| 子代理（隔离上下文） | `.claude.json` 的 `hasOpenedAgentsView`、`agentLastUsed`；`cli.js` 的 in-process teammate | 已做：模型可调用内置 `agent` 工具，子调用不带工具、不写主转录 |
-| 代理团队 / 任务面板 | `cli.js` 的 teammates / tasks | 未做 |
-| 代理进度与中断 | `ctrl+f kill agents` | 未做：只有主循环取消 |
+| 子代理（隔离上下文） | `.claude.json` 的 `hasOpenedAgentsView`、`agentLastUsed`；`cli.js` 的 in-process teammate | 已做：子代理可调用工作区工具、并行执行、按命名角色定义限制工具，不写主转录 |
+| 代理团队 / 任务面板 | `cli.js` 的 teammates / tasks | 部分：`/agents` 可查看任务并取消，没有持久化团队看板 |
+| 代理进度与中断 | `ctrl+f kill agents` | 已做：终端显示子代理进度卡片，`/agents cancel` 可单独中断 |
 
 ## 4. 扩展机制
 
@@ -53,6 +53,8 @@
 | Hooks | `cli.js` 的 `UserPromptSubmit`、`plugin hooks.json` | 已做：提示提交 / 工具前后 / 结束，退出码 2 阻止 |
 | MCP 服务 | `.claude.json` 的 `mcpServers`、`mcpContextUris` | 已做：stdio + HTTP JSON/SSE、静态 Bearer；OAuth 授权流程未做 |
 | LSP 集成 | `pluginUsageLspGraceAppliedIds`、`lspRecommendationIgnoredCount` | 已做：诊断 / 定义 / 悬停 / 引用 / 重命名 |
+| 结构化编辑与检索 | 文件编辑、Grep / Glob、WebFetch / WebSearch 工具 | 已做：局部替换、文件匹配、正则检索、网页抓取与搜索 |
+| 图片 / 截图输入 | 图片附件与视觉模型输入 | 已做：PNG/JPEG/WebP/GIF，`/attach <路径|clipboard>`、`/detach`；两个真实模型实现均转换为图片块，会话记录保存附件 |
 | 项目约定文件 | `CLAUDE.md`、`hasClaudeMdExternalIncludesApproved` | 已做：读取 `XATION.md`，作为 system 消息进入模型 |
 | 输出风格 | `cli.js` 的 output style | 未做 |
 

@@ -23,6 +23,18 @@ test('plan 模式拒绝修改与执行', async () => {
   assert.equal(await decide('plan', 'execute'), 'deny')
 })
 
+test('计划模式切换由策略插件负责，并能恢复或进入执行', () => {
+  const policy = createPolicy('manual', () => EMPTY_RULES)
+  assert.deepEqual(policy.enterPlan(), { mode: 'plan', previousMode: 'manual' })
+  assert.equal(policy.isPlanMode(), true)
+  assert.deepEqual(policy.leavePlan(), { mode: 'manual' })
+  assert.equal(policy.isPlanMode(), false)
+
+  policy.enterPlan()
+  assert.deepEqual(policy.beginPlanExecution(), { mode: 'acceptEdits' })
+  assert.equal(policy.isPlanMode(), false)
+})
+
 test('manual 模式对非只读操作要求确认', async () => {
   assert.equal(await decide('manual', 'edit'), 'ask')
   assert.equal(await decide('manual', 'execute'), 'ask')

@@ -32,11 +32,15 @@ const runtime = await serve({
   name: 'policy-basic',
   version: '0.0.1',
   provides: { policy: '1.0.0' },
-  requires: { settings: '^1.0.0', 'chat-model': '^1.2.0' },
+  requires: { settings: '^1.0.0', 'chat-model': '^1.0.0' },
   methods: {
     decide: (payload) => current().decide(payload as DecideInput),
     setMode: (payload) => current().setMode(String((payload as { mode?: unknown }).mode ?? '')),
     getMode: () => current().getMode(),
+    enterPlan: () => current().enterPlan(),
+    beginPlanExecution: () => current().beginPlanExecution(),
+    leavePlan: () => current().leavePlan(),
+    isPlanMode: () => current().isPlanMode(),
     modes: () => [...MODES],
     permissions: () => loadRules(),
     allowForSession: (payload) => {

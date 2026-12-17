@@ -93,3 +93,33 @@ if ! node "$ROOT/tools/lint-generic.ts" "$TMP/rule-config-ok" >/dev/null 2>&1; t
   exit 1
 fi
 printf '两种取值覆盖：放行\n'
+
+# 10. 仓库根目录出现公共契约，契约归属检查必须失败
+mkdir -p "$TMP/bad-public-contract/contracts/chat-model"
+printf 'export const leaked = true\n' > "$TMP/bad-public-contract/contracts/chat-model/types.ts"
+if OUTPUT=$(node "$ROOT/tools/lint-generic.ts" "$TMP/bad-public-contract" 2>&1); then
+  printf '守卫失效：仓库级公共契约没有被抓住\n' >&2
+  exit 1
+fi
+printf '%s' "$OUTPUT" | grep -q '公共契约' || {
+  printf '守卫抓错了（公共契约）：%s\n' "$OUTPUT" >&2
+  exit 1
+}
+printf '注入仓库级公共契约：被抓住\n'
+
+# 11. 同名契约副本内容不同，契约归属检查必须失败
+mkdir -p "$TMP/bad-contract-copy/plugins/a/contracts/chat-model"
+mkdir -p "$TMP/bad-contract-copy/plugins/b/contracts/chat-model"
+printf '{"name":"a","version":"1.0.0","main":"x.ts"}' > "$TMP/bad-contract-copy/plugins/a/manifest.json"
+printf '{"name":"b","version":"1.0.0","main":"x.ts"}' > "$TMP/bad-contract-copy/plugins/b/manifest.json"
+printf 'export const version = 1\n' > "$TMP/bad-contract-copy/plugins/a/contracts/chat-model/types.ts"
+printf 'export const version = 2\n' > "$TMP/bad-contract-copy/plugins/b/contracts/chat-model/types.ts"
+if OUTPUT=$(node "$ROOT/tools/lint-generic.ts" "$TMP/bad-contract-copy" 2>&1); then
+  printf '守卫失效：同名契约副本不一致没有被抓住\n' >&2
+  exit 1
+fi
+printf '%s' "$OUTPUT" | grep -q '同名契约 chat-model.*不一致' || {
+  printf '守卫抓错了（契约副本）：%s\n' "$OUTPUT" >&2
+  exit 1
+}
+printf '注入同名契约副本不一致：被抓住\n'

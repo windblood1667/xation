@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { runSessionConformance } from '../../../contracts/session/testkit.ts'
+import { runSessionConformance } from '../contracts/session/testkit.ts'
 import { createSessionStore } from '../session.ts'
 
 runSessionConformance('内存会话', () => createSessionStore())

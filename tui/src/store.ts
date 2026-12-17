@@ -1,7 +1,15 @@
 import { CONTEXT_LIMIT_PERCENT, contextDangerThreshold } from './format.ts'
 
 export type ViewMode = 'inline' | 'fullscreen'
-export type ViewRole = 'user' | 'assistant' | 'thinking' | 'tool' | 'worked' | 'system'
+export type ViewRole =
+  | 'user'
+  | 'assistant'
+  | 'thinking'
+  | 'tool'
+  | 'agent'
+  | 'worked'
+  | 'interrupted'
+  | 'system'
 
 export type ViewTone = 'info' | 'error' | 'success'
 
@@ -12,6 +20,7 @@ export interface ViewMessage {
   readonly title?: string
   readonly done: boolean
   readonly tone?: ViewTone
+  readonly agentStatus?: 'running' | 'done' | 'cancelled' | 'failed'
 }
 
 export interface ViewStatus {
@@ -117,7 +126,26 @@ export type ViewEvent =
   | { readonly type: 'thinking.delta'; readonly id: string; readonly text: string }
   | { readonly type: 'thinking.end'; readonly id: string }
   | { readonly type: 'tool'; readonly text: string; readonly title?: string }
+  | {
+      readonly type: 'agent.start'
+      readonly id: string
+      readonly title: string
+      readonly text: string
+    }
+  | { readonly type: 'agent.delta'; readonly id: string; readonly text: string }
+  | {
+      readonly type: 'agent.tool'
+      readonly id: string
+      readonly tool: string
+      readonly text: string
+    }
+  | {
+      readonly type: 'agent.end'
+      readonly id: string
+      readonly status: 'done' | 'cancelled' | 'failed'
+    }
   | { readonly type: 'worked'; readonly text: string }
+  | { readonly type: 'interrupted'; readonly text: string }
   | { readonly type: 'system'; readonly text: string; readonly tone?: ViewTone }
   | { readonly type: 'mode'; readonly mode: ViewMode }
   | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
@@ -183,10 +211,16 @@ function upsert(
   id: string,
   text: string,
   done: boolean,
-  role: 'assistant' | 'thinking' = 'assistant',
+  role: 'assistant' | 'thinking' | 'agent' = 'assistant',
 ): ViewState {
-  if (role === 'thinking' && text.length === 0) return state
   const index = state.messages.findIndex((message) => message.id === id)
+  if (
+    (role === 'assistant' || role === 'thinking') &&
+    index === -1 &&
+    text.trim().length === 0
+  ) {
+    return state
+  }
 
   if (index === -1) {
     return {
@@ -248,6 +282,47 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
           },
         ],
       }
+    case 'agent.start':
+      return {
+        ...state,
+        messages: [
+          ...state.messages,
+          {
+            id: event.id,
+            role: 'agent',
+            title: event.title,
+            text: event.text,
+            done: false,
+            agentStatus: 'running',
+          },
+        ],
+      }
+    case 'agent.delta':
+      return upsert(state, event.id, event.text, false, 'agent')
+    case 'agent.tool': {
+      const index = state.messages.findIndex((message) => message.id === event.id)
+      const existing = index >= 0 ? state.messages[index] : undefined
+      if (existing === undefined) return state
+      const messages = [...state.messages]
+      messages[index] = {
+        ...existing,
+        text: `${existing.text}\n\n▸ ${event.tool}\n${event.text}`,
+        done: false,
+      }
+      return { ...state, messages }
+    }
+    case 'agent.end': {
+      const index = state.messages.findIndex((message) => message.id === event.id)
+      const existing = index >= 0 ? state.messages[index] : undefined
+      if (existing === undefined) return state
+      const messages = [...state.messages]
+      messages[index] = {
+        ...existing,
+        done: true,
+        agentStatus: event.status,
+      }
+      return { ...state, messages }
+    }
     case 'worked':
       return {
         ...state,
@@ -256,6 +331,19 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
           {
             id: `worked-${state.messages.length}`,
             role: 'worked',
+            text: event.text,
+            done: true,
+          },
+        ],
+      }
+    case 'interrupted':
+      return {
+        ...state,
+        messages: [
+          ...state.messages,
+          {
+            id: `interrupted-${state.messages.length}`,
+            role: 'interrupted',
             text: event.text,
             done: true,
           },

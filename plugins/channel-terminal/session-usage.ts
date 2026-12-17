@@ -1,5 +1,5 @@
 import { estimateTokens } from '../../tui/src/index.ts'
-import type { SessionUsage } from '../../contracts/session/types.ts'
+import type { SessionUsage } from './contracts/session/types.ts'
 
 export interface SessionUsageRecord {
   readonly content: string

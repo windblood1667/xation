@@ -16,6 +16,11 @@ const EN = {
     `hook blocked ${name}: ${output}`,
   subagentMissingTask: 'The subagent needs a task argument. Next step: put the task in the task field',
   subagentNoAnswer: 'The subagent returned no content.',
+  agentUnknown: (name: string, available: string) =>
+    `No such agent: ${name}. Next step: available agents are ${available}`,
+  agentCancelled: '(subagent cancelled)',
+  agentToolNotAllowed: (agent: string, tool: string) =>
+    `Subagent ${agent} is not allowed to use ${tool}. Next step: update the agent definition tools`,
   skillMissing: (name: string, available: string) =>
     `No such skill: ${name}. Next step: available skills are ${available}`,
   askMissingQuestion: 'ask needs a question argument. Next step: put the question in the question field',
@@ -26,7 +31,6 @@ const EN = {
   denied: (reason: string) => `Denied: ${reason}`,
   deniedByUser: (name: string) => `Denied: user did not allow ${name}`,
   toolFailed: (error: string) => `Tool failed: ${error}`,
-  toolCallLimit: '\n(Tool call limit reached; stopping here)',
 }
 
 const ZH_CN: typeof EN = {
@@ -44,6 +48,11 @@ const ZH_CN: typeof EN = {
   toolHookBlocked: (name, output) => `hook 阻止了 ${name}：${output}`,
   subagentMissingTask: '子代理需要 task 参数。下一步：把任务写进 task 字段',
   subagentNoAnswer: '子代理没有返回内容。',
+  agentUnknown: (name, available) =>
+    `没有这个子代理：${name}。下一步：可用角色是 ${available}`,
+  agentCancelled: '（子代理已取消）',
+  agentToolNotAllowed: (agent, tool) =>
+    `子代理 ${agent} 未被允许使用 ${tool}。下一步：修改子代理定义里的工具清单`,
   skillMissing: (name, available) =>
     `没有这个技能：${name}。下一步：可用技能是 ${available}`,
   askMissingQuestion: 'ask 需要 question 参数。下一步：把问题写进 question',
@@ -53,7 +62,6 @@ const ZH_CN: typeof EN = {
   denied: (reason) => `已拒绝：${reason}`,
   deniedByUser: (name) => `已拒绝：用户没有允许执行 ${name}`,
   toolFailed: (error) => `工具执行失败：${error}`,
-  toolCallLimit: '\n（工具调用次数达到上限，先停在这里）',
 }
 
 export type LoopCopy = typeof EN & { readonly language: LoopLanguage }

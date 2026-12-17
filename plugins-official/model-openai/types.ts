@@ -6,4 +6,4 @@ export type {
   ModelRequest,
   ToolCall,
   ToolDescriptor,
-} from '../../contracts/chat-model/types.ts'
+} from './contracts/chat-model/types.ts'

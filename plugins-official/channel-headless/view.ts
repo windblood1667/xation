@@ -1,4 +1,4 @@
-import type { TurnView } from '../../contracts/channel/types.ts'
+import type { TurnView } from './contracts/channel/types.ts'
 
 export interface HeadlessSink {
   write(line: string): void

@@ -3,7 +3,7 @@
 来源：本机 `F:\!Softwares\Basic\Claude Code\bin\x86_64\windows\claude.exe`（`claude --version` = 2.1.332）。
 下表从二进制的命令注册表提取，不是照文档抄的；`/help` 实际显示会再按账号、平台、插件和 feature flag 过滤。
 
-对照对象：本仓库当前的 31 个内置斜杠命令，以及内置 `ask` / `agent` / `skill` 工具。
+对照对象：本仓库当前的 52 个内置斜杠命令，以及内置 `ask` / `agent` / `skill` 工具。
 
 状态说明：
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | `/help` | `/help` | 已有 |
 | `/config`、`/settings` | `/config`、`/settings` | 部分：xation 打开设置页；Claude 是 `key=value` 写配置 |
-| `/model`、`/provider`、`/connect`、`/setup` | `/provider`、`/connect`、`/setup` | 部分：xation 用提供商列表 + 内联连接表单，没有单独 `/model` |
+| `/model`、`/provider`、`/connect`、`/setup` | `/model`、`/provider`、`/connect`、`/setup` | 已有：保存多套提供商与模型，`/model` 快速切换，`/model protocol` 选择协议，`/provider` 分组管理 |
 | `/effort` | `/effort` | 已有 |
 | `/permissions` | `/permissions` | 部分：xation 只读规则；Claude 可交互增删 |
 | `/resume` | `/resume` | 已有 |
@@ -29,7 +29,7 @@
 | `/status` | `/status` | 已有：一屏汇总版本、模型、工作区、会话、信任和 MCP |
 | `/mcp` | `/mcp` | 已有：列出配置文件、服务器连接状态和警告 |
 | `/tui` | `/tui` | 已有 |
-| `/plan` | `Shift+Tab` 的 plan 模式 | 部分：没有 `/plan` 命令 |
+| `/plan` | `/plan` | 已做：进入计划模式、自动保存计划、批准后执行、继续未完成计划；`Shift+Tab` 仍可切模式 |
 | `/background`、`/tasks`、`/stop` | `/job start/list/logs/stop` | 部分：后台任务有，命名和会话绑定不同 |
 | `/plugin`、`/marketplace` | `/market` | 部分：安装/删除有，启停与热重载没有 |
 | `/hooks` | `hooks.json` | 部分：配置有，没有 `/hooks` 查看命令 |
@@ -74,7 +74,7 @@
 | `/rename` | 给当前会话起名 | 会话列表可读性 |
 | `/copy` | 复制上一条回答 | 第二批候选：终端已有选择复制，命令更直接 |
 | `/recap` | 一句话回顾当前会话 | 已做；5 分钟空闲自动生成并持久化，恢复时显示已存回顾 |
-| `/model` | 快速切模型，不打开 `/provider` | `/provider` + `/connect` 已覆盖，命令是快捷方式 |
+| `/model` | 快速切模型，不打开 `/provider` | 已做：列出已保存的提供商/模型，支持搜索、直接输入新模型名和 `/model protocol` |
 | `/plan` | 显式进入 plan 模式 | 已有 `Shift+Tab`，命令是补全 |
 | `/exit` | 正常退出 | `Ctrl+C`/`Ctrl+D` 已可用，命令是习惯对齐 |
 

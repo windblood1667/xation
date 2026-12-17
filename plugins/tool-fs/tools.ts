@@ -5,14 +5,16 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import type { LspBridge } from './lsp.ts'
+import { insideWorkspace } from './paths.ts'
+import { globFiles, grepFiles } from './search.ts'
 
 const MAX_READ_BYTES = 200_000
 const CHECKPOINT_KEEP = 20
 
-import type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
+import type { ToolCall, ToolDescriptor, Tools } from './contracts/tool/types.ts'
 import { xationHome } from '../../sdk/src/index.ts'
 
-export type { ToolCall, ToolDescriptor, Tools } from '../../contracts/tool/types.ts'
+export type { ToolCall, ToolDescriptor, Tools } from './contracts/tool/types.ts'
 
 export interface CheckpointOptions {
   readonly enabled?: boolean
@@ -28,25 +30,8 @@ interface Checkpoint {
   readonly at: number
 }
 
-function inside(workspace: string, target: string): string {  const absolute = path.resolve(workspace, target)
-
-  if (absolute !== workspace && !absolute.startsWith(workspace + path.sep)) {
-    throw new Error(`路径越界：${target}。下一步：只访问工作目录内的文件`)
-  }
-
-  let probe = absolute
-  while (!fs.existsSync(probe)) {
-    const parent = path.dirname(probe)
-    if (parent === probe) break
-    probe = parent
-  }
-
-  const real = fs.realpathSync(probe)
-  if (real !== workspace && !real.startsWith(workspace + path.sep)) {
-    throw new Error(`路径经过符号链接跑到了工作目录外：${target}。下一步：改用目录内的真实路径`)
-  }
-
-  return absolute
+function inside(workspace: string, target: string): string {
+  return insideWorkspace(workspace, target)
 }
 
 function git(workspace: string, args: readonly string[]): string {
@@ -225,6 +210,61 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           },
         },
         {
+          name: 'edit',
+          kind: 'edit',
+          description: '对工作目录内的文件做精确局部替换；每个 oldText 必须在文件中只出现一次',
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: '相对工作目录的文件路径' },
+              edits: {
+                type: 'array',
+                description: '要按顺序应用的替换',
+                items: {
+                  type: 'object',
+                  properties: {
+                    oldText: { type: 'string', description: '文件中原有的唯一文本' },
+                    newText: { type: 'string', description: '替换后的文本' },
+                  },
+                  required: ['oldText', 'newText'],
+                },
+              },
+            },
+            required: ['path', 'edits'],
+          },
+        },
+        {
+          name: 'glob',
+          kind: 'read',
+          description: '按文件模式列出工作目录内的文件，例如 **/*.ts',
+          parameters: {
+            type: 'object',
+            properties: {
+              pattern: { type: 'string', description: '文件模式' },
+              path: { type: 'string', description: '起始目录，默认当前目录' },
+              limit: { type: 'number', description: '最多返回多少个文件，默认 200' },
+            },
+            required: ['pattern'],
+          },
+        },
+        {
+          name: 'grep',
+          kind: 'read',
+          description: '在文本文件中按正则搜索内容，返回路径、行号和上下文',
+          parameters: {
+            type: 'object',
+            properties: {
+              pattern: { type: 'string', description: '正则表达式' },
+              path: { type: 'string', description: '搜索起始目录，默认当前目录' },
+              glob: { type: 'string', description: '只搜索匹配的文件模式，默认 **/*' },
+              caseSensitive: { type: 'boolean', description: '是否区分大小写，默认 true' },
+              context: { type: 'number', description: '匹配行前后返回多少行，默认 0' },
+              limit: { type: 'number', description: '最多返回多少条匹配，默认 200' },
+            },
+            required: ['pattern'],
+          },
+        },
+        {
           name: 'rewind',
           kind: 'edit',
           description: '把最近一次写入前的文件内容恢复；不传路径时回退最近一次写入；给 at 时回退到该时间点',
@@ -287,6 +327,81 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           fs.writeFileSync(target, content, 'utf8')
           return `已写入 ${path.relative(workspace, target)}（${content.length} 字符）`
         }
+
+        case 'edit': {
+          const target = inside(workspace, String(call.args['path'] ?? ''))
+          if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+            throw new Error(`要修改的文件不存在：${target}。下一步：先用 read 确认路径`)
+          }
+
+          const raw = call.args['edits']
+          if (!Array.isArray(raw) || raw.length === 0) {
+            throw new Error('edit 需要至少一项替换。下一步：提供 edits 数组')
+          }
+
+          let content = fs.readFileSync(target, 'utf8')
+          let applied = 0
+          for (const entry of raw) {
+            if (entry === null || typeof entry !== 'object') {
+              throw new Error('edit 的替换项格式不对。下一步：每个替换项提供 oldText 和 newText')
+            }
+            const record = entry as { oldText?: unknown; newText?: unknown }
+            const oldText = typeof record.oldText === 'string' ? record.oldText : ''
+            const newText = typeof record.newText === 'string' ? record.newText : ''
+            if (oldText.length === 0) {
+              throw new Error('edit 的 oldText 不能为空。下一步：给出足够的上下文，让替换唯一命中')
+            }
+
+            const first = content.indexOf(oldText)
+            if (first === -1) {
+              throw new Error(`没有找到要替换的文本：${oldText.slice(0, 80)}。下一步：先 read 文件并复制准确原文`)
+            }
+            const second = content.indexOf(oldText, first + oldText.length)
+            if (second !== -1) {
+              throw new Error(`要替换的文本出现多次：${oldText.slice(0, 80)}。下一步：补充上下文，保证只命中一处`)
+            }
+
+            content = content.slice(0, first) + newText + content.slice(first + oldText.length)
+            applied += 1
+          }
+
+          snapshot(target)
+          fs.writeFileSync(target, content, 'utf8')
+          return `已修改 ${path.relative(workspace, target)}（${applied} 处）`
+        }
+
+        case 'glob':
+          return globFiles({
+            workspace,
+            pattern: String(call.args['pattern'] ?? ''),
+            ...(call.args['path'] === undefined
+              ? {}
+              : { path: String(call.args['path']) }),
+            ...(typeof call.args['limit'] === 'number'
+              ? { limit: call.args['limit'] }
+              : {}),
+          })
+
+        case 'grep':
+          return grepFiles({
+            workspace,
+            pattern: String(call.args['pattern'] ?? ''),
+            ...(call.args['path'] === undefined
+              ? {}
+              : { path: String(call.args['path']) }),
+            ...(call.args['glob'] === undefined
+              ? {}
+              : { glob: String(call.args['glob']) }),
+            ...(typeof call.args['caseSensitive'] === 'boolean'
+              ? { caseSensitive: call.args['caseSensitive'] }
+              : {}),
+            ...(typeof call.args['context'] === 'number'
+              ? { context: call.args['context'] }
+              : {}),
+            ...(typeof call.args['limit'] === 'number'
+              ? { limit: call.args['limit'] }
+              : {}),
+          })
 
         case 'rewind': {
           const at = Number(call.args['at'] ?? '')

@@ -1,31 +1,49 @@
 import { serve } from '../../sdk/src/index.ts'
 import { createModel } from './model.ts'
-import type { ModelRequest } from '../../contracts/chat-model/types.ts'
+import { resolveAnthropicOptions } from './options.ts'
+import type { ModelRequest } from './contracts/chat-model/types.ts'
 
-function timeoutFromEnv(): number {
-  const parsed = Number(process.env['XATION_TIMEOUT_MS'] ?? '')
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000
+let cachedKey = ''
+let cachedModel: ReturnType<typeof createModel> | undefined
+
+async function currentOptions() {
+  const settings = await runtime.available('settings') ? runtime.client('settings') : undefined
+  const stored =
+    settings === undefined
+      ? {}
+      : ((await settings.call('all', {})) as Record<string, string>)
+  return resolveAnthropicOptions(stored, process.env)
 }
 
-const baseUrl = process.env['XATION_BASE_URL']
-const parsedWindow = Number(process.env['XATION_CONTEXT_WINDOW'] ?? '')
-const contextWindow =
-  Number.isFinite(parsedWindow) && parsedWindow > 0 ? parsedWindow : 200_000
+async function currentModel(): Promise<ReturnType<typeof createModel>> {
+  const options = await currentOptions()
+  const key = JSON.stringify([
+    options.baseUrl,
+    options.apiKey,
+    options.model,
+    options.contextWindow,
+    options.timeoutMs,
+  ])
+  if (cachedModel === undefined || cachedKey !== key) {
+    cachedModel = createModel(options)
+    cachedKey = key
+  }
+  return cachedModel
+}
 
-const model = createModel({
-  ...(baseUrl === undefined || baseUrl.length === 0 ? {} : { baseUrl }),
-  apiKey: process.env['XATION_API_KEY'] ?? '',
-  model: process.env['XATION_MODEL'] ?? '',
-  contextWindow,
-  timeoutMs: timeoutFromEnv(),
-})
-
-await serve({
+const runtime = await serve({
   name: 'model-anthropic',
   version: '0.0.1',
-  provides: { 'chat-model': '1.3.0' },
+  provides: { 'chat-model': '1.0.0' },
+  optionalRequires: { settings: '^1.0.0' },
   methods: {
-    stream: (payload, context) => model.stream(payload as ModelRequest, { signal: context.signal }),
-    describe: () => model.describe?.() ?? { model: '' },
+    stream: async function* (payload, context) {
+      const client = await currentModel()
+      yield* client.stream(payload as ModelRequest, { signal: context.signal })
+    },
+    describe: async () => {
+      const client = await currentModel()
+      return client.describe?.() ?? { model: '' }
+    },
   },
 })

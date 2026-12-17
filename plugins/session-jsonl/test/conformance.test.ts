@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { runSessionConformance } from '../../../contracts/session/testkit.ts'
+import { runSessionConformance } from '../contracts/session/testkit.ts'
 import { createSessionStore } from '../session.ts'
 
 runSessionConformance('磁盘会话', () =>
@@ -43,4 +43,20 @@ test('磁盘会话：坏行被跳过，其余照常读回', () => {
     data?.records.map((record) => record.content),
     ['好', '在'],
   )
+})
+
+test('断电后续写保留多字节前缀和无换行的完整记录，隔离残片并增量计数', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-tail-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const store = createSessionStore(dir)
+  const file = path.join(dir, 'a.jsonl')
+  const record = { role: 'user' as const, content: '你好🌸', at: 1 }
+  fs.writeFileSync(file, JSON.stringify(record))
+  const append = () => store.append({ sessionId: 'a', record }).seq
+  assert.equal(append(), 1)
+  fs.appendFileSync(file, '{"content":"残')
+  assert.equal(append(), 2)
+  assert.equal(append(), 3)
+  assert.deepEqual(store.load({ sessionId: 'a' })?.records, Array(4).fill(record))
+  assert.ok(fs.readdirSync(dir).some(name => name.endsWith('.partial')))
 })

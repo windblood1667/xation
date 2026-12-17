@@ -19,18 +19,17 @@ function testFiles(root: string, area: string, suffix: string): string[] {
 }
 
 const root = process.cwd()
-const contractTests = testFiles(root, 'contracts', '.test.ts')
 const conformanceTests = [
   ...testFiles(root, 'plugins', 'conformance.test.ts'),
   ...testFiles(root, 'plugins-official', 'conformance.test.ts'),
 ]
 
-if (contractTests.length === 0 && conformanceTests.length === 0) {
-  console.log('✓ 没有契约包：当前所有能力都是第一层自带 API，等第二个真实实现出现再抽')
+if (conformanceTests.length === 0) {
+  console.log('✓ 没有需要跨实现验证的配套契约一致性测试')
   process.exit(0)
 }
 
-const result = spawnSync('node', ['--test', ...contractTests, ...conformanceTests], {
+const result = spawnSync('node', ['--test', ...conformanceTests], {
   stdio: 'inherit',
 })
 process.exit(result.status ?? 1)

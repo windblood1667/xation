@@ -9,10 +9,10 @@ const runtime = await serve({
   version: '0.0.1',
   provides: { 'chat-loop': '1.0.0' },
   requires: {
-    'chat-model': '^1.2.0',
-    tool: '^1.1.0',
+    'chat-model': '^1.0.0',
+    tool: '^1.0.0',
     policy: '^1.0.0',
-    session: '^1.1.0',
+    session: '^1.0.0',
     events: '^1.0.0',
   },
   methods: {
@@ -91,6 +91,17 @@ const runtime = await serve({
     hooks: () => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       return loop.hooks()
+    },
+    agents: () => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      return loop.agents()
+    },
+    cancelAgent: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      const input = (payload ?? {}) as { id?: unknown }
+      return loop.cancelAgent({
+        ...(typeof input.id === 'string' ? { id: input.id } : {}),
+      })
     },
     setWorkspace: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')

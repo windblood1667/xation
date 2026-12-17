@@ -1,4 +1,4 @@
-import type { SessionRecord } from '../../contracts/session/types.ts'
+import type { SessionRecord } from './contracts/session/types.ts'
 
 export interface BackendSession {
   readonly id: string

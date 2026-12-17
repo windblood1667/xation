@@ -58,6 +58,7 @@ printf '%s' "$OUTPUT" | grep -q 'kernel/'
 printf '%s' "$OUTPUT" | grep -q 'plugagent'
 printf '%s' "$OUTPUT" | grep -q 'model-openai'
 printf '%s' "$OUTPUT" | grep -q 'tool-cmd'
+printf '%s' "$OUTPUT" | grep -q 'tool-web'
 printf '%s' "$OUTPUT" | grep -q '真模型回答'
 printf '%s' "$OUTPUT" | grep -q '已全部退出'
 if printf '%s' "$OUTPUT" | grep -q '你说的是'; then

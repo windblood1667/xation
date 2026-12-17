@@ -130,8 +130,14 @@ const EN = {
     gitDiffFailed: (error: string) =>
       `Cannot run git diff: ${error}; check that this is a git workspace`,
     currentModel: (model: string) =>
-      `Current model: ${model}; use /model <name> or /provider`,
+      `Current model: ${model}; use /model <name>, /model protocol <name>, or /provider`,
     modelSet: (name: string) => `Model set to ${name}`,
+    modelNotConfigured: 'No provider connection is active; use /connect to add one',
+    currentProtocol: (protocol: string) =>
+      `Model protocol: ${protocol}; use /model protocol auto|chat-completions|responses`,
+    protocolSet: (protocol: string) => `Model protocol set to ${protocol}`,
+    protocolUnknown: (arg: string) =>
+      `Unknown model protocol: ${arg}; use auto, chat-completions, or responses`,
     usageInteractiveOnly: 'The usage calendar is available in the interactive terminal only; run /usage there',
     contextWithWindow: (input: number, output: number, total: number, window: number) =>
       `Session total: input ${input} tok · output ${output} tok · total ${total} tok (window ${window} tok)`,
@@ -355,14 +361,20 @@ const EN = {
     selectHint: '↑↓ Select · Enter Choose · Esc Close',
     providerTitle: 'Providers',
     readProvidersFailed: (error: string) => `Failed to read providers: ${error}`,
-    providerSelected: (label: string) =>
-      `Selected provider ${label}; use /connect to set the API key`,
+    providerSelected: (label: string) => `Selected ${label}`,
+    addConnection: 'Add provider connection',
+    providerSummary: (models: number, baseUrl: string) =>
+      `${models} ${models === 1 ? 'model' : 'models'} · ${baseUrl}`,
+    useModelWith: (model: string, provider: string) =>
+      `Use "${model}" with ${provider}`,
     saveProviderFailed: (error: string) => `Failed to save provider: ${error}`,
     apiAddress: 'API endpoint',
     apiKey: 'API key',
     modelName: 'Model name',
     connected: 'Connection succeeded; model configuration saved',
     connectionFailed: (error: string) => `Connection failed: ${error}`,
+    connectionRollbackFailed: (error: string, rollback: string) =>
+      `${error}; restoring the previous connection also failed: ${rollback}. Next step: run /connect and save the active connection again`,
   },
   autocompact: {
     saveFailed: (error: string) => `Failed to save: ${error}`,
@@ -427,9 +439,12 @@ const EN = {
     providerUnknown: (arg: string) =>
       `No such provider: ${arg}; use /provider to list providers`,
     readProvidersFailed: (error: string) => `Failed to read providers: ${error}`,
-    modelPinned: 'Model pinned by XATION_MODEL. Unset it before switching.',
+    modelPinned:
+      'Model connection is pinned by XATION_BASE_URL / XATION_API_KEY / XATION_MODEL / XATION_MODEL_PROTOCOL. Unset those variables before switching.',
     modelSet: (name: string) => `Model set to ${name}`,
     modelSwitchFailed: (error: string) => `Failed to switch model: ${error}`,
+    modelRollbackFailed: (error: string, rollback: string) =>
+      `Failed to switch model: ${error}; restoring the previous connection also failed: ${rollback}. Next step: run /connect and save the active connection again`,
     effortOff: 'Thinking effort off',
     effortSet: (level: string) => `Thinking effort set to ${level}`,
     currentMode: (mode: string) => `Current mode: ${mode}. Choose a permission mode`,
@@ -449,6 +464,8 @@ const EN = {
   ask: {
     cancelled: '(cancelled)',
     pipelineCannotAsk: '(pipe mode cannot answer prompts)',
+    record: (question: string, answer: string) =>
+      `Question: ${question}\nAnswer: ${answer}`,
   },
   pipe: {
     toolPrefix: 'tool›',
@@ -718,8 +735,15 @@ const ZH_CN: typeof EN = {
     copied: (chars) => `已复制最近一次回答（${chars} 字）`,
     exported: (count, target) => `已导出 ${count} 条记录到 ${target}`,
     gitDiffFailed: (error) => `无法运行 git diff：${error}；确认这里是一个 git 工作区`,
-    currentModel: (model) => `当前模型：${model}；/model <模型名>，或 /provider 选择提供商`,
+    currentModel: (model) =>
+      `当前模型：${model}；/model <模型名>、/model protocol <协议>，或 /provider 选择提供商`,
     modelSet: (name) => `模型已设为 ${name}`,
+    modelNotConfigured: '当前没有可用的提供商连接；/connect 添加一个',
+    currentProtocol: (protocol) =>
+      `模型协议：${protocol}；/model protocol auto|chat-completions|responses`,
+    protocolSet: (protocol) => `模型协议已设为 ${protocol}`,
+    protocolUnknown: (arg) =>
+      `未知模型协议：${arg}；可选 auto、chat-completions 或 responses`,
     usageInteractiveOnly: '用量日历只在交互界面可用；请在终端界面运行 /usage',
     contextWithWindow: (input, output, total, window) =>
       `会话累计：输入 ${input} tok · 输出 ${output} tok · 合计 ${total} tok（窗口 ${window} tok）`,
@@ -932,13 +956,18 @@ const ZH_CN: typeof EN = {
     selectHint: '↑↓ 选择 · Enter 选择 · Esc 关闭',
     providerTitle: '提供商',
     readProvidersFailed: (error) => `读取提供商失败：${error}`,
-    providerSelected: (label) => `已选择提供商 ${label}；/connect 设置密钥`,
+    providerSelected: (label) => `已选择 ${label}`,
+    addConnection: '添加提供商连接',
+    providerSummary: (models, baseUrl) => `${models} 个模型 · ${baseUrl}`,
+    useModelWith: (model, provider) => `使用 ${provider} 的模型 “${model}”`,
     saveProviderFailed: (error) => `保存提供商失败：${error}`,
     apiAddress: 'API 地址',
     apiKey: 'API 密钥',
     modelName: '模型名',
     connected: '连接成功，模型配置已保存',
     connectionFailed: (error) => `连接失败：${error}`,
+    connectionRollbackFailed: (error, rollback) =>
+      `${error}；恢复旧连接也失败：${rollback}。下一步：运行 /connect 重新保存当前活动连接`,
   },
   autocompact: {
     saveFailed: (error) => `保存失败：${error}`,
@@ -997,9 +1026,12 @@ const ZH_CN: typeof EN = {
     recapFailed: (error) => `回顾失败：${error}`,
     providerUnknown: (arg) => `没有这个提供商：${arg}；/provider 查看列表`,
     readProvidersFailed: (error) => `读取提供商失败：${error}`,
-    modelPinned: '环境变量 XATION_MODEL 已固定模型，取消后再切换。',
+    modelPinned:
+      '环境变量 XATION_BASE_URL / XATION_API_KEY / XATION_MODEL / XATION_MODEL_PROTOCOL 已固定模型连接；取消这些变量后再切换。',
     modelSet: (name) => `模型已设为 ${name}`,
     modelSwitchFailed: (error) => `切换模型失败：${error}`,
+    modelRollbackFailed: (error, rollback) =>
+      `切换模型失败：${error}；恢复旧连接也失败：${rollback}。下一步：运行 /connect 重新保存当前活动连接`,
     effortOff: 'effort 已关闭',
     effortSet: (level) => `effort 已设为 ${level}`,
     currentMode: (mode) => `当前模式：${mode}。选择权限模式`,
@@ -1016,6 +1048,7 @@ const ZH_CN: typeof EN = {
   ask: {
     cancelled: '（已取消）',
     pipelineCannotAsk: '（管道模式无法交互提问）',
+    record: (question, answer) => `问：${question}\n答：${answer}`,
   },
   pipe: {
     toolPrefix: '工›',

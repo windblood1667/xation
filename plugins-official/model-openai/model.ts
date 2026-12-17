@@ -1,38 +1,38 @@
 import { parseSseEvents } from './sse.ts'
+import {
+  ModelError,
+  ModelNotConfiguredError,
+  ModelRequestError,
+  ProtocolUnsupportedError,
+  describeError,
+  extractError,
+  isRecord,
+} from './errors.ts'
+import {
+  chatCompletionsUnsupported,
+  parseModelProtocol,
+  protocolEndpoint,
+} from './protocol.ts'
+import type { ModelProtocol } from './protocol.ts'
+import { streamResponses } from './responses.ts'
 import type { ChatMessage, ChatModel, EffortLevel, ModelChunk, ModelRequest, ToolCall } from './types.ts'
+
+export {
+  ModelError,
+  ModelNotConfiguredError,
+  ModelRequestError,
+  ProtocolUnsupportedError,
+} from './errors.ts'
+export type { ModelProtocol } from './protocol.ts'
 
 export interface ModelOptions {
   readonly baseUrl: string
   readonly apiKey: string
   readonly model: string
+  readonly protocol?: ModelProtocol | string
   readonly contextWindow?: number
   readonly fetchImpl?: typeof fetch
   readonly timeoutMs?: number
-}
-
-export class ModelError extends Error {
-  readonly code: string
-
-  constructor(code: string, text: string, options?: ErrorOptions) {
-    super(text, options)
-    this.name = new.target.name
-    this.code = code
-  }
-}
-
-export class ModelNotConfiguredError extends ModelError {
-  constructor(missing: readonly string[]) {
-    super(
-      'MODEL_NOT_CONFIGURED',
-      `未配置模型：缺少 ${missing.join('、')}。下一步：设置这些环境变量后重试。`,
-    )
-  }
-}
-
-export class ModelRequestError extends ModelError {
-  constructor(text: string, options?: ErrorOptions) {
-    super('MODEL_REQUEST_FAILED', text, options)
-  }
 }
 
 interface ToolDelta {
@@ -58,25 +58,6 @@ function missingFields(options: ModelOptions): string[] {
   if (options.apiKey.length === 0) missing.push('XATION_API_KEY')
   if (options.model.length === 0) missing.push('XATION_MODEL')
   return missing
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-function extractError(body: string): string {
-  try {
-    const parsed = JSON.parse(body) as { error?: { message?: unknown } }
-    const detail = parsed.error?.message
-    if (typeof detail === 'string' && detail.length > 0) return detail
-  } catch {
-    // 响应体不是 JSON；用原文兜底
-  }
-  return body.slice(0, 200) || '没有响应内容'
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? String(error) : '未知原因'
 }
 
 function toolDeltasOf(choice: Record<string, unknown>): ToolDelta[] {
@@ -207,6 +188,22 @@ function wireMessages(
       }
     }
 
+    if (message.role === 'user' && (message.images?.length ?? 0) > 0) {
+      const content: unknown[] = []
+      if (message.content.length > 0) {
+        content.push({ type: 'text', text: message.content })
+      }
+      for (const image of message.images ?? []) {
+        content.push({
+          type: 'image_url',
+          image_url: {
+            url: `data:${image.mimeType};base64,${image.data}`,
+          },
+        })
+      }
+      return { role: 'user', content }
+    }
+
     return { role: message.role, content: message.content }
   })
 }
@@ -215,7 +212,7 @@ function openAiEffort(effort: EffortLevel | undefined): string | undefined {
   return effort === 'low' || effort === 'medium' || effort === 'high' ? effort : undefined
 }
 
-function requestBody(
+function chatRequestBody(
   request: ModelRequest,
   model: string,
   reasoning: string | null,
@@ -246,17 +243,26 @@ function requestBody(
 export function createModel(options: ModelOptions): ChatModel {
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 60_000
-  const url = `${options.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const url = protocolEndpoint(options.baseUrl, 'chat-completions')
+  const requestedProtocol = parseModelProtocol(options.protocol)
+  let preferredProtocol: Exclude<ModelProtocol, 'auto'> | null =
+    requestedProtocol === 'auto' ? null : requestedProtocol
   let withReasoning = false
   let lastThinking = ''
 
-  async function* stream(
+  const responsesOptions = {
+    baseUrl: options.baseUrl,
+    apiKey: options.apiKey,
+    model: options.model,
+    ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+    fetchImpl,
+    timeoutMs,
+  }
+
+  async function* chatStream(
     request: ModelRequest,
     streamOptions: { signal: AbortSignal },
   ): AsyncIterable<ModelChunk> {
-    const missing = missingFields(options)
-    if (missing.length > 0) throw new ModelNotConfiguredError(missing)
-
     const controller = new AbortController()
     const forwardAbort = (): void => controller.abort()
     if (streamOptions.signal.aborted) controller.abort()
@@ -276,7 +282,7 @@ export function createModel(options: ModelOptions): ChatModel {
             'content-type': 'application/json',
             authorization: `Bearer ${options.apiKey}`,
           },
-          body: requestBody(request, options.model, reasoning ? lastThinking : null),
+          body: chatRequestBody(request, options.model, reasoning ? lastThinking : null),
           signal: controller.signal,
         })
 
@@ -284,10 +290,14 @@ export function createModel(options: ModelOptions): ChatModel {
 
       if (!response.ok) {
         const body = await response.text()
+        const detail = extractError(body)
+        if (chatCompletionsUnsupported(response.status, `${body}\n${detail}`)) {
+          throw new ProtocolUnsupportedError('chat-completions', response.status, body)
+        }
         const retryable = !withReasoning && hasToolCalls && /reasoning_content/i.test(body)
         if (!retryable) {
           throw new ModelRequestError(
-            `请求失败（${response.status}）：${extractError(body)}。下一步：检查密钥、地址与模型名后重试。`,
+            `请求失败（${response.status}）：${detail}。下一步：检查密钥、地址与模型名后重试。`,
           )
         }
 
@@ -295,8 +305,12 @@ export function createModel(options: ModelOptions): ChatModel {
         response = await send(true)
         if (!response.ok) {
           const retryBody = await response.text()
+          const retryDetail = extractError(retryBody)
+          if (chatCompletionsUnsupported(response.status, `${retryBody}\n${retryDetail}`)) {
+            throw new ProtocolUnsupportedError('chat-completions', response.status, retryBody)
+          }
           throw new ModelRequestError(
-            `请求失败（${response.status}）：${extractError(retryBody)}。下一步：检查密钥、地址与模型名后重试。`,
+            `请求失败（${response.status}）：${retryDetail}。下一步：检查密钥、地址与模型名后重试。`,
           )
         }
       }
@@ -375,15 +389,22 @@ export function createModel(options: ModelOptions): ChatModel {
             '流在半个事件处断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
           )
         }
+        if (!finished && !truncated) {
+          for (const text of texts.splice(0)) yield { type: 'text', text }
+          throw new ModelRequestError(
+            '流在结束标记前断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
+          )
+        }
       }
 
       for (const text of thinkingTexts.splice(0)) {
-        yield { type: 'thinking', text }
+        if (text.length > 0) yield { type: 'thinking', text }
       }
       for (const text of texts.splice(0)) {
         yield { type: 'text', text }
       }
 
+      if (streamOptions.signal.aborted || truncated) toolCalls.clear()
       const calls: ToolCall[] = []
       for (const index of [...toolCalls.keys()].sort((left, right) => left - right)) {
         const entry = toolCalls.get(index)
@@ -444,12 +465,38 @@ export function createModel(options: ModelOptions): ChatModel {
 
       if (error instanceof ModelError) throw error
 
-      throw new ModelRequestError(`请求失败：${describe(error)}。下一步：检查网络与地址后重试。`, {
+      throw new ModelRequestError(`请求失败：${describeError(error)}。下一步：检查网络与地址后重试。`, {
         cause: error,
       })
     } finally {
       clearTimeout(timer)
       streamOptions.signal.removeEventListener('abort', forwardAbort)
+    }
+  }
+
+  async function* stream(
+    request: ModelRequest,
+    streamOptions: { signal: AbortSignal },
+  ): AsyncIterable<ModelChunk> {
+    const missing = missingFields(options)
+    if (missing.length > 0) throw new ModelNotConfiguredError(missing)
+
+    if (preferredProtocol === 'responses') {
+      yield* streamResponses(responsesOptions, request, streamOptions)
+      return
+    }
+    if (preferredProtocol === 'chat-completions') {
+      yield* chatStream(request, streamOptions)
+      return
+    }
+
+    try {
+      yield* chatStream(request, streamOptions)
+      preferredProtocol = 'chat-completions'
+    } catch (error) {
+      if (!(error instanceof ProtocolUnsupportedError)) throw error
+      preferredProtocol = 'responses'
+      yield* streamResponses(responsesOptions, request, streamOptions)
     }
   }
 

@@ -1,7 +1,8 @@
 {
   "name": "model-openai",
   "version": "0.0.1",
+  "parallelStart": true,
   "main": "index.ts",
-  "provides": { "chat-model": "1.3.0" },
+  "provides": { "chat-model": "1.0.0" },
   "requires": { "settings": "^1.0.0" }
 }

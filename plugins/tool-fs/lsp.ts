@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import type { ToolDescriptor } from '../../contracts/tool/types.ts'
+import type { ToolDescriptor } from './contracts/tool/types.ts'
 import { xationHome } from '../../sdk/src/index.ts'
 
 interface ServerConfig {

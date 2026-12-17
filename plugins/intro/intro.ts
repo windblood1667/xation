@@ -24,9 +24,21 @@ export interface Preset {
   readonly label: string
   readonly baseUrl: string
   readonly model: string
+  readonly protocol?: string
 }
 
 const CUSTOM: Preset = { id: 'custom', label: '', baseUrl: '', model: '' }
+
+function presetProtocol(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'chat' || normalized === 'chat-completions' || normalized === 'chat_completions') {
+    return 'chat-completions'
+  }
+  if (normalized === 'response' || normalized === 'responses') return 'responses'
+  if (normalized === 'auto') return 'auto'
+  return undefined
+}
 
 function providersFile(): string {
   return process.env['XATION_PROVIDERS_FILE'] ?? path.join(xationHome(), 'providers.json')
@@ -47,11 +59,13 @@ export function loadPresets(file: string = providersFile()): Preset[] {
       const record = entry as Record<string, unknown>
       if (typeof record['id'] !== 'string' || record['id'].length === 0) continue
       if (typeof record['label'] !== 'string' || record['label'].length === 0) continue
+      const protocol = presetProtocol(record['protocol'])
       presets.push({
         id: record['id'],
         label: record['label'],
         baseUrl: typeof record['baseUrl'] === 'string' ? record['baseUrl'] : '',
         model: typeof record['model'] === 'string' ? record['model'] : '',
+        ...(protocol === undefined ? {} : { protocol }),
       })
     }
 

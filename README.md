@@ -9,7 +9,7 @@
 ## 现状
 
 - 微内核（Go）+ 插件 SDK（TypeScript）
-- 默认插件：对话循环、工具聚合、文件工具、命令工具、MCP、会话路由、终端、策略等（另有可选真模型和树形会话）
+- 默认插件：对话循环、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略等（另有可选真模型和树形会话）
 - 端到端可用：输入一句话，回答流式逐字出现
 - 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）
 - 体检 24 段，全绿
@@ -42,8 +42,10 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 ## 交互命令
 
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>`、`/undo [文件]` —— 文件工具；写入前自动留检查点，`/undo` 回退最近一次（或指定文件）的写入
+- `/attach <图片路径|clipboard>`、`/detach [序号|all]` —— 为下一条消息附加或移除图片；支持 PNG、JPEG、WebP、GIF，一次最多 4 张、每张最多 5MB
 - `/rewind` —— 选一条用户消息作为回退点；可选“对话 + 文件 / 只回退对话 / 只回退文件 / 对话 + 文件并总结被放弃部分”。总结走压缩摘要，不是 `/recap`
 - `/history [关键词]` —— 最近输入历史；带关键词时做包含匹配
+- `/plan [任务]`、`/plan show|approve|resume|list|done|delete` —— 计划全流程；计划模式中的回答自动保存，批准后转为可修改执行，未完成计划可在重启后继续
 - `/outline [list|show|save|delete]` —— 计划文件；`save` 不写正文时保存上一轮回答
 - 助手消息按 Markdown 渲染：标题、列表、粗体、行内代码、代码块、表格；代码块按常见语言给关键字/字符串/注释/数字上色，diff 代码块按增删着色，链接是 OSC 8 可点击链接，也可以用鼠标点开（只允许 http/https）。
 - 工具调用显示为卡片，默认折叠成一行（工具名 + 行数）；点击卡片或 `Ctrl+E` 展开/收起，`Ctrl+J/K` 可移动焦点后按 `Enter` 切换单张。
@@ -70,6 +72,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/mcp` —— 打开状态面板的 MCP 标签，查看配置文件、服务器连接和警告
 - `/mcp reload` —— 重新读取 MCP 配置文件并重连服务器，不重启应用
 - `/events` —— 最近的工具生命周期事件（由诊断插件记录）
+- `/agents`、`/agents cancel <编号|all>` —— 查看子代理任务和进度，并单独取消运行中的任务
 - `/session` —— 当前会话 id、是否续接、已有多少条记录、用的哪种存储
 - `/sessions` —— 列出保存的会话和存储类型，↑↓ 选择、Enter 恢复、鼠标可点；Esc 关闭
 - `/storage` —— 查看可用的会话存储后端、默认后端和当前会话用的后端
@@ -77,8 +80,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
 - `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
 - `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点，以及插件注册的配置项；文本项用 ↑↓ 选中后直接输入，Enter 保存、Esc 取消；布尔/选项用 ←→ 切换；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
-- `/provider` —— 从 `providers.json` 选择模型提供商；选中后设置地址和模型
-- `/connect` —— 用内联输入框填写地址、密钥、模型，保存并测试连接
+- `/model [提供商/模型|模型名]` —— 打开已保存模型选择器并快速切换；直接输入名称可切换匹配项或在当前提供商下保存新模型；`/model protocol auto|chat-completions|responses` 设置协议
+- `/provider [名称|add [名称]]` —— 按提供商分组查看已保存连接；选择提供商后再选模型，`add` 添加新连接
+- `/connect [名称]` —— 用内联输入框填写地址、密钥、模型，测试成功后保存为一套可重复切换的连接
 - `/setup` —— 重新走一遍模型配置引导；信任、提供商、失败页用标准选择列表，↑↓ 选择、Enter 确认、鼠标可点，Esc 返回；连接测试成功直接进入界面
 - `/config` —— 打开设置页，和 `/settings` 相同
 - `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮（英文界面为 `Back to bottom`），点击即回到底部；新内容会显示在按钮上。
@@ -90,20 +94,23 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 状态栏
 
-全屏底部一行按优先级装箱：**上下文百分比 → 完整工作区路径 → 思考强度 → 会话 token → 模型**，各项用 `·` 分隔。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度；完整路径放不下时只省略路径，不挤掉思考强度，上下文最后保留。`ctx` 与 token 数正常使用品牌强调色；上下文达到自动压缩阈值或逼近 85% 上限时，整段 `ctx` 在品牌色内以随机速度加亮、变暗，不使用错误红，`/context` 占用条同步加亮。点模式循环权限模式，点模型打开设置页。所有标记只用 `> · │ ! ✓ ✗` 这类常见字符，不依赖特殊字体。
+全屏底部一行按优先级装箱：**上下文百分比 → 完整工作区路径 → 思考强度 → 会话 token → 模型**，各项用 `·` 分隔。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度；完整路径放不下时只省略路径，不挤掉思考强度，上下文最后保留。`ctx` 与 token 数正常使用品牌强调色；上下文达到自动压缩阈值或逼近 85% 上限时，整段 `ctx` 在品牌色内以随机速度加亮、变暗，不使用错误红，`/context` 占用条同步加亮。点模式循环权限模式，点模型打开已保存模型选择器。所有标记只用 `> · │ ! ✓ ✗` 这类常见字符，不依赖特殊字体。
 
 界面采用统一的极浅底色层级：选中/悬停行、面板标题、卡片标题和状态栏共用一套底色带；`/usage` 日历每格只显示日号，底色四档表示用量，今天用高亮色，选中格底色更强。
 
 ## 真实用量与思考强度
 
-- OpenAI 兼容插件请求 `include_usage`，读取最终数据块里的输入 / 输出 token；上下文窗口默认 128000，可用 `XATION_CONTEXT_WINDOW` 覆盖。
+- OpenAI 兼容插件支持 Chat Completions（`/chat/completions`）和 Responses（`/responses`）两种协议；默认自动选择，Chat Completions 明确返回不支持时会在首个数据块前回退到 Responses，也能用 `/model protocol responses` 或 `model.protocol` 固定协议。请求 `include_usage` 或 Responses 的用量事件，读取输入 / 输出 token；上下文窗口默认 128000，可用 `XATION_CONTEXT_WINDOW` 覆盖。
 - Anthropic 插件合并 `message_start` 与 `message_delta` 的用量；上下文窗口默认 200000，同样可用 `XATION_CONTEXT_WINDOW` 覆盖。
 - `/effort low|medium|high|off`：OpenAI 兼容映射为 `reasoning_effort`，Anthropic 映射为 thinking 预算（1024 / 2048 / 3072）；默认关闭，不支持的端点不会收到这些参数。
 - 回声模型按字符估算输出 token，用来让离线演示也有状态栏数据。
 
 ## 扩展
 
-- **子代理**：模型可以调用内置 `agent` 工具，把独立任务交给隔离子对话；子对话不带工具，不写主会话记录。
+- **结构化文件工具**：文件插件提供 `read`、`edit`、`write`、`list`、`glob`、`grep`、`rewind`、`worktree` 与 LSP 工具。修改已有文件时优先做精确局部替换；搜索不会沿符号链接跑出工作区。
+- **联网工具**：独立插件提供 `web_fetch` 和 `web_search`，分别抓取网页并转成可读文本、搜索标题/链接/摘要；它们属于联网工具，受权限模式与审批约束。
+- **图片输入**：`/attach <路径|clipboard>` 把图片附加到下一条消息；OpenAI 兼容模型会转换成 `image_url` 数据块，Anthropic 会转换成 base64 图片块。图片随用户消息写入会话记录，恢复会话后可继续发送给模型；格式按真实文件字节校验，不依赖扩展名。
+- **子代理**：模型可以调用内置 `agent` 工具，把独立任务交给隔离子代理；子代理能使用工作区工具、不写主会话记录。传 `tasks` 可并行执行；角色定义放在 `~/.xation/agents/*.md` 或项目内 `.xation/agents/*.md`，可用 `tools` 限制工具。终端实时显示名称、状态和最近进度，`/agents` 可查看并单独取消。
 - **模型提问**：模型可以调用内置 `ask` 工具提供选项并等待用户回答；界面显示 `> 选项` 列表和 `_Write your answer here...` 输入行，↑↓ 选择、←→ 移动光标、Enter 提交、鼠标可点。配置和回答不再在主聊天输入框里输入。
 - **技能**：在 `~/.xation/skills/<名字>/SKILL.md` 或项目内 `.xation/skills/<名字>/SKILL.md` 放说明，模型按需通过 `skill` 工具加载正文。
 - **自定义命令**：在 `~/.xation/commands/*.md` 或项目内 `.xation/commands/*.md` 放 markdown；`$ARGUMENTS` 会被替换，未知斜杠命令会当作普通输入交给模型。
@@ -187,14 +194,20 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 ```json
 {
   "providers": [
-    { "id": "work", "label": "公司端点", "baseUrl": "https://your-endpoint/v1", "model": "your-model" }
+    {
+      "id": "work",
+      "label": "公司端点",
+      "baseUrl": "https://your-endpoint/v1",
+      "model": "gpt-6.3-astra",
+      "protocol": "responses"
+    }
   ]
 }
 ```
 
-条目只影响引导页的候选地址与模型；密钥仍然单独填写。
+`protocol` 可选 `auto`、`chat-completions`、`responses`，省略时按 `auto` 处理。条目只影响引导页和 `/provider` 的候选连接；密钥仍然单独填写，确认连接测试成功后会保存为该提供商下的一套模型。
 
-也可以用环境变量覆盖（`XATION_BASE_URL` / `XATION_API_KEY` / `XATION_MODEL` / `XATION_CONTEXT_WINDOW`），设置文件作为兜底。
+也可以用环境变量覆盖（`XATION_BASE_URL` / `XATION_API_KEY` / `XATION_MODEL` / `XATION_MODEL_PROTOCOL` / `XATION_CONTEXT_WINDOW`），设置文件作为兜底；这些变量存在时交互界面会明确提示连接已被固定，避免切换后看起来没有生效。
 
 ## 会话续接
 
@@ -257,7 +270,7 @@ kernel/             Go 内核：装载、排序、拉起、监督、登记
 sdk/                插件 SDK：握手、分帧、流式、取消、一次性令牌
 plugins/            默认插件（发布时打包成自包含模块）
 plugins-official/   源码仓库里的可选实现（Anthropic 等），发布时选择需要的打进 .xation/plugins
-contracts/          公共契约：chat-model、session、tool、channel，类型 + 一致性断言
+插件内 contracts/   每个插件自带的配套契约：消息形状、行为说明与一致性断言
 docs/               设计文档、计划、插件写作指南
 examples/           插件模板
 ```

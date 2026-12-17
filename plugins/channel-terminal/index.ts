@@ -5,8 +5,11 @@ import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { serve, xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
-import type { EffortLevel } from '../../contracts/chat-model/types.ts'
-import type { SessionUsage, SessionWorked } from '../../contracts/session/types.ts'
+import type {
+  EffortLevel,
+  ImageAttachment,
+} from './contracts/chat-model/types.ts'
+import type { SessionUsage, SessionWorked } from './contracts/session/types.ts'
 import {
   applyEvent,
   applyKey,
@@ -25,6 +28,7 @@ import {
   estimateTokens,
   formatDuration,
   formatTokens,
+  interruptSummary,
   initialState,
   inlineInputKey,
   moveSelect,
@@ -56,7 +60,31 @@ import type { TerminalCopy } from './copy.ts'
 import { testConnection } from './connectivity.ts'
 import { appendHistory, loadHistory, searchHistory } from './history.ts'
 import { isTrusted, trustDirectory, trustPath } from './trust.ts'
-import { deletePlan, listPlans, readPlan, savePlan } from './plans.ts'
+import {
+  clearPlanState,
+  deletePlan,
+  listPlans,
+  loadPlanState,
+  readPlan,
+  savePlan,
+  savePlanState,
+} from './plans.ts'
+import { workflowCopy } from './workflow-copy.ts'
+import { agentCopy } from './agent-copy.ts'
+import { WORKFLOW_COMMAND, parsePlanCommand } from './workflow-command.ts'
+import { WorkflowSession } from './workflow-session.ts'
+import {
+  AttachmentSession,
+  attachmentCount,
+  attachmentDetachUsage,
+  attachmentUsage,
+  attachedNotice,
+  detachedAllNotice,
+  detachedOneNotice,
+  invalidAttachmentIndexNotice,
+  noAttachmentsNotice,
+} from './attachments.ts'
+import type { LoadedImage } from './attachments.ts'
 import { costOf, formatUsd, pricesFrom } from './cost.ts'
 import { installGit, installLocal, listInstalled, removePlugin } from './marketplace.ts'
 import { createTurnView } from './view.ts'
@@ -75,6 +103,26 @@ import { approvalPrompt } from './approval.ts'
 import type { ApprovalRequest } from './approval.ts'
 import { isCancelKey, resolveKeybinding } from './keybindings.ts'
 import { sessionUsageFromRecords } from './session-usage.ts'
+import { buildHistoryMessages } from './session-history.ts'
+import {
+  DEFAULT_MODEL_PROTOCOL,
+  MODEL_PROFILES_KEY,
+  activeModelProfile,
+  createModelProfile,
+  filterModelProfiles,
+  findProviderGroup,
+  groupModelProviders,
+  mergeActiveProfile,
+  modelProfileSettings,
+  normalizeModelProtocol,
+  parseModelProfiles,
+  profileLabel,
+  protocolBadge,
+  resolveModelQuery,
+  serializeModelProfiles,
+  upsertModelProfile,
+} from './model-profiles.ts'
+import type { ModelProfile, ProviderGroup } from './model-profiles.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
@@ -95,7 +143,19 @@ interface Preset {
   readonly label: string
   readonly baseUrl: string
   readonly model: string
+  readonly protocol?: string
 }
+
+type ProviderChoice =
+  | { readonly kind: 'group'; readonly group: ProviderGroup }
+  | { readonly kind: 'preset'; readonly preset: Preset }
+  | { readonly kind: 'connect' }
+
+type ModelPickerChoice =
+  | { readonly kind: 'profile'; readonly profile: ModelProfile }
+  | { readonly kind: 'new'; readonly template: ModelProfile; readonly model: string }
+  | { readonly kind: 'providers' }
+  | { readonly kind: 'connect' }
 
 interface SessionSummary {
   readonly id: string
@@ -108,6 +168,8 @@ interface SessionSummary {
 interface SessionRecord {
   readonly role: 'system' | 'user' | 'assistant' | 'tool'
   readonly content: string
+  readonly toolCalls?: unknown
+  readonly toolCallId?: string
   readonly toolName?: string
   readonly at?: number
   readonly usage?: SessionUsage
@@ -244,12 +306,118 @@ async function refreshEffortLevels(): Promise<void> {
   if (effort !== null && !effortLevels.includes(effort)) effort = null
 }
 
+const MODEL_ENV_KEYS = [
+  'XATION_BASE_URL',
+  'XATION_API_KEY',
+  'XATION_MODEL',
+  'XATION_MODEL_PROTOCOL',
+] as const
+
+function hasModelEnvOverride(): boolean {
+  return MODEL_ENV_KEYS.some((key) => (process.env[key] ?? '').length > 0)
+}
+
+function knownModelProfiles(): ModelProfile[] {
+  return activeProfile.baseUrl.length > 0 && activeProfile.model.length > 0
+    ? mergeActiveProfile(modelProfiles, activeProfile)
+    : [...modelProfiles]
+}
+
+function isActiveModelProfile(profile: ModelProfile): boolean {
+  return profile.baseUrl === activeProfile.baseUrl && profile.model === activeProfile.model
+}
+
+async function writeActiveModelSettings(profile: ModelProfile): Promise<void> {
+  for (const item of modelProfileSettings(profile)) {
+    await settings.call('set', { key: item.key, value: item.value })
+  }
+}
+
+async function restoreActiveModelSettings(profile: ModelProfile): Promise<string[]> {
+  const failures: string[] = []
+  for (const item of modelProfileSettings(profile)) {
+    try {
+      await settings.call('set', { key: item.key, value: item.value })
+    } catch (error) {
+      failures.push(`${item.key}: ${messageOf(error)}`)
+    }
+  }
+  return failures
+}
+
+async function activateModelProfile(profile: ModelProfile, text: TerminalCopy): Promise<void> {
+  const previous = activeProfile
+  const sameIdentity =
+    previous.provider === profile.provider &&
+    previous.baseUrl === profile.baseUrl &&
+    previous.model === profile.model
+  const previousSaved = modelProfiles.some(
+    (saved) =>
+      saved.provider === previous.provider &&
+      saved.baseUrl === previous.baseUrl &&
+      saved.model === previous.model,
+  )
+  if (
+    !sameIdentity &&
+    previous.provider.length > 0 &&
+    previous.baseUrl.length > 0 &&
+    previous.model.length > 0 &&
+    !previousSaved
+  ) {
+    await persistModelProfile(previous)
+  }
+  try {
+    await writeActiveModelSettings(profile)
+  } catch (error) {
+    const failures = await restoreActiveModelSettings(previous)
+    if (failures.length > 0) {
+      throw new UserFacingError(
+        text.view.modelRollbackFailed(
+          messageOf(error),
+          failures.join(text.common.clause),
+        ),
+      )
+    }
+    throw error
+  }
+  activeProfile = profile
+  modelName = profile.model
+}
+
+async function persistModelProfile(profile: ModelProfile): Promise<void> {
+  const next = upsertModelProfile(modelProfiles, profile)
+  await settings.call('set', {
+    key: MODEL_PROFILES_KEY,
+    value: serializeModelProfiles(next),
+  })
+  modelProfiles = next
+}
+
+async function saveAndActivateModelProfile(
+  profile: ModelProfile,
+  text: TerminalCopy,
+): Promise<void> {
+  await persistModelProfile(profile)
+  await activateModelProfile(profile, text)
+}
+
 interface UsageEvent {
   readonly type: 'usage'
   readonly inputTokens: number
   readonly outputTokens: number
   readonly contextWindow: number
   readonly sessionTokens: number
+}
+
+interface AgentStreamEvent {
+  readonly phase: 'start' | 'delta' | 'tool' | 'end'
+  readonly id: string
+  readonly name: string
+  readonly task?: string
+  readonly text?: string
+  readonly tool?: string
+  readonly output?: string
+  readonly status?: 'running' | 'done' | 'failed' | 'cancelled'
 }
 
 let loop: Client
@@ -268,6 +436,18 @@ let effortLevels: EffortLevel[] = [...DEFAULT_EFFORT_LEVELS]
 let lastAnswer = ''
 let sessionInput = 0
 let sessionOutput = 0
+let modelName = ''
+let modelProfiles: ModelProfile[] = []
+let activeProfile: ModelProfile = {
+  provider: '',
+  baseUrl: '',
+  apiKey: '',
+  model: '',
+  protocol: DEFAULT_MODEL_PROTOCOL,
+  verified: false,
+}
+const workflow = new WorkflowSession()
+let planModeActive = false
 
 const runtime = await serve({
   name: 'channel-terminal',
@@ -276,9 +456,9 @@ const runtime = await serve({
   optionalRequires: { 'usage-calendar': '^1.0.0' },
   requires: {
     'chat-loop': '^1.0.0',
-    'chat-model': '^1.2.0',
+    'chat-model': '^1.0.0',
     jobs: '^1.0.0',
-    tool: '^1.1.0',
+    tool: '^1.0.0',
     policy: '^1.0.0',
     host: '^1.0.0',
     setup: '^1.0.0',
@@ -302,6 +482,7 @@ const switchWorkspace = createWorkspaceSwitch(loop, tools, policy, jobs)
 const generateRecapText = createRecapRequest(settings, loop)
 
 mode = String(await policy.call('getMode', {}))
+planModeActive = Boolean(await policy.call('isPlanMode', {}))
 try {
   const listed = (await policy.call('modes', {})) as string[]
   modes = Array.isArray(listed) && listed.length > 0 ? listed : [mode]
@@ -311,7 +492,9 @@ try {
 const storedSettings = (await settings.call('all', {})) as Record<string, string>
 effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
 await refreshEffortLevels()
-let modelName = process.env['XATION_MODEL'] ?? storedSettings['model.model'] ?? ''
+modelProfiles = parseModelProfiles(storedSettings[MODEL_PROFILES_KEY])
+activeProfile = activeModelProfile(storedSettings, process.env, modelProfiles)
+modelName = activeProfile.model
 let prices = pricesFrom(process.env, storedSettings)
 const startPlugins = await pluginLines()
 
@@ -398,7 +581,8 @@ async function turn(
   onText: (chunk: string) => void,
   onThinking: (chunk: string) => void,
   onUsage: (usage: UsageEvent) => void,
-  onTool: (name: string, output: string) => void,
+  onTool: (name: string, output: string, question?: string) => void,
+  onAgent: (event: AgentStreamEvent) => void,
   onAsk: (ask: {
     readonly id: string
     readonly question: string
@@ -407,9 +591,11 @@ async function turn(
   }) => void,
   onApproval: (approval: ApprovalRequest) => void,
   onWorked: (worked: SessionWorked) => void,
+  onInterrupted: (worked: SessionWorked) => void,
   autocompact: AutocompactSettings | null,
   copy: TerminalCopy,
   signal?: AbortSignal,
+  images: readonly ImageAttachment[] = [],
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
   const payload = {
@@ -417,6 +603,7 @@ async function turn(
     language: copy.language,
     ...(effort === null ? {} : { effort }),
     ...(autocompact === null ? {} : { autocompact }),
+    ...(images.length === 0 ? {} : { images }),
   }
 
   for await (const event of loop.stream('turn', payload, options)) {
@@ -439,6 +626,9 @@ async function turn(
       readonly reason?: string
       readonly durationMs?: number
       readonly tokens?: number
+      readonly phase?: string
+      readonly task?: string
+      readonly status?: string
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
@@ -447,7 +637,35 @@ async function turn(
       if (thinking.length > 0) onThinking(thinking)
     }
     if (chunk.type === 'tool') {
-      onTool(chunk.name ?? copy.common.tool, chunk.output ?? '')
+      onTool(chunk.name ?? copy.common.tool, chunk.output ?? '', chunk.question)
+    }
+    if (chunk.type === 'agent') {
+      const phase =
+        chunk.phase === 'start' ||
+        chunk.phase === 'delta' ||
+        chunk.phase === 'tool' ||
+        chunk.phase === 'end'
+          ? chunk.phase
+          : null
+      if (phase !== null) {
+        const status =
+          chunk.status === 'running' ||
+          chunk.status === 'done' ||
+          chunk.status === 'failed' ||
+          chunk.status === 'cancelled'
+            ? chunk.status
+            : undefined
+        onAgent({
+          phase,
+          id: chunk.id ?? '',
+          name: chunk.name ?? copy.common.tool,
+          ...(chunk.task === undefined ? {} : { task: chunk.task }),
+          ...(chunk.text === undefined ? {} : { text: chunk.text }),
+          ...(chunk.tool === undefined ? {} : { tool: chunk.tool }),
+          ...(chunk.output === undefined ? {} : { output: chunk.output }),
+          ...(status === undefined ? {} : { status }),
+        })
+      }
     }
     if (chunk.type === 'ask') {
       onAsk({
@@ -468,6 +686,12 @@ async function turn(
     }
     if (chunk.type === 'worked') {
       onWorked({
+        durationMs: chunk.durationMs ?? 0,
+        tokens: chunk.tokens ?? 0,
+      })
+    }
+    if (chunk.type === 'interrupted') {
+      onInterrupted({
         durationMs: chunk.durationMs ?? 0,
         tokens: chunk.tokens ?? 0,
       })
@@ -540,6 +764,10 @@ async function executeCommand(
 
   const command = text.split(' ')[0] ?? ''
   const rest = text.slice(command.length).trim()
+
+  if (command === WORKFLOW_COMMAND) {
+    return workflowCopy(copy.language).interactiveOnly
+  }
 
   switch (command) {
     case '/help':
@@ -626,7 +854,11 @@ async function executeCommand(
       const workspace = process.env['XATION_WORKSPACE'] ?? process.cwd()
       const lines = [
         copy.command.versionLine(kernelVersion(), active, plugins.length),
-        copy.command.modelLine(modelLabel),
+        copy.command.modelLine(
+          activeProfile.provider.length > 0 && activeProfile.baseUrl.length > 0
+            ? `${activeProfile.provider} / ${modelLabel}`
+            : modelLabel,
+        ),
         copy.command.workspaceLine(workspace),
         sessionLine,
         copy.command.trustLine(isTrusted(workspace)),
@@ -747,7 +979,7 @@ async function executeCommand(
     }
 
     case '/events': {
-      const recent = (await diagnostics.call('recent', { limit: 10 })) as Array<{
+      const recent = (await diagnostics.call('recent', { limit: 50 }, { idempotent: true })) as Array<{
         topic: string
         at: number
       }>
@@ -828,8 +1060,22 @@ async function executeCommand(
       return copy.command.recap(recap)
     }
 
-    case '/provider':
-      return copy.command.providerPipeHint
+    case '/provider': {
+      if (rest.length === 0) return copy.command.providerPipeHint
+      if (hasModelEnvOverride()) return copy.view.modelPinned
+      try {
+        const group = findProviderGroup(groupModelProviders(knownModelProfiles()), rest)
+        if (group === null) return copy.view.providerUnknown(rest)
+        const only = group.profiles.length === 1 ? group.profiles[0] : undefined
+        if (only !== undefined) {
+          await activateModelProfile(only, copy)
+          return copy.command.modelSet(profileLabel(only))
+        }
+        return group.profiles.map(profileLabel).join('\n')
+      } catch (error) {
+        return copy.view.modelSwitchFailed(messageOf(error))
+      }
+    }
 
     case '/connect':
       return copy.command.connectPipeHint
@@ -990,6 +1236,58 @@ async function executeCommand(
       return lines.length > 0 ? ['Hooks:', ...lines].join('\n') : copy.command.noHooks
     }
 
+    case '/agents': {
+      const ac = agentCopy(copy.language)
+      const action = rest.split(/\s+/)[0] ?? 'list'
+      const remainder = rest.slice(action.length).trim()
+      if (action === 'list' || rest.length === 0) {
+        const agents = (await loop.call('agents', {})) as Array<{
+          id?: unknown
+          name?: unknown
+          status?: unknown
+          steps?: unknown
+          task?: unknown
+        }>
+        if (!Array.isArray(agents) || agents.length === 0) return ac.none
+        return [
+          ac.title,
+          ...agents.map((agent, index) =>
+            ac.entry(
+              index + 1,
+              String(agent.id ?? ''),
+              String(agent.name ?? ''),
+              String(agent.status ?? ''),
+              Number(agent.steps ?? 0),
+              String(agent.task ?? ''),
+            ),
+          ),
+        ].join('\n')
+      }
+      if (action === 'cancel') {
+        if (remainder.length === 0) return ac.cancelUsage
+        try {
+          const result = (await loop.call('cancelAgent', { id: remainder })) as {
+            cancelled?: unknown
+          }
+          const count = Number(result?.cancelled ?? 0)
+          return count > 0
+            ? ac.cancelled(count)
+            : remainder === 'all'
+              ? ac.cancelled(0)
+              : ac.alreadyEnded(remainder)
+        } catch (error) {
+          return ac.cancelFailed(messageOf(error))
+        }
+      }
+      return ac.cancelUsage
+    }
+
+    case '/attach':
+      return attachmentUsage(copy.language)
+
+    case '/detach':
+      return attachmentDetachUsage(copy.language)
+
     case '/tasks':
       return executeCommand('/job list', ask, confirmDanger, copy)
 
@@ -1039,13 +1337,65 @@ async function executeCommand(
     }
 
     case '/model': {
+      const current =
+        activeProfile.baseUrl.length > 0 && activeProfile.model.length > 0
+          ? profileLabel(activeProfile)
+          : modelName.length > 0
+            ? modelName
+            : copy.common.unknown
       if (rest.length === 0) {
-        return copy.command.currentModel(modelName)
+        return copy.command.currentModel(current)
       }
-      await settings.call('set', { key: 'model.model', value: rest })
-      modelName = rest
-      await refreshEffortLevels()
-      return copy.command.modelSet(rest)
+      if (rest === 'protocol') {
+        return copy.command.currentProtocol(activeProfile.protocol)
+      }
+
+      try {
+        if (hasModelEnvOverride()) return copy.view.modelPinned
+
+        if (rest.startsWith('protocol ')) {
+          const value = rest.slice('protocol'.length).trim()
+          const protocol = normalizeModelProtocol(value)
+          if (protocol === null) return copy.command.protocolUnknown(value)
+          if (activeProfile.baseUrl.length === 0 || activeProfile.model.length === 0) {
+            return copy.command.modelNotConfigured
+          }
+          const next = createModelProfile({
+            ...activeProfile,
+            protocol,
+            verified: false,
+          })
+          if (next === null) return copy.command.modelNotConfigured
+          await saveAndActivateModelProfile(next, copy)
+          return copy.command.protocolSet(protocol)
+        }
+
+        const resolution = resolveModelQuery(knownModelProfiles(), rest)
+        if (resolution.kind === 'profile') {
+          await activateModelProfile(resolution.profile, copy)
+          return copy.command.modelSet(profileLabel(resolution.profile))
+        }
+        if (resolution.kind === 'provider') {
+          return resolution.group.profiles.map(profileLabel).join('\n')
+        }
+        if (resolution.kind === 'ambiguous') {
+          return resolution.profiles.map(profileLabel).join('\n')
+        }
+
+        if (activeProfile.baseUrl.length === 0 || activeProfile.provider.length === 0) {
+          return copy.command.modelNotConfigured
+        }
+        const next = createModelProfile({
+          ...activeProfile,
+          model: rest,
+          verified: false,
+        })
+        if (next === null) return copy.command.modelNotConfigured
+        await saveAndActivateModelProfile(next, copy)
+        return copy.command.modelSet(profileLabel(next))
+      } catch (error) {
+        return copy.view.modelSwitchFailed(messageOf(error))
+      }
     }
 
     case '/usage':
@@ -1366,9 +1716,14 @@ function runInteractive(): void {
   if (startupWarning.length > 0) {
     state = applyEvent(state, { type: 'system', text: startupWarning })
   }
+  if (planModeActive) {
+    workflow.begin()
+  }
 
   let editor = createEditor(loadHistory())
   let active: AbortController | null = null
+  const attachments = new AttachmentSession()
+  let retryImages: LoadedImage[] = []
   let approval: ((approved: boolean) => void) | null = null
   let modalClose = false
   let settingsOpen = false
@@ -1396,7 +1751,7 @@ function runInteractive(): void {
   let contextIndex = 0
   let contextTexts: string[] = []
   const usage = createUsagePanel(
-    runtime.has('usage-calendar') ? runtime.client('usage-calendar') : null,
+    runtime.client('usage-calendar'),
     set,
     () => createTheme(colorEnabled(), colors()),
     () => tuiConfig.panelHeight,
@@ -1413,9 +1768,10 @@ function runInteractive(): void {
   let providerIndex = 0
   let choosingModel = false
   let modelFilter = ''
-  let modelChoices: string[] = []
+  let modelChoices: ModelProfile[] = []
+  let modelScope: ProviderGroup | null = null
+  let providerChoices: ProviderChoice[] = []
   let pickerScroll = 0
-  let providerPresets: Preset[] = []
   let rewindOpen = false
   let rewindIndex = 0
   let rewindChoices: Array<{ readonly index: number; readonly record: SessionRecord }> = []
@@ -1450,6 +1806,7 @@ function runInteractive(): void {
 
   let retryText: string | null = null
   let setupPresets: Preset[] = []
+  let setupPreset: Preset | undefined
   let setupFieldsMeta: SetupField[] = []
   let setupValues: Record<string, string> = {}
   let setupPresetIndex = 0
@@ -1593,7 +1950,11 @@ function runInteractive(): void {
     })
   }
 
-  async function runTurn(text: string): Promise<void> {
+  async function runTurn(
+    text: string,
+    displayText = text,
+    images: readonly LoadedImage[] = [],
+  ): Promise<void> {
     let step = 0
     let answerId = `a-${Date.now()}`
     let thinkingId = `t-${answerId}`
@@ -1604,8 +1965,13 @@ function runInteractive(): void {
     let failed = false
     let answerText = ''
     const worked: { value: SessionWorked | null } = { value: null }
+    const interrupted: { value: SessionWorked | null } = { value: null }
 
-    set({ type: 'user', text })
+    const shownText =
+      images.length > 0 && displayText === text
+        ? `${text}  [${attachmentCount(tuiConfig.language, images.length)}]`
+        : displayText
+    set({ type: 'user', text: shownText })
     if (tuiConfig.scrollOnSend === 'on') set({ type: 'scroll', scroll: 0 })
     set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
     set({ type: 'busy', busy: true })
@@ -1653,8 +2019,15 @@ function runInteractive(): void {
             set({ type: 'status', status: { tokens: reported } })
           }
         },
-        (name, output) => {
-          set({ type: 'tool', title: name, text: output })
+        (name, output, question) => {
+          set({
+            type: 'tool',
+            title: name,
+            text:
+              name === 'ask' && question !== undefined
+                ? copy().ask.record(question, output)
+                : output,
+          })
           set({ type: 'assistant.end', id: answerId })
           set({ type: 'thinking.end', id: thinkingId })
           step += 1
@@ -1663,27 +2036,77 @@ function runInteractive(): void {
           answerText = ''
           lastAnswer = ''
         },
+        (agent) => {
+          if (agent.phase === 'start') {
+            set({
+              type: 'agent.start',
+              id: agent.id,
+              title: agent.name,
+              text: agent.task ?? '',
+            })
+            return
+          }
+          if (agent.phase === 'delta') {
+            set({
+              type: 'agent.delta',
+              id: agent.id,
+              text: (agent.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ''),
+            })
+            return
+          }
+          if (agent.phase === 'tool') {
+            set({
+              type: 'agent.tool',
+              id: agent.id,
+              tool: agent.tool ?? '',
+              text: (agent.output ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ''),
+            })
+            return
+          }
+          set({
+            type: 'agent.end',
+            id: agent.id,
+            status:
+              agent.status === 'cancelled' || agent.status === 'failed'
+                ? agent.status
+                : 'done',
+          })
+        },
         (ask) => openAsk(ask),
         (approval) => openApproval(approval),
         (value) => {
           worked.value = value
         },
+        (value) => {
+          interrupted.value = value
+        },
         autocompact,
         copy(),
         controller.signal,
+        images.map((entry) => entry.image),
       )
       set({ type: 'assistant.end', id: answerId })
       set({ type: 'thinking.end', id: thinkingId })
-    } catch (error) {
-      failed = true
-      const message = messageOf(error)
 
-      if (needsConfig(message)) {
-        await beginSetup(text)
-        return
+      if (planModeActive) {
+        const pc = workflowCopy(tuiConfig.language)
+        const savedName = workflow.complete(lastAnswer, tuiConfig.language)
+        if (savedName !== null) set({ type: 'system', text: pc.saved(savedName) })
       }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        failed = true
+        const message = messageOf(error)
 
-      setError(copy().view.failed(message))
+        if (needsConfig(message)) {
+          retryImages = [...images]
+          await beginSetup(text)
+          return
+        }
+
+        setError(copy().view.failed(message))
+      }
+      // 用户中断不是失败；结束节点在 finally 统一补上
     } finally {
       clearInterval(ticker)
       if (askData !== null) closeAsk()
@@ -1695,6 +2118,18 @@ function runInteractive(): void {
       const completedWork = worked.value
       if (!failed && completedWork !== null) {
         set({ type: 'worked', text: formatWorked(completedWork) })
+      } else if (!failed) {
+        const interruptedWork =
+          interrupted.value ??
+          (controller.signal.aborted
+            ? { durationMs: Math.max(0, Date.now() - started), tokens }
+            : null)
+        if (interruptedWork !== null) {
+          set({
+            type: 'interrupted',
+            text: interruptSummary(interruptedWork.durationMs, interruptedWork.tokens),
+          })
+        }
       }
       void refreshPlugins()
     }
@@ -1747,6 +2182,7 @@ function runInteractive(): void {
     setupValues = {}
     for (const field of setupFieldsMeta) setupValues[field.key] = stored[field.key] ?? ''
     setupPresetIndex = 0
+    setupPreset = undefined
     setupFieldIndex = 0
     setupPhase = 'provider'
     setupMessage = null
@@ -1794,6 +2230,7 @@ function runInteractive(): void {
 
   function choosePreset(): void {
     const preset = setupPresets[setupPresetIndex]
+    setupPreset = preset
     if (preset !== undefined && preset.id !== 'custom') {
       for (const field of setupFieldsMeta) {
         if (field.key === 'model.baseUrl') setupValues[field.key] = preset.baseUrl
@@ -1843,16 +2280,46 @@ function runInteractive(): void {
         language: tuiConfig.language,
       })
       await testConnection(model, 15_000, tuiConfig.language)
-      await settings.call('set', { key: 'model.verified', value: 'true' })
+      const preset = setupPreset
+      const baseUrl = (setupValues['model.baseUrl'] ?? '').replace(/\/+$/, '')
+      const sameBase = modelProfiles.find((profile) => profile.baseUrl === baseUrl)
+      const protocol =
+        normalizeModelProtocol(preset?.protocol) ??
+        sameBase?.protocol ??
+        DEFAULT_MODEL_PROTOCOL
+      const provider =
+        preset !== undefined && preset.id !== 'custom' && preset.label.length > 0
+          ? preset.label
+          : sameBase?.provider ?? ''
+      const candidate = createModelProfile({
+        ...(provider.length === 0 ? {} : { provider }),
+        baseUrl,
+        apiKey: setupValues['model.apiKey'] ?? '',
+        model: setupValues['model.model'] ?? '',
+        protocol,
+        verified: true,
+      })
+      if (candidate !== null) {
+        await persistModelProfile(candidate)
+        await writeActiveModelSettings(candidate)
+        activeProfile = candidate
+      } else {
+        const stored = (await settings.call('all', {})) as Record<string, string>
+        activeProfile = activeModelProfile(stored, process.env, modelProfiles)
+        await settings.call('set', { key: 'model.verified', value: 'true' })
+      }
       const stored = (await settings.call('all', {})) as Record<string, string>
       prices = pricesFrom(process.env, stored)
-      modelName = process.env['XATION_MODEL'] ?? setupValues['model.model'] ?? ''
+      modelName = process.env['XATION_MODEL'] ?? activeProfile.model
+      setupPreset = undefined
       set({ type: 'setup', setup: null })
       set({ type: 'status', status: { model: modelName } })
 
       const retry = retryText
+      const images = retryImages
       retryText = null
-      if (retry !== null) void runTurn(retry)
+      retryImages = []
+      if (retry !== null) void runTurn(retry, retry, images)
     } catch (error) {
       setupPhase = 'failed'
       setupPresetIndex = 0
@@ -2655,41 +3122,7 @@ function runInteractive(): void {
   }
 
   function historyMessages(records: readonly SessionRecord[]): ViewMessage[] {
-    const messages: ViewMessage[] = []
-
-    records.forEach((record, index) => {
-      if (record.role === 'assistant') {
-        if (record.content.length > 0) {
-          messages.push({
-            id: `history-${index}`,
-            role: 'assistant',
-            text: record.content,
-            done: true,
-          })
-        }
-        if (record.worked !== undefined) {
-          messages.push({
-            id: `worked-${index}`,
-            role: 'worked',
-            text: formatWorked(record.worked),
-            done: true,
-          })
-        }
-        return
-      }
-      const base = { id: `history-${index}`, text: record.content, done: true }
-      if (record.role === 'tool') {
-        messages.push({ ...base, role: 'tool', title: record.toolName ?? copy().common.tool })
-        return
-      }
-      if (record.role === 'system') {
-        messages.push({ ...base, role: 'system' })
-        return
-      }
-      messages.push({ ...base, role: record.role })
-    })
-
-    return messages
+    return buildHistoryMessages(records, tuiConfig.language, formatWorked)
   }
 
   function sessionLabel(summary: SessionSummary): string {
@@ -3336,16 +3769,49 @@ function runInteractive(): void {
     await doConvert(sessionId, storage)
   }
 
-  function visibleModels(): string[] {
-    return modelChoices.filter(name => name.toLowerCase().includes(modelFilter.toLowerCase()))
+  function visibleModels(): ModelProfile[] {
+    return filterModelProfiles(modelChoices, modelFilter)
   }
 
-  function openModels(): void {
-    if (providerOpen) return
-    pickerScroll = state.scroll
-    modelFilter = ''
-    modelChoices = [...new Set([modelName, ...modelChoices].filter(Boolean))]
-    providerIndex = 0
+  function modelPickerOptions(): ModelPickerChoice[] {
+    const visible = visibleModels()
+    const choices: ModelPickerChoice[] = visible.map((profile) => ({
+      kind: 'profile',
+      profile,
+    }))
+    const query = modelFilter.trim()
+    const normalizedQuery = query.toLowerCase().replace(/\s*\/\s*/g, '/')
+    const exists = visible.some(
+      (profile) =>
+        profile.model.toLowerCase() === query.toLowerCase() ||
+        `${profile.provider}/${profile.model}`.toLowerCase() === normalizedQuery,
+    )
+    if (query.length > 0 && !exists) {
+      const template =
+        modelScope !== null
+          ? modelScope.profiles[0]
+          : activeProfile.baseUrl.length > 0 && activeProfile.provider.length > 0
+            ? activeProfile
+            : undefined
+      if (template !== undefined) choices.push({ kind: 'new', template, model: query })
+    }
+    if (modelScope === null) choices.push({ kind: 'providers' })
+    choices.push({ kind: 'connect' })
+    return choices
+  }
+
+  function openModels(scope: ProviderGroup | null = null, initialFilter = ''): void {
+    if (active !== null) {
+      set({ type: 'system', text: copy().view.switchWhileBusy })
+      return
+    }
+    if (providerOpen && scope === null) return
+    if (!providerOpen) pickerScroll = state.scroll
+    modelScope = scope
+    modelFilter = initialFilter
+    modelChoices = scope === null ? knownModelProfiles() : [...scope.profiles]
+    const currentIndex = modelChoices.findIndex(isActiveModelProfile)
+    providerIndex = initialFilter.length > 0 ? 0 : Math.max(0, currentIndex)
     choosingModel = true
     providerOpen = true
     set({ type: 'scroll', scroll: 0 })
@@ -3355,6 +3821,8 @@ function runInteractive(): void {
   function closePicker(): void {
     providerOpen = false
     choosingModel = false
+    modelScope = null
+    modelFilter = ''
     set({ type: 'modal', modal: null })
     set({ type: 'scroll', scroll: pickerScroll })
   }
@@ -3362,33 +3830,87 @@ function runInteractive(): void {
   function modelModal(): void {
     const c = copy().picker
     const theme = createTheme(colorEnabled(), colors())
-    const options = visibleModels().map(name => ({
-      label: name,
-      description: name === modelName ? c.current : '',
-    }))
-    if (modelFilter.trim() && !modelChoices.includes(modelFilter.trim())) {
-      options.push({ label: modelFilter.trim(), description: c.useModelName })
-    }
-    options.push({ label: c.manageProviders, description: '/provider' })
-    const rows = selectRows({ options, index: providerIndex, width: Math.max(1, terminal.columns - 3) }, theme)
-    set({ type: 'modal', modal: {
-      title: c.modelTitle, search: modelFilter, searchActive: true,
-      searchPlaceholder: c.modelPlaceholder,
-      lines: [...rows.map(row => row.text), theme.faint(c.modelHint)], selectCount: options.length,
-      pinned: 2, reserve: 1, dismissible: true, ensureVisible: providerIndex,
-    } })
+    const choices = modelPickerOptions()
+    providerIndex = clampSelect(providerIndex, choices.length)
+    const options = choices.map((choice) => {
+      if (choice.kind === 'profile') {
+        const description = [
+          isActiveModelProfile(choice.profile) ? c.current : '',
+          protocolBadge(choice.profile),
+          modelScope === null ? choice.profile.baseUrl : '',
+        ]
+          .filter((part) => part.length > 0)
+          .join(' · ')
+        return {
+          label:
+            modelScope === null
+              ? `${choice.profile.provider} / ${choice.profile.model}`
+              : choice.profile.model,
+          description,
+        }
+      }
+      if (choice.kind === 'new') {
+        return {
+          label: c.useModelWith(choice.model, choice.template.provider),
+          description: choice.template.baseUrl,
+        }
+      }
+      if (choice.kind === 'providers') {
+        return { label: c.manageProviders, description: '/provider' }
+      }
+      return { label: c.addConnection, description: '/connect' }
+    })
+    const rows = selectRows(
+      { options, index: providerIndex, width: Math.max(1, terminal.columns - 3) },
+      theme,
+    )
+    set({
+      type: 'modal',
+      modal: {
+        title:
+          modelScope === null ? c.modelTitle : `${c.modelTitle} · ${modelScope.name}`,
+        search: modelFilter,
+        searchActive: true,
+        searchPlaceholder: c.modelPlaceholder,
+        lines: [...rows.map((row) => row.text), theme.faint(c.modelHint)],
+        selectCount: choices.length,
+        pinned: 2,
+        reserve: 1,
+        dismissible: true,
+        ensureVisible: providerIndex,
+      },
+    })
   }
 
   function providerModal(): void {
     if (choosingModel) return modelModal()
     const c = copy().picker
     const theme = createTheme(colorEnabled(), colors())
+    providerIndex = clampSelect(providerIndex, providerChoices.length)
+    const options = providerChoices.map((choice) => {
+      if (choice.kind === 'group') {
+        return {
+          label: choice.group.name,
+          description: c.providerSummary(
+            choice.group.profiles.length,
+            choice.group.baseUrl,
+          ),
+        }
+      }
+      if (choice.kind === 'preset') {
+        return {
+          label: choice.preset.label,
+          description:
+            choice.preset.model.length > 0
+              ? `${choice.preset.model} · ${choice.preset.baseUrl}`
+              : c.customConnection,
+        }
+      }
+      return { label: c.addConnection, description: '/connect' }
+    })
     const rows = selectRows(
       {
-        options: providerPresets.map((preset) => ({
-          label: preset.model || c.customConnection,
-          description: preset.model ? `${preset.label}  ${preset.baseUrl}` : '',
-        })),
+        options,
         index: providerIndex,
         width: Math.max(1, terminal.columns - 3),
       },
@@ -3403,7 +3925,7 @@ function runInteractive(): void {
       modal: {
         title: c.providerTitle,
         lines,
-        selectCount: providerPresets.length,
+        selectCount: providerChoices.length,
         pinned: 1,
         reserve: 1,
         dismissible: true,
@@ -3414,103 +3936,326 @@ function runInteractive(): void {
   }
 
   async function openProviderPicker(): Promise<void> {
-    const c = copy()
-    pickerScroll = state.scroll
+    if (active !== null) {
+      set({ type: 'system', text: copy().view.switchWhileBusy })
+      return
+    }
+    if (!providerOpen) pickerScroll = state.scroll
     choosingModel = false
+    modelScope = null
+    const groups = groupModelProviders(knownModelProfiles())
+    let presets: Preset[] = []
     try {
-      const presets = (await setup.call('presets', {
+      const loaded = (await setup.call('presets', {
         language: tuiConfig.language,
       })) as Preset[]
-      providerPresets =
-        Array.isArray(presets) && presets.length > 0
-          ? presets
-          : [{ id: 'custom', label: c.setup.custom, baseUrl: '', model: '' }]
-      providerIndex = Math.max(0, providerPresets.findIndex(item => item.model === modelName))
-      settingsOpen = false
-      sessionsOpen = false
-      providerModal()
+      presets = Array.isArray(loaded) ? loaded : []
     } catch (error) {
       setError(copy().view.readProvidersFailed(messageOf(error)))
     }
+
+    const covered = new Set(groups.map((group) => group.baseUrl))
+    const choices: ProviderChoice[] = groups.map((group) => ({ kind: 'group', group }))
+    for (const preset of presets) {
+      const baseUrl = preset.baseUrl.replace(/\/+$/, '')
+      if (
+        preset.id === 'custom' ||
+        baseUrl.length === 0 ||
+        covered.has(baseUrl) ||
+        choices.some(
+          (choice) =>
+            choice.kind === 'preset' &&
+            choice.preset.label === preset.label &&
+            choice.preset.baseUrl.replace(/\/+$/, '') === baseUrl,
+        )
+      ) {
+        continue
+      }
+      choices.push({ kind: 'preset', preset })
+    }
+    choices.push({ kind: 'connect' })
+    providerChoices = choices
+    providerIndex = Math.max(
+      0,
+      groups.findIndex(
+        (group) =>
+          group.name === activeProfile.provider &&
+          group.baseUrl === activeProfile.baseUrl,
+      ),
+    )
+    settingsOpen = false
+    sessionsOpen = false
+    providerModal()
   }
 
-  async function applyProvider(preset: Preset): Promise<void> {
-    modelChoices = []
+  async function syncModelUi(message: string): Promise<void> {
+    set({ type: 'status', status: { model: modelName } })
+    await refreshEffortLevels()
+    set({ type: 'effort', effort })
+    set({ type: 'system', text: message })
+  }
+
+  async function switchToProfile(profile: ModelProfile): Promise<void> {
+    if (hasModelEnvOverride()) {
+      setError(copy().view.modelPinned)
+      return
+    }
     try {
-      await settings.call('set', { key: 'model.baseUrl', value: preset.baseUrl })
-      await settings.call('set', { key: 'model.model', value: preset.model })
-      await settings.call('set', { key: 'model.verified', value: 'false' })
-      modelName = preset.model
-      set({ type: 'status', status: { model: modelName } })
-      await refreshEffortLevels()
-      set({ type: 'effort', effort })
-      set({
-        type: 'system',
-        text: copy().picker.providerSelected(preset.label),
-      })
+      await activateModelProfile(profile, copy())
+      await syncModelUi(copy().picker.providerSelected(profileLabel(profile)))
     } catch (error) {
-      setError(copy().picker.saveProviderFailed(messageOf(error)))
+      setError(copy().view.modelSwitchFailed(messageOf(error)))
     }
   }
 
+  async function addModelWithTemplate(template: ModelProfile, model: string): Promise<void> {
+    if (hasModelEnvOverride()) {
+      setError(copy().view.modelPinned)
+      return
+    }
+    const next = createModelProfile({
+      provider: template.provider,
+      baseUrl: template.baseUrl,
+      apiKey: template.apiKey,
+      model,
+      protocol: template.protocol,
+      verified: false,
+    })
+    if (next === null) {
+      setError(copy().command.modelNotConfigured)
+      return
+    }
+    try {
+      await saveAndActivateModelProfile(next, copy())
+      await syncModelUi(copy().command.modelSet(profileLabel(next)))
+    } catch (error) {
+      setError(copy().view.modelSwitchFailed(messageOf(error)))
+    }
+  }
+
+  async function changeModelProtocol(value: string): Promise<void> {
+    if (active !== null) {
+      set({ type: 'system', text: copy().view.switchWhileBusy })
+      return
+    }
+    if (hasModelEnvOverride()) {
+      setError(copy().view.modelPinned)
+      return
+    }
+    const protocol = normalizeModelProtocol(value)
+    if (protocol === null) {
+      setError(copy().command.protocolUnknown(value))
+      return
+    }
+    if (activeProfile.baseUrl.length === 0 || activeProfile.model.length === 0) {
+      setError(copy().command.modelNotConfigured)
+      return
+    }
+    const next = createModelProfile({
+      ...activeProfile,
+      protocol,
+      verified: false,
+    })
+    if (next === null) {
+      setError(copy().command.modelNotConfigured)
+      return
+    }
+    try {
+      await saveAndActivateModelProfile(next, copy())
+      await syncModelUi(copy().command.protocolSet(protocol))
+    } catch (error) {
+      setError(copy().view.modelSwitchFailed(messageOf(error)))
+    }
+  }
+
+  async function chooseModelByText(query: string): Promise<void> {
+    if (active !== null) {
+      set({ type: 'system', text: copy().view.switchWhileBusy })
+      return
+    }
+    if (hasModelEnvOverride()) {
+      setError(copy().view.modelPinned)
+      return
+    }
+    const resolution = resolveModelQuery(knownModelProfiles(), query)
+    if (resolution.kind === 'profile') {
+      await switchToProfile(resolution.profile)
+      return
+    }
+    if (resolution.kind === 'provider') {
+      openModels(resolution.group)
+      return
+    }
+    if (resolution.kind === 'ambiguous') {
+      openModels(null, query)
+      return
+    }
+
+    if (activeProfile.baseUrl.length === 0 || activeProfile.provider.length === 0) {
+      setError(copy().command.modelNotConfigured)
+      return
+    }
+    await addModelWithTemplate(activeProfile, query)
+  }
+
   async function connectFlow(initial?: {
+    readonly provider?: string
     readonly baseUrl?: string
+    readonly apiKey?: string
     readonly model?: string
+    readonly protocol?: string
   }): Promise<void> {
+    if (active !== null) {
+      set({ type: 'system', text: copy().view.switchWhileBusy })
+      return
+    }
+    if (hasModelEnvOverride()) {
+      setError(copy().view.modelPinned)
+      return
+    }
     const c = copy().picker
-    const stored = (await settings.call('all', {})) as Record<string, string>
     const baseUrl = await promptText(
       c.apiAddress,
-      initial?.baseUrl ?? stored['model.baseUrl'] ?? '',
+      initial?.baseUrl ?? activeProfile.baseUrl,
     )
     if (baseUrl === null) return
+    const normalizedBase = baseUrl.trim().replace(/\/+$/, '')
+    if (normalizedBase.length === 0) {
+      setError(copy().view.fieldRequired(c.apiAddress))
+      return
+    }
 
-    const apiKey = await promptText(c.apiKey, stored['model.apiKey'] ?? '', true)
+    const sameBase = modelProfiles.find((profile) => profile.baseUrl === normalizedBase)
+    const apiKey = await promptText(
+      c.apiKey,
+      initial?.apiKey ??
+        sameBase?.apiKey ??
+        (activeProfile.baseUrl === normalizedBase ? activeProfile.apiKey : ''),
+      true,
+    )
     if (apiKey === null) return
 
     const modelValue = await promptText(
       c.modelName,
-      initial?.model ?? stored['model.model'] ?? '',
+      initial?.model ??
+        sameBase?.model ??
+        (activeProfile.baseUrl === normalizedBase ? activeProfile.model : ''),
     )
     if (modelValue === null) return
+    if (modelValue.trim().length === 0) {
+      setError(copy().view.fieldRequired(c.modelName))
+      return
+    }
 
+    const provider =
+      initial?.provider?.trim() ||
+      sameBase?.provider ||
+      (activeProfile.baseUrl === normalizedBase ? activeProfile.provider : '')
+    const protocol =
+      normalizeModelProtocol(initial?.protocol) ??
+      sameBase?.protocol ??
+      activeProfile.protocol
+    const candidate = createModelProfile({
+      ...(provider.length === 0 ? {} : { provider }),
+      baseUrl: normalizedBase,
+      apiKey: apiKey.trim(),
+      model: modelValue.trim(),
+      protocol,
+      verified: false,
+    })
+    if (candidate === null) {
+      setError(copy().command.modelNotConfigured)
+      return
+    }
+
+    const previous = activeProfile
     try {
-      await settings.call('set', { key: 'model.baseUrl', value: baseUrl.trim() })
-      await settings.call('set', { key: 'model.apiKey', value: apiKey.trim() })
-      await settings.call('set', { key: 'model.model', value: modelValue.trim() })
-      modelChoices = []
-      modelName = modelValue.trim()
-      set({ type: 'status', status: { model: modelName } })
-      await refreshEffortLevels()
-      set({ type: 'effort', effort })
+      await writeActiveModelSettings(candidate)
       await testConnection(model, 15_000, tuiConfig.language)
-      await settings.call('set', { key: 'model.verified', value: 'true' })
-      prices = pricesFrom(process.env, (await settings.call('all', {})) as Record<string, string>)
-      set({ type: 'system', text: c.connected })
+      const verified = { ...candidate, verified: true }
+      await persistModelProfile(verified)
+      await writeActiveModelSettings(verified)
+      activeProfile = verified
+      modelName = verified.model
+      prices = pricesFrom(
+        process.env,
+        (await settings.call('all', {})) as Record<string, string>,
+      )
+      await syncModelUi(c.connected)
     } catch (error) {
-      await settings.call('set', { key: 'model.verified', value: 'false' }).catch(() => undefined)
-      setError(c.connectionFailed(messageOf(error)))
+      const failures = await restoreActiveModelSettings(previous)
+      activeProfile = previous
+      modelName = previous.model
+      set({ type: 'status', status: { model: modelName } })
+      const detail =
+        failures.length === 0
+          ? messageOf(error)
+          : copy().picker.connectionRollbackFailed(
+              messageOf(error),
+              failures.join(copy().common.clause),
+            )
+      setError(c.connectionFailed(detail))
     }
   }
 
   function chooseProvider(index: number): void {
     if (choosingModel) {
-      const names = visibleModels()
-      if (modelFilter.trim() && !modelChoices.includes(modelFilter.trim())) names.push(modelFilter.trim())
-      const name = names[index]
+      const choices = modelPickerOptions()
+      const choice = choices[clampSelect(index, choices.length)]
+      if (choice === undefined) return
+      if (choice.kind === 'profile') {
+        closePicker()
+        void switchToProfile(choice.profile)
+        return
+      }
+      if (choice.kind === 'new') {
+        closePicker()
+        void addModelWithTemplate(choice.template, choice.model)
+        return
+      }
+      if (choice.kind === 'providers') {
+        providerOpen = false
+        choosingModel = false
+        modelScope = null
+        set({ type: 'modal', modal: null })
+        void openProviderPicker()
+        return
+      }
       closePicker()
-      if (name === undefined) void openProviderPicker()
-      else if (name !== modelName) void submit(`/model ${name}`)
+      void connectFlow()
       return
     }
-    const preset = providerPresets[clampSelect(index, providerPresets.length)]
-    if (preset === undefined) return
+
+    const choice = providerChoices[clampSelect(index, providerChoices.length)]
+    if (choice === undefined) return
+    if (choice.kind === 'group') {
+      if (choice.group.profiles.length === 1) {
+        const only = choice.group.profiles[0]
+        closePicker()
+        if (only !== undefined) void switchToProfile(only)
+        return
+      }
+      modelScope = choice.group
+      modelChoices = [...choice.group.profiles]
+      modelFilter = ''
+      const currentIndex = modelChoices.findIndex(isActiveModelProfile)
+      providerIndex = Math.max(0, currentIndex)
+      choosingModel = true
+      modelModal()
+      return
+    }
     closePicker()
-    if (preset.id === 'custom' || preset.baseUrl.length === 0) {
-      void connectFlow({ baseUrl: preset.baseUrl, model: preset.model })
+    if (choice.kind === 'preset') {
+      const preset = choice.preset
+      void connectFlow({
+        provider: preset.label,
+        baseUrl: preset.baseUrl,
+        model: preset.model,
+        ...(preset.protocol === undefined ? {} : { protocol: preset.protocol }),
+      })
       return
     }
-    void applyProvider(preset)
+    void connectFlow()
   }
 
   function handleProviderKey(key: Key, forceCancel = false): void {
@@ -3525,7 +4270,11 @@ function runInteractive(): void {
       return
     }
     if (key.type === 'up' || key.type === 'down' || key.type === 'wheel') {
-      providerIndex = moveSelect(providerIndex, (key.type === 'wheel' ? key.direction : key.type) === 'up' ? -1 : 1, state.modal?.selectCount ?? 0)
+      providerIndex = moveSelect(
+        providerIndex,
+        (key.type === 'wheel' ? key.direction : key.type) === 'up' ? -1 : 1,
+        state.modal?.selectCount ?? 0,
+      )
       providerModal()
       return
     }
@@ -3790,7 +4539,13 @@ function runInteractive(): void {
   }
 
   async function applyMode(next: string): Promise<void> {
+    const wasWorkflow = planModeActive
     mode = String(await policy.call('setMode', { mode: next }))
+    planModeActive = Boolean(await policy.call('isPlanMode', {}))
+    if (planModeActive && !wasWorkflow) {
+      workflow.begin()
+    }
+    if (!planModeActive) workflow.stop()
     set({ type: 'status', status: { mode } })
   }
 
@@ -3975,16 +4730,18 @@ function runInteractive(): void {
       lines.push(c.pluginsUnavailable(messageOf(error)))
     }
 
-    const baseUrl = process.env['XATION_BASE_URL'] ?? stored['model.baseUrl'] ?? ''
-    const modelName = process.env['XATION_MODEL'] ?? stored['model.model'] ?? ''
-    const apiKey = process.env['XATION_API_KEY'] ?? stored['model.apiKey'] ?? ''
-    if (baseUrl.length > 0 && modelName.length > 0 && apiKey.length > 0) {
-      lines.push(c.modelConfigured(modelName, baseUrl))
+    const baseUrl = activeProfile.baseUrl
+    const configuredModel =
+      activeProfile.provider.length > 0
+        ? profileLabel(activeProfile)
+        : activeProfile.model
+    if (baseUrl.length > 0 && activeProfile.model.length > 0 && activeProfile.apiKey.length > 0) {
+      lines.push(c.modelConfigured(configuredModel, baseUrl))
     } else {
       lines.push(c.modelIncomplete)
     }
     lines.push(
-      stored['model.verified'] === 'true'
+      activeProfile.verified
         ? c.modelVerified
         : c.modelUnverified,
     )
@@ -4044,10 +4801,263 @@ function runInteractive(): void {
     return lines.map((line) => paintInfoLine(line, theme))
   }
 
+  function selectedPlan(raw: string): string | null {
+    const explicit = raw.trim()
+    if (explicit.length > 0) return explicit
+    const state = loadPlanState()
+    if (state !== null && readPlan(state.name, undefined, tuiConfig.language) !== null) {
+      return state.name
+    }
+    return listPlans()[0]?.name ?? null
+  }
+
+  async function enterWorkflowMode(): Promise<void> {
+    const info = (await policy.call('enterPlan', {})) as { mode?: unknown } | null
+    mode =
+      info !== null && typeof info.mode === 'string'
+        ? info.mode
+        : String(await policy.call('getMode', {}))
+    planModeActive = true
+    workflow.begin()
+    set({ type: 'status', status: { mode } })
+  }
+
+  async function beginWorkflowExecution(): Promise<void> {
+    const info = (await policy.call('beginPlanExecution', {})) as { mode?: unknown } | null
+    mode =
+      info !== null && typeof info.mode === 'string'
+        ? info.mode
+        : String(await policy.call('getMode', {}))
+    planModeActive = false
+    workflow.stop()
+    set({ type: 'status', status: { mode } })
+  }
+
+  async function stopWorkflowMode(): Promise<void> {
+    const info = (await policy.call('leavePlan', {})) as { mode?: unknown } | null
+    mode =
+      info !== null && typeof info.mode === 'string'
+        ? info.mode
+        : String(await policy.call('getMode', {}))
+    planModeActive = false
+    workflow.stop()
+    set({ type: 'status', status: { mode } })
+  }
+
+  async function handlePlanCommand(rest: string): Promise<void> {
+    const pc = workflowCopy(tuiConfig.language)
+    const request = parsePlanCommand(rest)
+
+    if (request.kind === 'enter') {
+      await enterWorkflowMode()
+      set({ type: 'system', text: pc.enter })
+      return
+    }
+
+    if (
+      active !== null &&
+      (request.kind === 'task' ||
+        request.kind === 'new' ||
+        request.kind === 'approve' ||
+        request.kind === 'resume' ||
+        request.kind === 'stop')
+    ) {
+      set({ type: 'system', text: copy().view.busy })
+      return
+    }
+
+    if (request.kind === 'task') {
+      await enterWorkflowMode()
+      workflow.ensureName()
+      await runTurn(request.value)
+      return
+    }
+
+    if (request.kind === 'new') {
+      await enterWorkflowMode()
+      workflow.ensureName()
+      if (request.value.length > 0) {
+        await runTurn(request.value)
+      } else {
+        set({ type: 'system', text: pc.enter })
+      }
+      return
+    }
+
+    if (request.kind === 'list') {
+      const plans = listPlans()
+      if (plans.length === 0) {
+        set({ type: 'system', text: copy().command.outlineNoPlans })
+        return
+      }
+      set({
+        type: 'system',
+        text: plans
+          .map((entry) =>
+            pc.listEntry(entry.name, entry.status, new Date(entry.at).toISOString()),
+          )
+          .join('\n'),
+      })
+      return
+    }
+
+    if (request.kind === 'status') {
+      const saved = loadPlanState()
+      if (saved === null || readPlan(saved.name, undefined, tuiConfig.language) === null) {
+        clearPlanState()
+        set({ type: 'system', text: pc.noActive })
+        return
+      }
+      set({ type: 'system', text: pc.status(saved.name, saved.status, mode) })
+      return
+    }
+
+    if (request.kind === 'show') {
+      const name = selectedPlan(request.value)
+      if (name === null) {
+        set({ type: 'system', text: pc.noActive })
+        return
+      }
+      const body = readPlan(name, undefined, tuiConfig.language)
+      if (body === null) {
+        setError(pc.noPlan(name))
+        return
+      }
+      set({ type: 'system', text: body })
+      return
+    }
+
+    if (request.kind === 'approve' || request.kind === 'resume') {
+      const name = selectedPlan(request.value)
+      if (name === null) {
+        set({ type: 'system', text: pc.noActive })
+        return
+      }
+      const body = readPlan(name, undefined, tuiConfig.language)
+      if (body === null) {
+        setError(pc.noPlan(name))
+        return
+      }
+
+      workflow.activate(name)
+      await beginWorkflowExecution()
+      savePlanState({
+        name,
+        status: 'active',
+        updatedAt: Date.now(),
+      })
+      set({
+        type: 'system',
+        text: request.kind === 'approve' ? pc.approved(name) : pc.resumed(name),
+      })
+      await runTurn(
+        pc.executionPrompt(name, body, request.kind === 'resume'),
+        pc.executionLabel(name),
+      )
+      return
+    }
+
+    if (request.kind === 'stop') {
+      await stopWorkflowMode()
+      set({ type: 'system', text: pc.stopped(mode) })
+      return
+    }
+
+    if (request.kind === 'done') {
+      const name = selectedPlan(request.value)
+      if (name === null) {
+        set({ type: 'system', text: pc.noActive })
+        return
+      }
+      if (readPlan(name, undefined, tuiConfig.language) === null) {
+        setError(pc.noPlan(name))
+        return
+      }
+      savePlanState({
+        name,
+        status: 'done',
+        updatedAt: Date.now(),
+      })
+      set({ type: 'system', text: pc.done(name) })
+      return
+    }
+
+    if (request.kind === 'delete') {
+      if (request.value.length === 0) {
+        set({ type: 'system', text: pc.deleteUsage })
+        return
+      }
+      if (!deletePlan(request.value, undefined, tuiConfig.language)) {
+        setError(pc.noPlan(request.value))
+        return
+      }
+      set({ type: 'system', text: pc.deleted(request.value) })
+      return
+    }
+  }
+
+  function handleAttach(rest: string): void {
+    const language = tuiConfig.language
+    if (rest.trim().length === 0) {
+      set({ type: 'system', text: attachmentUsage(language) })
+      return
+    }
+    try {
+      const loaded = attachments.add(
+        rest,
+        process.env['XATION_WORKSPACE'] ?? process.cwd(),
+        language,
+      )
+      set({ type: 'system', text: attachedNotice(language, loaded) })
+    } catch (error) {
+      setError(messageOf(error))
+    }
+  }
+
+  function handleDetach(rest: string): void {
+    const language = tuiConfig.language
+    if (attachments.count === 0) {
+      set({ type: 'system', text: noAttachmentsNotice(language) })
+      return
+    }
+    const arg = rest.trim()
+    if (arg.length === 0 || arg.toLowerCase() === 'all') {
+      const removed = attachments.clear()
+      set({ type: 'system', text: detachedAllNotice(language, removed.length) })
+      return
+    }
+    const index = Number(arg)
+    const removed = attachments.remove(index)
+    if (removed === null) {
+      setError(invalidAttachmentIndexNotice(language, arg))
+      return
+    }
+    set({
+      type: 'system',
+      text: detachedOneNotice(language, removed.image.name ?? removed.image.mimeType),
+    })
+  }
+
+  async function sendTurnWithImages(text: string): Promise<void> {
+    const images = attachments.take()
+    appendHistory(text)
+    await runTurn(text, text, images)
+  }
+
   async function submit(text: string): Promise<void> {
     cancelIdleRecap()
     if (state.setup !== null && state.setup.phase === 'credentials') {
       advanceSetupField(text)
+      return
+    }
+
+    if (text === '/attach' || text.startsWith('/attach ')) {
+      handleAttach(text.slice('/attach'.length).trim())
+      return
+    }
+
+    if (text === '/detach' || text.startsWith('/detach ')) {
+      handleDetach(text.slice('/detach'.length).trim())
       return
     }
 
@@ -4087,6 +5097,15 @@ function runInteractive(): void {
 
     if (text === '/config' || text === '/settings') {
       await openSettings()
+      return
+    }
+
+    if (text === WORKFLOW_COMMAND || text.startsWith(`${WORKFLOW_COMMAND} `)) {
+      try {
+        await handlePlanCommand(text.slice(WORKFLOW_COMMAND.length).trim())
+      } catch (error) {
+        setError(messageOf(error))
+      }
       return
     }
 
@@ -4243,6 +5262,24 @@ function runInteractive(): void {
 
     if (text.startsWith('/provider ')) {
       const arg = text.slice('/provider'.length).trim()
+      if (arg === 'add' || arg.startsWith('add ')) {
+        const provider = arg.slice('add'.length).trim()
+        if (provider.length === 0) await connectFlow()
+        else await connectFlow({ provider })
+        return
+      }
+
+      const group = findProviderGroup(
+        groupModelProviders(knownModelProfiles()),
+        arg,
+      )
+      if (group !== null) {
+        const only = group.profiles.length === 1 ? group.profiles[0] : undefined
+        if (only !== undefined) await switchToProfile(only)
+        else openModels(group)
+        return
+      }
+
       try {
         const presets = (await setup.call('presets', {
           language: tuiConfig.language,
@@ -4254,11 +5291,12 @@ function runInteractive(): void {
           setError(copy().view.providerUnknown(arg))
           return
         }
-        if (preset.id === 'custom' || preset.baseUrl.length === 0) {
-          await connectFlow({ baseUrl: preset.baseUrl, model: preset.model })
-          return
-        }
-        await applyProvider(preset)
+        await connectFlow({
+          provider: preset.label,
+          baseUrl: preset.baseUrl,
+          model: preset.model,
+          ...(preset.protocol === undefined ? {} : { protocol: preset.protocol }),
+        })
       } catch (error) {
         setError(copy().view.readProvidersFailed(messageOf(error)))
       }
@@ -4267,6 +5305,13 @@ function runInteractive(): void {
 
     if (text === '/connect') {
       await connectFlow()
+      return
+    }
+
+    if (text.startsWith('/connect ')) {
+      const provider = text.slice('/connect'.length).trim()
+      if (provider.length === 0) await connectFlow()
+      else await connectFlow({ provider })
       return
     }
 
@@ -4281,6 +5326,10 @@ function runInteractive(): void {
     }
 
     if (text === '/usage') {
+      if (!(await runtime.available('usage-calendar'))) {
+        set({ type: 'system', text: terminalCopy(tuiConfig.language).usage.pluginMissing })
+        return
+      }
       await usage.open(state.scroll)
       return
     }
@@ -4291,23 +5340,20 @@ function runInteractive(): void {
     }
 
     if (text.startsWith('/model ')) {
-      const name = text.slice('/model'.length).trim()
-      if (process.env['XATION_MODEL']) {
-        setError(copy().view.modelPinned)
+      const arg = text.slice('/model'.length).trim()
+      if (arg === 'protocol') {
+        set({
+          type: 'system',
+          text: copy().command.currentProtocol(activeProfile.protocol),
+        })
         return
       }
-      if (name.length === 0) return
-      try {
-        await settings.call('set', { key: 'model.model', value: name })
-        modelChoices = [...new Set([name, modelName, ...modelChoices].filter(Boolean))]
-        modelName = name
-        set({ type: 'status', status: { model: modelName } })
-        await refreshEffortLevels()
-        set({ type: 'effort', effort })
-        set({ type: 'system', text: copy().view.modelSet(name) })
-      } catch (error) {
-        setError(copy().view.modelSwitchFailed(messageOf(error)))
+      if (arg.startsWith('protocol ')) {
+        await changeModelProtocol(arg.slice('protocol'.length).trim())
+        return
       }
+      if (arg.length === 0) return
+      await chooseModelByText(arg)
       return
     }
 
@@ -4364,8 +5410,7 @@ function runInteractive(): void {
       try {
         const output = await executeCommand(text, askApproval, confirmDanger, copy())
         if (output === null) {
-          appendHistory(text)
-          void runTurn(text)
+          await sendTurnWithImages(text)
           return
         }
         if (output.length > 0) set({ type: 'system', text: output })
@@ -4381,8 +5426,8 @@ function runInteractive(): void {
       return
     }
 
-    appendHistory(text)
-    await runTurn(text)
+    if (planModeActive) workflow.ensureName()
+    await sendTurnWithImages(text)
   }
 
   function confirmTrust(): void {
@@ -5409,6 +6454,15 @@ function runInteractive(): void {
         // 启动时续接失败不阻塞界面；用户仍可以用 /sessions 或 /resume
       }
     }
+
+    const saved = loadPlanState()
+    if (saved !== null && readPlan(saved.name, undefined, tuiConfig.language) !== null) {
+      if (saved.status !== 'done') {
+        set({ type: 'system', text: workflowCopy(tuiConfig.language).activeOnStartup(saved.name) })
+      }
+    } else if (saved !== null) {
+      clearPlanState()
+    }
   }
 
   renderer.render(state)
@@ -5427,6 +6481,7 @@ async function runPipe(): Promise<void> {
   const lines = readline.createInterface({ input: process.stdin, terminal: false })
   const iterator = lines[Symbol.asyncIterator]()
   const noApproval: Ask = async () => false
+  const attachments = new AttachmentSession()
 
   async function nextText(): Promise<string | null> {
     for (;;) {
@@ -5441,6 +6496,46 @@ async function runPipe(): Promise<void> {
     const text = await nextText()
     if (text === null) break
 
+    if (text === '/attach' || text.startsWith('/attach ')) {
+      const rest = text.slice('/attach'.length).trim()
+      if (rest.length === 0) {
+        process.stdout.write(`${attachmentUsage(language)}\n`)
+      } else {
+        try {
+          const loaded = attachments.add(
+            rest,
+            process.env['XATION_WORKSPACE'] ?? process.cwd(),
+            language,
+          )
+          process.stdout.write(`${attachedNotice(language, loaded)}\n`)
+        } catch (error) {
+          process.stderr.write(`${messageOf(error)}\n`)
+        }
+      }
+      continue
+    }
+
+    if (text === '/detach' || text.startsWith('/detach ')) {
+      const arg = text.slice('/detach'.length).trim()
+      if (attachments.count === 0) {
+        process.stdout.write(`${noAttachmentsNotice(language)}\n`)
+      } else if (arg.length === 0 || arg.toLowerCase() === 'all') {
+        const removed = attachments.clear()
+        process.stdout.write(`${detachedAllNotice(language, removed.length)}\n`)
+      } else {
+        const index = Number(arg)
+        const removed = attachments.remove(index)
+        if (removed === null) {
+          process.stderr.write(`${invalidAttachmentIndexNotice(language, arg)}\n`)
+        } else {
+          process.stdout.write(
+            `${detachedOneNotice(language, removed.image.name ?? removed.image.mimeType)}\n`,
+          )
+        }
+      }
+      continue
+    }
+
     if (text.startsWith('/')) {
       try {
         const output = await executeCommand(text, noApproval, undefined, copy)
@@ -5454,13 +6549,18 @@ async function runPipe(): Promise<void> {
       }
     }
 
+    const images = attachments.take().map((entry) => entry.image)
     try {
       const view = createTurnView(
         (chunk) => process.stdout.write(chunk),
         language,
       )
       view.begin()
-      for await (const event of loop.stream('turn', { text, language })) {
+      for await (const event of loop.stream('turn', {
+        text,
+        language,
+        ...(images.length === 0 ? {} : { images }),
+      })) {
         const chunk = event as {
           type?: string
           text?: string
@@ -5512,6 +6612,14 @@ async function runPipe(): Promise<void> {
           () => {},
           () => {},
           () => {},
+          (agent) => {
+            if (agent.phase === 'start') {
+              process.stdout.write(`\n[agent ${agent.name}] ${agent.task ?? ''}\n`)
+            }
+            if (agent.phase === 'end') {
+              process.stdout.write(`[agent ${agent.name}] ${agent.status ?? 'done'}\n`)
+            }
+          },
           (ask) => {
             void loop.call('answer', { id: ask.id, value: copy.ask.pipelineCannotAsk })
           },
@@ -5519,8 +6627,11 @@ async function runPipe(): Promise<void> {
             void loop.call('answer', { id: approval.id, value: 'deny' })
           },
           () => {},
+          () => {},
           null,
           copy,
+          undefined,
+          images,
         )
         process.stdout.write('\n')
         continue

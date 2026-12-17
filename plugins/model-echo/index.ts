@@ -1,5 +1,5 @@
 import { serve } from '../../sdk/src/index.ts'
-import type { ModelRequest } from '../../contracts/chat-model/types.ts'
+import type { ModelRequest } from './contracts/chat-model/types.ts'
 
 const CJK = /[\u3000-\u9fff\uff00-\uffef]/
 const CONTEXT_WINDOW = 8192
@@ -27,7 +27,7 @@ function usage(input: string, answer: string): {
 await serve({
   name: 'model-echo',
   version: '0.0.1',
-  provides: { 'chat-model': '1.2.0' },
+  provides: { 'chat-model': '1.0.0' },
   methods: {
     async *stream(payload) {
       const request = payload as ModelRequest
@@ -80,7 +80,13 @@ await serve({
         return
       }
 
-      const pieces = ['你说的是：', content, '。']
+      const imageCount = last?.images?.length ?? 0
+      const pieces = [
+        '你说的是：',
+        content,
+        ...(imageCount === 0 ? [] : [`（收到 ${imageCount} 张图片）`]),
+        '。',
+      ]
 
       for (const piece of pieces) {
         yield { type: 'text', text: piece }

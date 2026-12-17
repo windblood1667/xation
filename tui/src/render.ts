@@ -76,6 +76,7 @@ const WRAP_ON = '\x1b[?7h'
 const MOUSE_ON = '\x1b[?1003h\x1b[?1006h'
 const MOUSE_OFF = '\x1b[?1006l\x1b[?1003l'
 const PREFIX_WIDTH = 2
+const INTERRUPTED_ICON = '■'
 
 function paintModalLine(
   modal: { readonly selected?: number; readonly dangerLines?: readonly number[] },
@@ -127,8 +128,12 @@ function rolePrefix(message: ViewMessage, theme: Theme): string {
       return theme.faint('│ ')
     case 'tool':
       return theme.magenta('│ ')
+    case 'agent':
+      return theme.cyan('◇ ')
     case 'worked':
       return `${theme.faint('└ ')}${theme.accent('◆ ')}`
+    case 'interrupted':
+      return `${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}`
     case 'system':
       if (message.tone === 'error') return theme.red('! ')
       if (message.tone === 'success') return theme.green('✓ ')
@@ -865,7 +870,7 @@ export function createRenderer(
     const lines: string[] = ['']
     const bodyRow = lines.length + 1
 
-    const hasBusyLine = state.busy
+    const bodyGap = state.messages.length > 0 ? 1 : 0
     const capacity = Math.max(0, height - 9)
     const suggestionLimit = Math.min(layout.suggestionLimit, capacity)
     const suggestions =
@@ -984,7 +989,7 @@ export function createRenderer(
     }
     const maxPanel = Math.max(
       1,
-      height - 3 - bottomHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions - 1,
+      height - 3 - bottomHeight - visibleSuggestions - bodyGap - 1,
     )
     let pinned = 0
     let reserve = 0
@@ -1008,10 +1013,25 @@ export function createRenderer(
     const panelHeight = pinned + panelBodyHeight + reserve
     const baseHeight = Math.max(
       1,
-      height - 3 - lines.length + 1 - bottomHeight - panelHeight - (hasBusyLine ? 1 : 0) - visibleSuggestions,
+      height -
+        3 -
+        lines.length +
+        1 -
+        bottomHeight -
+        panelHeight -
+        visibleSuggestions -
+        bodyGap,
     )
     let body: string[] = []
     const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
+    let treeOpen = false
+    const agentOpener = (margin: number): string =>
+      editorial
+        ? space +
+          theme.accent(padToWidth(copy.timeline.agent, margin - inset)) +
+          theme.accent('◆ ')
+        : theme.accent(padToWidth(copy.timeline.agent, margin)) +
+          theme.accent('◆ ')
 
     const empty = state.messages.every(item => item.role === 'system')
     if (editorial && layout.banner && empty && !modal) {
@@ -1019,7 +1039,7 @@ export function createRenderer(
       body.push('', entry(copy.empty.project, state.cwd || '.'),
         entry(copy.empty.model, state.status.model || copy.empty.notConfigured),
         entry(copy.empty.plugins, String(state.plugins.length)), '')
-      if (baseHeight >= 12) body.push(entry(copy.empty.start, copy.empty.startHint),
+      if (baseHeight + bodyGap >= 12) body.push(entry(copy.empty.start, copy.empty.startHint),
         entry(copy.empty.appearance, copy.empty.appearanceHint),
         entry(copy.empty.sessions, copy.empty.sessionsHint), '')
     }
@@ -1027,6 +1047,8 @@ export function createRenderer(
       body = welcome(state, width)
     } else {
       state.messages.forEach((message, index) => {
+        if (message.role === 'user') treeOpen = false
+
         if (message.role === 'worked') {
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
@@ -1048,18 +1070,90 @@ export function createRenderer(
             }
             body.push(`${' '.repeat(margin + 4)}${paint(line)}`)
           })
+          treeOpen = false
+          return
+        }
+
+        if (message.role === 'interrupted') {
+          const margin = width >= 64 ? 9 : 0
+          const gutter = ' '.repeat(margin)
+          const available = Math.max(
+            4,
+            width - margin - 4 - (editorial ? inset : 0),
+          )
+          const wrapped = wrap(message.text, available)
+          const paint = (line: string): string =>
+            paintMetricText(line, theme, theme.faint)
+          if (!treeOpen && margin > 0) {
+            if (index > 0 && layout.spacing === 1) body.push('')
+            body.push(agentOpener(margin))
+          }
+          body.push(`${gutter}${theme.faint('│')}`)
+          wrapped.forEach((line, lineIndex) => {
+            if (lineIndex === 0) {
+              body.push(
+                `${gutter}${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}${paint(line)}`,
+              )
+              return
+            }
+            body.push(`${' '.repeat(margin + 4)}${paint(line)}`)
+          })
+          treeOpen = false
+          return
+        }
+
+        if (message.role === 'system' && treeOpen) {
+          const margin = width >= 64 ? 9 : 0
+          const gutter = ' '.repeat(margin)
+          const rail = `${gutter}${theme.faint('│ ')}`
+          if (index > 0 && layout.spacing === 1) body.push(rail)
+          const marker =
+            message.tone === 'error'
+              ? theme.red('▪ ')
+              : message.tone === 'success'
+                ? theme.green('▪ ')
+                : theme.gray('▪ ')
+          const prefix = `${gutter}${marker}`
+          const available = Math.max(
+            4,
+            width - margin - PREFIX_WIDTH - (editorial ? inset : 0),
+          )
+          const paint = (line: string): string =>
+            line.includes('\x1b') ? line : theme.faint(line)
+          const wrapped = wrap(message.text, available)
+          wrapped.forEach((line, lineIndex) => {
+            body.push(
+              lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`,
+            )
+          })
           return
         }
 
         const node = message.role !== 'user' && message.role !== 'system'
-        const previous = state.messages[index - 1]?.role
-        const chain = node && (previous === 'assistant' || previous === 'thinking' || previous === 'tool')
+        const chain = node && treeOpen
         const margin = message.role !== 'system' && width >= 64 ? 9 : 0
         const gutter = ' '.repeat(margin)
-        const label = message.role === 'user' ? copy.timeline.user : node && !chain ? copy.timeline.agent : ''
         const rail = gutter + (node ? theme.faint('│ ') : '  ')
-        if (index > 0 && layout.spacing === 1) body.push(chain ? rail : '')
-        const marker = node && margin ? theme.accent(message.role === 'assistant' ? '◆ ' : message.role === 'tool' ? '├ ' : '◇ ') : rolePrefix(message, theme)
+        const opensAgent = node && !chain && margin > 0
+        if (node) treeOpen = true
+        if (opensAgent) {
+          if (index > 0 && layout.spacing === 1) body.push('')
+          body.push(agentOpener(margin))
+          if (layout.spacing === 1) body.push(rail)
+        } else if (index > 0 && layout.spacing === 1) {
+          body.push(chain ? rail : '')
+        }
+        const label = message.role === 'user' ? copy.timeline.user : ''
+        const marker =
+          node && margin
+            ? theme.accent(
+                message.role === 'assistant'
+                  ? '◆ '
+                  : message.role === 'tool'
+                    ? '├ '
+                    : '◇ ',
+              )
+            : rolePrefix(message, theme)
         const prefix = editorial && margin
           ? space + theme.accent(padToWidth(label, margin - inset)) + (message.role === 'user' ? '  ' : marker)
           : theme.accent(padToWidth(margin ? label : '', margin)) + marker
@@ -1118,6 +1212,33 @@ export function createRenderer(
           return
         }
 
+        if (message.role === 'agent') {
+          const status = message.agentStatus ?? (message.done ? 'done' : 'running')
+          const statusLabel =
+            status === 'cancelled'
+              ? copy.timeline.agentCancelled
+              : status === 'failed'
+                ? copy.timeline.agentFailed
+                : status === 'done'
+                  ? copy.timeline.agentDone
+                  : copy.timeline.agentRunning
+          const title = message.title ?? copy.timeline.agentFallback
+          const lines = message.text.split('\n').filter((line) => line.length > 0)
+          const visible = state.expandTools ? lines : lines.slice(-4)
+          body.push(
+            paintBand(
+              `${prefix}${theme.bold(title)} ${theme.faint(statusLabel)}`,
+              width,
+              theme,
+              false,
+            ),
+          )
+          for (const line of visible) {
+            body.push(`${rail}${theme.dim(truncate(line, available))}`)
+          }
+          return
+        }
+
         const paint =
           message.role === 'system' && (message.tone ?? 'info') === 'info'
             ? (line: string) =>
@@ -1128,6 +1249,26 @@ export function createRenderer(
           body.push(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`)
         })
       })
+    }
+
+    if (state.busy) {
+      const frames = ['-', '\\', '|', '/']
+      const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
+      const working = fillFormat(layout.workingFormat, {
+        time: formatDuration(state.status.elapsedMs),
+        tokens: formatTokens(state.status.tokens),
+      })
+      const painted = theme.enabled
+        ? animateScan(working, state.animationFrame, {
+            base: theme.accent,
+            highlight: (value) => theme.bold(theme.highlight(value)),
+            band: 3,
+          })
+        : working
+      const margin = width >= 64 ? 9 : 0
+      const gutter = ' '.repeat(margin)
+      body.push(`${gutter}${theme.faint('│')}`)
+      body.push(`${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`)
     }
 
     const previewMax = Math.max(0, body.length - baseHeight)
@@ -1149,6 +1290,7 @@ export function createRenderer(
         offset: startIndex,
       })
     }
+    if (bodyGap > 0) lines.push('')
 
     if (modal !== null) {
       const headerLines = panelLines.slice(0, pinned)
@@ -1225,23 +1367,6 @@ export function createRenderer(
         },
       ]
     })
-
-    if (hasBusyLine) {
-      const frames = ['-', '\\', '|', '/']
-      const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
-      const working = fillFormat(layout.workingFormat, {
-        time: formatDuration(state.status.elapsedMs),
-        tokens: formatTokens(state.status.tokens),
-      })
-      const painted = theme.enabled
-        ? animateScan(working, state.animationFrame, {
-            base: theme.accent,
-            highlight: (value) => theme.bold(theme.highlight(value)),
-            band: 3,
-          })
-        : working
-      lines.push(`  ${theme.accent(frame)} ${painted}`)
-    }
 
     if (scrolled) {
       const text = state.unread > 0
@@ -1387,8 +1512,12 @@ export function createRenderer(
     const rows: number[] = []
     const columns = terminal.columns
     const hovered = hoverKey === 'scrollbar'
-    const thumbCell = hovered ? theme.selection(theme.bold('█')) : theme.muted('█')
-    const trackCell = hovered ? theme.hover('│') : theme.faint('│')
+    const thumbCell = hovered
+      ? theme.page(theme.selection(theme.bold('█')))
+      : theme.page(theme.muted('█'))
+    const trackCell = hovered
+      ? theme.page(theme.faint(theme.hover('│')))
+      : theme.page(theme.faint('│'))
     if (columns > 0) {
       for (const span of scrollbarSpans) {
         if (!scrollbarShown(span, true)) continue
@@ -1406,7 +1535,7 @@ export function createRenderer(
     }
     for (const row of scrollbarRows) {
       if (!rows.includes(row) && columns > 0) {
-        terminal.write(`\x1b[${row};${columns}H `)
+        terminal.write(`\x1b[${row};${columns}H${theme.page(' ')}`)
       }
     }
     scrollbarRows = rows

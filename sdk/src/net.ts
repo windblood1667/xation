@@ -40,19 +40,31 @@ export function connectEndpoint(endpoint: string): Promise<net.Socket> {
   return dial(endpoint)
 }
 
-export function dial(address: string, port?: number): Promise<net.Socket> {
+export function dial(address: string, port?: number, signal?: AbortSignal): Promise<net.Socket> {
   if (port === undefined && address.startsWith('tcp:')) {
     const rest = address.slice('tcp:'.length)
     const index = rest.lastIndexOf(':')
-    return dial(rest.slice(0, index), Number(rest.slice(index + 1)))
+    return dial(rest.slice(0, index), Number(rest.slice(index + 1)), signal)
   }
 
   return new Promise((resolve, reject) => {
     const socket = port === undefined ? net.connect(address) : net.connect(port, address)
+    const abort = () => socket.destroy(new DOMException('已取消', 'AbortError'))
+    signal?.addEventListener('abort', abort, { once: true })
+    if (signal?.aborted) abort()
+    const timer = setTimeout(() => {
+      cleanup()
+      socket.destroy()
+      reject(new Error(`插件连接超时：${address}。下一步：检查插件是否运行`))
+    }, 10_000)
 
-    socket.once('error', reject)
+    const cleanup = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+    }
+    socket.once('error', (error) => { cleanup(); reject(error) })
     socket.once('connect', () => {
-      socket.removeListener('error', reject)
+      cleanup()
       resolve(socket)
     })
   })

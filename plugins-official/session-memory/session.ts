@@ -1,5 +1,5 @@
-import { assertValidId } from '../../contracts/session/ids.ts'
-import type { SessionData, SessionRef, SessionRecord, SessionStore } from '../../contracts/session/types.ts'
+import { assertValidId } from './contracts/session/ids.ts'
+import type { SessionData, SessionRef, SessionRecord, SessionStore } from './contracts/session/types.ts'
 
 export interface SessionMemoryStore extends SessionStore {
   remove(input: { sessionId: string }): { removed: boolean }

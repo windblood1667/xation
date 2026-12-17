@@ -60,6 +60,11 @@ export interface TuiCopy {
     readonly toolFallback: string
     readonly toolCollapsed: string
     readonly toolExpanded: string
+    readonly agentRunning: string
+    readonly agentDone: string
+    readonly agentCancelled: string
+    readonly agentFailed: string
+    readonly agentFallback: string
   }
   readonly placeholders: {
     readonly search: string
@@ -130,6 +135,11 @@ const EN: TuiCopy = {
     toolFallback: 'Tool',
     toolCollapsed: ' · {count} · Click to expand',
     toolExpanded: ' · Collapse',
+    agentRunning: 'Running',
+    agentDone: 'Done',
+    agentCancelled: 'Cancelled',
+    agentFailed: 'Failed',
+    agentFallback: 'Agent',
   },
   placeholders: {
     search: 'Search',
@@ -148,9 +158,9 @@ const EN: TuiCopy = {
     '/autocompact': 'Set the auto-compaction threshold',
     '/recap': 'Summarize the current session',
     '/mode': 'Change permission mode',
-    '/model': 'Change model or provider',
-    '/provider': 'Choose a model provider',
-    '/connect': 'Configure and test a model connection',
+    '/model': 'Switch saved model or set protocol',
+    '/provider': 'Choose or add a model provider',
+    '/connect': 'Add a provider connection and test it',
     '/settings': 'Open settings',
     '/setup': 'Reconfigure the model',
     '/tui': 'Switch between fullscreen and classic',
@@ -158,6 +168,8 @@ const EN: TuiCopy = {
     '/ls': 'List directory contents',
     '/read': 'Read a file',
     '/write': 'Write a file',
+    '/attach': 'Attach an image for the next message',
+    '/detach': 'Remove pending image attachments',
     '/undo': 'Undo the latest write',
     '/transcript': 'Browse the full transcript',
     '/cost': 'Show token usage and cost',
@@ -168,8 +180,10 @@ const EN: TuiCopy = {
     '/diff': 'Show workspace changes',
     '/skills': 'List available skills',
     '/hooks': 'Show hook configuration',
+    '/agents': 'List or cancel subagent tasks',
     '/tasks': 'Show background tasks',
     '/history': 'Search input history',
+    '/plan': 'Create, review, approve, or resume a plan',
     '/outline': 'Manage plan files',
     '/permissions': 'Show permission rules',
     '/trust': 'Show directory trust',
@@ -249,6 +263,11 @@ const ZH_CN: TuiCopy = {
     toolFallback: '工具',
     toolCollapsed: ' · {count} 行 · 点击或 Ctrl+E 展开',
     toolExpanded: ' · 点击收起',
+    agentRunning: '运行中',
+    agentDone: '完成',
+    agentCancelled: '已取消',
+    agentFailed: '失败',
+    agentFallback: '子代理',
   },
   placeholders: {
     search: '搜索',
@@ -267,9 +286,9 @@ const ZH_CN: TuiCopy = {
     '/autocompact': '设置自动压缩阈值',
     '/recap': '回顾当前会话',
     '/mode': '切换权限模式',
-    '/model': '切换模型或提供商',
-    '/provider': '选择模型提供商',
-    '/connect': '配置模型连接并测试',
+    '/model': '切换已保存模型或设置协议',
+    '/provider': '选择或添加模型提供商',
+    '/connect': '添加提供商连接并测试',
     '/settings': '打开设置',
     '/setup': '重新配置模型',
     '/tui': '切换 fullscreen / classic',
@@ -277,6 +296,8 @@ const ZH_CN: TuiCopy = {
     '/ls': '列出目录',
     '/read': '读取文件',
     '/write': '写入文件',
+    '/attach': '为下一条消息附加图片',
+    '/detach': '移除待发送图片',
     '/undo': '撤销最近写入',
     '/transcript': '浏览完整转录',
     '/cost': '查看 token 与成本',
@@ -287,8 +308,10 @@ const ZH_CN: TuiCopy = {
     '/diff': '查看工作区改动',
     '/skills': '列出可用技能',
     '/hooks': '查看 hooks 配置',
+    '/agents': '查看或取消子代理任务',
     '/tasks': '查看后台任务',
     '/history': '搜索输入历史',
+    '/plan': '创建、查看、批准或继续计划',
     '/outline': '计划文件',
     '/permissions': '查看权限规则',
     '/trust': '查看目录信任',

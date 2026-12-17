@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../../contracts/chat-model/types.ts'
+import type { ChatMessage } from './contracts/chat-model/types.ts'
 
 export interface CompactionOptions {
   readonly keepMessages: number
@@ -61,6 +61,7 @@ export function estimateMessageTokens(messages: readonly ChatMessage[]): number 
     for (const character of message.content) {
       tokens += CJK.test(character) ? 1 : 0.25
     }
+    tokens += (message.images?.length ?? 0) * 1600
   }
   return Math.ceil(tokens)
 }

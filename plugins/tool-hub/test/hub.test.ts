@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import type { ToolDescriptor } from '../../../contracts/tool/types.ts'
+import type { ToolDescriptor } from '../contracts/tool/types.ts'
 import { createHub } from '../hub.ts'
 import type { SourceClient } from '../hub.ts'
 

@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
-import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
-import { assertEndsWithDone, textOf, toolCallsOf } from '../../../contracts/chat-model/testkit.ts'
+import type { ModelChunk } from '../contracts/chat-model/types.ts'
+import { assertEndsWithDone, textOf, toolCallsOf } from '../contracts/chat-model/testkit.ts'
 
 function sse(events: readonly unknown[]): Response {
   const body = events.map((event) => `event: message\ndata: ${JSON.stringify(event)}\n\n`).join('')

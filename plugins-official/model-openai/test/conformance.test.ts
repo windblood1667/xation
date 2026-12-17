@@ -2,8 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
-import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
-import { assertEndsWithDone, textOf, toolCallsOf, usageOf } from '../../../contracts/chat-model/testkit.ts'
+import type { ModelChunk } from '../contracts/chat-model/types.ts'
+import {
+  SAMPLE_IMAGE,
+  assertEndsWithDone,
+  textOf,
+  toolCallsOf,
+  usageOf,
+} from '../contracts/chat-model/testkit.ts'
 
 const encoder = new TextEncoder()
 
@@ -86,4 +92,41 @@ test('契约一致性：describe 返回当前模型名', () => {
     contextWindow: 12345,
     efforts: ['low', 'medium', 'high'],
   })
+})
+
+test('契约一致性：图片附件转换为 OpenAI 图片块', async () => {
+  let captured: Record<string, unknown> = {}
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: async (_url, init) => {
+      captured = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return new Response('data: [DONE]\n\n', { status: 200 })
+    },
+  })
+
+  for await (const _chunk of model.stream(
+    {
+      messages: [
+        {
+          role: 'user',
+          content: '看这张图',
+          images: [SAMPLE_IMAGE],
+        },
+      ],
+    },
+    { signal: new AbortController().signal },
+  )) {
+    // 只检查请求体
+  }
+
+  const messages = captured['messages'] as Array<Record<string, unknown>>
+  assert.deepEqual(messages[0]?.['content'], [
+    { type: 'text', text: '看这张图' },
+    {
+      type: 'image_url',
+      image_url: { url: `data:image/png;base64,${SAMPLE_IMAGE.data}` },
+    },
+  ])
 })

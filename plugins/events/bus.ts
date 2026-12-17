@@ -30,6 +30,9 @@ export function createBus() {
       let delivered = 0
       for (const subscriber of subscribers) {
         if (!subscriber.topics.some((pattern) => matches(pattern, event.topic))) continue
+        if (subscriber.queue.length >= 512) {
+          throw new Error('事件订阅者消费过慢。下一步：检查诊断插件')
+        }
         subscriber.queue.push(event)
         delivered += 1
         const wake = subscriber.wake
@@ -40,16 +43,18 @@ export function createBus() {
       return { delivered }
     },
 
-    async *subscribe(input: { topics?: readonly string[] }): AsyncIterable<Event> {
+    async *subscribe(input: { topics?: readonly string[] }, signal?: AbortSignal): AsyncIterable<Event> {
       const subscriber: Subscriber = {
         topics: input.topics ?? ['*'],
         queue: [],
         wake: null,
       }
+      const wake = () => subscriber.wake?.()
+      signal?.addEventListener('abort', wake, { once: true })
       subscribers.add(subscriber)
 
       try {
-        for (;;) {
+        while (!signal?.aborted) {
           if (subscriber.queue.length === 0) {
             await new Promise<void>((resolve) => {
               subscriber.wake = resolve
@@ -62,6 +67,7 @@ export function createBus() {
           }
         }
       } finally {
+        signal?.removeEventListener('abort', wake)
         subscribers.delete(subscriber)
       }
     },

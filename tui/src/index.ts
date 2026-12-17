@@ -37,6 +37,7 @@ export {
   estimateTokens,
   formatDuration,
   formatTokens,
+  interruptSummary,
   paintMetricText,
   turnSummary,
 } from './format.ts'

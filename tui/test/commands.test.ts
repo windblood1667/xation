@@ -45,10 +45,14 @@ test('命令补全：候选列表与完整命令', () => {
 
 test('命令说明按界面语言切换', () => {
   const english = commandsFor('en')
-  assert.equal(english.length, 48)
+  assert.equal(english.length, 52)
   assert.equal(
     english.find((command) => command.name === '/resume')?.description,
     'Resume a session (latest or id)',
+  )
+  assert.match(
+    english.find((command) => command.name === '/plan')?.description ?? '',
+    /plan/i,
   )
   assert.ok(english.every((command) => !/\p{Script=Han}/u.test(command.description)))
 

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { Client } from '../../../sdk/src/index.ts'
-import type { ModelChunk, ModelRequest } from '../../../contracts/chat-model/types.ts'
+import type { ModelChunk, ModelRequest } from '../contracts/chat-model/types.ts'
+import { SAMPLE_IMAGE } from '../contracts/chat-model/testkit.ts'
 import { createTurn } from '../loop.ts'
 
 function fakeModel(script: (request: ModelRequest) => ModelChunk[]): Client {
@@ -115,6 +116,50 @@ test('模型调用工具后，结果被喂回去继续生成', async () => {
   )
 })
 
+test('工具调用超过原固定轮次后仍继续执行，直到模型自然结束', async () => {
+  const executions: unknown[] = []
+  let modelCalls = 0
+  const model = fakeModel((request) => {
+    modelCalls += 1
+    const toolMessages = request.messages.filter((message) => message.role === 'tool')
+    if (toolMessages.length < 12) {
+      return [
+        {
+          type: 'tool_call',
+          call: {
+            id: `c${toolMessages.length + 1}`,
+            name: 'read',
+            args: { path: `f${toolMessages.length}.txt` },
+          },
+        },
+        { type: 'done', reason: 'tool_calls' },
+      ]
+    }
+    return [
+      { type: 'text', text: `完成 ${toolMessages.length} 次工具调用` },
+      { type: 'done', reason: 'stop' },
+    ]
+  })
+
+  const turn = createTurn(
+    model,
+    fakeTools(executions),
+    fakePolicy('allow'),
+    fakeSession(),
+    fakeEvents(),
+  ).turn
+  const events = await collect(turn({ text: '连续读取' }, { signal: new AbortController().signal }))
+
+  assert.equal(executions.length, 12)
+  assert.equal(modelCalls, 13)
+  assert.ok(
+    events.some(
+      (event) =>
+        (event as { type?: string; text?: string }).text === '完成 12 次工具调用',
+    ),
+  )
+})
+
 test('没有修改权限时，写工具不会被真的执行', async () => {
   const executions: unknown[] = []
   const model = fakeModel((request) => {
@@ -156,6 +201,69 @@ test('允许修改时，写工具被真的执行', async () => {
   await collect(turn({ text: '写文件' }, { signal: new AbortController().signal }))
 
   assert.deepEqual(executions, [{ name: 'write', args: { path: 'x.txt', content: 'hi' } }])
+})
+
+test('图片附件进入模型请求和会话记录，坏 base64 被拒绝', async () => {
+  const seen: ModelRequest[] = []
+  const records: unknown[] = []
+  const model: Client = {
+    async call() {
+      throw new Error('not used')
+    },
+    stream(_method: string, payload?: unknown) {
+      seen.push(payload as ModelRequest)
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'text', text: '看到了' } as const
+          yield { type: 'done', reason: 'stop' } as const
+        },
+      }
+    },
+    close() {},
+  }
+  const session: Client = {
+    async call(method: string, payload?: unknown) {
+      if (method === 'append') {
+        records.push((payload as { record?: unknown }).record)
+        return { seq: records.length - 1 }
+      }
+      if (method === 'latest' || method === 'load' || method === 'describe') return null
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const loop = createTurn(model, fakeTools([]), fakePolicy('allow'), session, fakeEvents())
+
+  await collect(
+    loop.turn(
+      { text: '看这张图', images: [SAMPLE_IMAGE] },
+      { signal: new AbortController().signal },
+    ),
+  )
+
+  assert.deepEqual(seen[0]?.messages.at(-1)?.images, [SAMPLE_IMAGE])
+  assert.deepEqual(
+    (records.find((record) => (record as { role?: string }).role === 'user') as { images?: unknown })
+      ?.images,
+    [SAMPLE_IMAGE],
+  )
+
+  await assert.rejects(
+    () =>
+      collect(
+        loop.turn(
+          {
+            text: '坏图',
+            images: [{ mimeType: 'image/png', data: 'not-base64', name: 'bad.png' }],
+          },
+          { signal: new AbortController().signal },
+        ),
+      ),
+    /合法 base64/,
+  )
 })
 
 test('用量被转发并累计，effort 透传给模型', async () => {  const seen: ModelRequest[] = []
@@ -229,6 +337,43 @@ test('turn: 助手记录保存真实用量和本轮 Worked 收尾', async () => 
   ) as { durationMs?: number; tokens?: number } | undefined
   assert.equal(event?.tokens, 4)
   assert.equal(event?.durationMs, worked?.durationMs)
+})
+
+test('turn: 模型尚未输出就中断时产生 interrupted 收尾事件', async () => {
+  const controller = new AbortController()
+  const model: Client = {
+    async call() {
+      return null
+    },
+    stream() {
+      controller.abort()
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'done', reason: 'aborted' } as const
+        },
+      }
+    },
+    close() {},
+  }
+  const loop = createTurn(
+    model,
+    fakeTools([]),
+    fakePolicy('allow'),
+    fakeSession(),
+    fakeEvents(),
+  )
+
+  const events = await collect(
+    loop.turn({ text: '马上取消' }, { signal: controller.signal }),
+  )
+  const interrupted = events.find(
+    (entry) => (entry as { type?: string }).type === 'interrupted',
+  ) as { durationMs?: number; tokens?: number } | undefined
+
+  assert.ok(interrupted)
+  assert.equal(interrupted.tokens, 0)
+  assert.ok((interrupted.durationMs ?? -1) >= 0)
+  assert.ok(!events.some((entry) => (entry as { type?: string }).type === 'worked'))
 })
 
 test('turn: 多步调用的用量逐条保存，Worked token 汇总整轮输出', async () => {

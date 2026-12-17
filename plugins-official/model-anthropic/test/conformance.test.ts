@@ -2,8 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createModel } from '../model.ts'
-import type { ModelChunk } from '../../../contracts/chat-model/types.ts'
-import { assertEndsWithDone, textOf, toolCallsOf, usageOf } from '../../../contracts/chat-model/testkit.ts'
+import type { ModelChunk } from '../contracts/chat-model/types.ts'
+import {
+  SAMPLE_IMAGE,
+  assertEndsWithDone,
+  textOf,
+  toolCallsOf,
+  usageOf,
+} from '../contracts/chat-model/testkit.ts'
 
 function sse(events: readonly unknown[]): Response {
   const body = events.map((event) => `event: message\ndata: ${JSON.stringify(event)}\n\n`).join('')
@@ -79,4 +85,43 @@ test('契约一致性：describe 返回当前模型名', () => {
     contextWindow: 23456,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   })
+})
+
+test('契约一致性：图片附件转换为 Anthropic 图片块', async () => {
+  let captured: Record<string, unknown> = {}
+  const model = createModel({
+    ...options,
+    fetchImpl: async (_url, init) => {
+      captured = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return sse([{ type: 'message_stop' }])
+    },
+  })
+
+  for await (const _chunk of model.stream(
+    {
+      messages: [
+        {
+          role: 'user',
+          content: '看这张图',
+          images: [SAMPLE_IMAGE],
+        },
+      ],
+    },
+    { signal: new AbortController().signal },
+  )) {
+    // 只检查请求体
+  }
+
+  const messages = captured['messages'] as Array<Record<string, unknown>>
+  assert.deepEqual(messages[0]?.['content'], [
+    {
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: 'image/png',
+        data: SAMPLE_IMAGE.data,
+      },
+    },
+    { type: 'text', text: '看这张图' },
+  ])
 })

@@ -18,9 +18,9 @@
   "optionalRequires": { "usage-calendar": "^1.0.0" },
   "requires": {
     "chat-loop": "^1.0.0",
-    "chat-model": "^1.2.0",
+    "chat-model": "^1.0.0",
     "jobs": "^1.0.0",
-    "tool": "^1.1.0",
+    "tool": "^1.0.0",
     "policy": "^1.0.0",
     "host": "^1.0.0",
     "setup": "^1.0.0",

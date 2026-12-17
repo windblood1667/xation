@@ -1,9 +1,9 @@
-import type { ToolCall, ToolDescriptor } from '../../contracts/tool/types.ts'
+import type { ToolCall, ToolDescriptor } from './contracts/tool/types.ts'
 
 export interface SourceClient {
   readonly name: string
   list(): Promise<readonly ToolDescriptor[]>
-  call(name: string, args: Record<string, unknown>): Promise<string>
+  call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>
   setWorkspace?(path: string): Promise<{ workspace: string; warnings?: readonly string[] }>
   describe?(): Promise<unknown>
   reload?(): Promise<unknown>
@@ -11,7 +11,7 @@ export interface SourceClient {
 
 export interface Hub {
   list(): Promise<readonly ToolDescriptor[]>
-  call(call: ToolCall): Promise<string>
+  call(call: ToolCall, signal?: AbortSignal): Promise<string>
   setWorkspace(path: string): Promise<{ workspace: string; warnings: readonly string[] }>
   sources(): Promise<readonly { readonly name: string; readonly info: unknown }[]>
   reloadSource(name: string): Promise<unknown>
@@ -69,7 +69,8 @@ export function createHub(sources: readonly SourceClient[]): Hub {
       return (await refresh()).descriptors
     },
 
-    async call(call) {
+    async call(call, signal) {
+      signal?.throwIfAborted()
       let current = cached ?? (await refresh())
       let source = current.byName.get(call.name)
 
@@ -81,7 +82,8 @@ export function createHub(sources: readonly SourceClient[]): Hub {
         throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
       }
 
-      return source.call(call.name, call.args)
+      signal?.throwIfAborted()
+      return source.call(call.name, call.args, signal)
     },
 
     async setWorkspace(path) {
@@ -142,7 +144,7 @@ export function createHub(sources: readonly SourceClient[]): Hub {
     describe() {
       return {
         capability: 'tool',
-        version: '1.1.0',
+        version: '1.0.0',
         sources: sources.map((source) => source.name),
         tools: cached?.descriptors.map((tool) => tool.name) ?? [],
         errors,

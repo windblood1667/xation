@@ -1,0 +1,32 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { serve } from '../../sdk/src/index.ts'
+import type { ToolCall } from './contracts/tool/types.ts'
+import { createWebTools } from './web.ts'
+
+const tools = createWebTools()
+
+await serve({
+  name: 'tool-web',
+  version: '0.1.0',
+  provides: { 'tool-web': '1.0.0' },
+  methods: {
+    list: () => tools.list(),
+    call: (payload) => tools.call(payload as ToolCall),
+    setWorkspace: (payload) => {
+      const target = path.resolve(String((payload as { path?: unknown }).path ?? ''))
+      if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+        throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
+      }
+      process.chdir(target)
+      return { workspace: target }
+    },
+    describe: () => ({
+      capability: 'tool-web',
+      sourceKind: 'web',
+      version: '1.0.0',
+      tools: tools.list().map((tool) => tool.name),
+    }),
+  },
+})

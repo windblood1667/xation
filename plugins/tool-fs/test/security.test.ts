@@ -45,6 +45,29 @@ test('符号链接逃逸被拒绝', (t) => {
   )
 })
 
+test('glob 与 grep 不会沿符号链接搜索到工作目录外', (t) => {
+  const root = workspace()
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-search-outside-'))
+  fs.writeFileSync(path.join(outside, 'secret.ts'), 'const leaked = "secret"\n', 'utf8')
+
+  try {
+    fs.symlinkSync(
+      outside,
+      path.join(root, 'escape'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
+  } catch {
+    t.skip('当前文件系统不支持符号链接，跳过这一项')
+    return
+  }
+
+  const tools = createTools(root)
+  const files = tools.call({ name: 'glob', args: { pattern: '**/*.ts' } })
+  const matches = tools.call({ name: 'grep', args: { pattern: 'leaked' } })
+  assert.equal(files, '没有匹配项')
+  assert.equal(matches, '没有匹配项')
+})
+
 test('写入越界也被拒绝', () => {
   const tools = createTools(workspace())
   assert.throws(

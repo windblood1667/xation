@@ -5,22 +5,26 @@ import type { Client } from '../../sdk/src/index.ts'
 import type {
   ChatMessage,
   EffortLevel,
+  ImageAttachment,
   ModelChunk,
   ToolCall,
-} from '../../contracts/chat-model/types.ts'
+} from './contracts/chat-model/types.ts'
 import type {
   SessionUsage,
   SessionWorked,
-} from '../../contracts/session/types.ts'
+} from './contracts/session/types.ts'
 import {
   appendAutoMemory,
   expandCommand,
+  loadAgents,
   loadAutoMemory,
   loadCommands,
   loadMemory,
   loadSkills,
   skillToolDescription,
 } from './extensions.ts'
+import type { AgentDefinition, Skill } from './extensions.ts'
+import { AsyncEventQueue } from './event-queue.ts'
 import {
   autocompactFrom,
   compactToKeep,
@@ -68,6 +72,7 @@ function modelMessage(message: TimedMessage): ChatMessage {
   return {
     role: message.role,
     content: message.content,
+    ...(message.images === undefined ? {} : { images: message.images }),
     ...(message.toolCalls === undefined ? {} : { toolCalls: message.toolCalls }),
     ...(message.toolCallId === undefined ? {} : { toolCallId: message.toolCallId }),
     ...(message.toolName === undefined ? {} : { toolName: message.toolName }),
@@ -76,6 +81,7 @@ function modelMessage(message: TimedMessage): ChatMessage {
 
 export interface TurnPayload {
   readonly text: string
+  readonly images?: readonly ImageAttachment[]
   readonly effort?: EffortLevel
   readonly autocompact?: AutocompactInput
   readonly language?: LoopLanguage
@@ -110,19 +116,86 @@ interface ToolInfo {
   readonly parameters: Record<string, unknown>
 }
 
-const MAX_STEPS = 8
+const MAX_AGENT_RECORDS = 50
+const MAX_IMAGES = 4
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024
+const IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+])
 
-const AGENT_TOOL = {
-  name: 'agent',
-  description: '启动一个隔离子代理完成独立任务，只返回它的最终答复',
-  parameters: {
-    type: 'object',
-    properties: {
-      task: { type: 'string', description: '交给子代理的任务' },
+function normalizeImages(input: unknown): ImageAttachment[] {
+  if (input === undefined) return []
+  if (!Array.isArray(input)) {
+    throw new Error('图片附件格式不对。下一步：传入图片数组')
+  }
+  if (input.length > MAX_IMAGES) {
+    throw new Error(`一次最多附带 ${MAX_IMAGES} 张图片。下一步：减少图片数量后重试`)
+  }
+
+  let totalBytes = 0
+  return input.map((value, index) => {
+    if (value === null || typeof value !== 'object') {
+      throw new Error(`第 ${index + 1} 张图片格式不对。下一步：提供 MIME 类型和 base64 数据`)
+    }
+    const record = value as Record<string, unknown>
+    const mimeType = typeof record['mimeType'] === 'string' ? record['mimeType'] : ''
+    const data = typeof record['data'] === 'string' ? record['data'] : ''
+    if (!IMAGE_MIME_TYPES.has(mimeType)) {
+      throw new Error(
+        `第 ${index + 1} 张图片格式不支持：${mimeType || '未知'}。下一步：改用 PNG、JPEG、WebP 或 GIF`,
+      )
+    }
+    if (data.length === 0 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+      throw new Error(`第 ${index + 1} 张图片数据不是合法 base64。下一步：重新读取图片后重试`)
+    }
+    const bytes = Buffer.from(data, 'base64').byteLength
+    if (bytes > MAX_IMAGE_BYTES) {
+      throw new Error(
+        `第 ${index + 1} 张图片超过 ${MAX_IMAGE_BYTES} 字节。下一步：压缩或裁剪图片后重试`,
+      )
+    }
+    totalBytes += bytes
+    if (totalBytes > MAX_IMAGE_TOTAL_BYTES) {
+      throw new Error(`图片总大小超过 ${MAX_IMAGE_TOTAL_BYTES} 字节。下一步：减少图片数量或压缩图片后重试`)
+    }
+    const name =
+      typeof record['name'] === 'string' && record['name'].trim().length > 0
+        ? record['name'].trim().slice(0, 200)
+        : undefined
+    return {
+      mimeType: mimeType as ImageAttachment['mimeType'],
+      data,
+      ...(name === undefined ? {} : { name }),
+    }
+  })
+}
+
+function agentTool(agents: readonly AgentDefinition[]) {
+  const roles = agents.map((agent) => `${agent.name}（${agent.description}）`).join('；')
+  return {
+    name: 'agent',
+    description: `启动能使用工作区工具的隔离子代理；可用角色：${roles}。传 tasks 可并行执行多个任务`,
+    parameters: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: '交给子代理的一项任务' },
+        tasks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '并行交给子代理的多项任务',
+        },
+        name: {
+          type: 'string',
+          description: '子代理角色名；省略时使用 general',
+        },
+      },
     },
-    required: ['task'],
-  },
-} as const
+  } as const
+}
 
 const ASK_TOOL = {
   name: 'ask',
@@ -149,8 +222,19 @@ export function createTurn(
   session: Client,
   events: Client,
 ) {
+  interface AgentRecord {
+    readonly id: string
+    readonly name: string
+    readonly task: string
+    readonly startedAt: number
+    status: 'running' | 'done' | 'failed' | 'cancelled'
+    steps: number
+    readonly controller: AbortController
+  }
+
   const transcript: TimedMessage[] = []
   const pendingAsks = new Map<string, (value: string) => void>()
+  const agentRecords = new Map<string, AgentRecord>()
   let sessionId: string | null = null
   let resumed = false
   let sessionTokens = 0
@@ -159,6 +243,7 @@ export function createTurn(
   let describedContextWindow = 0
   let warnedNoContextWindow = false
   let sessionMethods: readonly string[] | null = null
+  let agentCounter = 0
 
   function waitForAnswer(
     id: string,
@@ -259,35 +344,495 @@ export function createTurn(
     })
   }
 
-  async function runSubagent(
+  function pruneAgentRecords(): void {
+    if (agentRecords.size <= MAX_AGENT_RECORDS) return
+    const finished = [...agentRecords.values()]
+      .filter((record) => record.status !== 'running')
+      .sort((left, right) => left.startedAt - right.startedAt)
+    for (const record of finished.slice(0, agentRecords.size - MAX_AGENT_RECORDS)) {
+      agentRecords.delete(record.id)
+    }
+  }
+
+  function createAgentRecord(
+    name: string,
     task: string,
-    signal: AbortSignal,
-    copy: ReturnType<typeof loopCopy>,
-  ): Promise<string> {
-    let answer = ''
+    controller: AbortController,
+  ): AgentRecord {
+    agentCounter += 1
+    const record: AgentRecord = {
+      id: `agent-${agentCounter}`,
+      name,
+      task: task.replace(/\s+/g, ' ').slice(0, 180),
+      startedAt: Date.now(),
+      status: 'running',
+      steps: 0,
+      controller,
+    }
+    agentRecords.set(record.id, record)
+    pruneAgentRecords()
+    return record
+  }
 
-    const stream = model.stream(
-      'stream',
-      {
-        messages: [
-          {
-            role: 'system',
-            content: '你是一个隔离子代理。只完成交给你的任务，直接给结果，不要展开过程。',
-          },
-          { role: 'user', content: task },
-        ],
-        tools: [],
-      },
-      { signal },
-    ) as AsyncIterable<ModelChunk>
+  function agentList(): Array<{
+    readonly id: string
+    readonly name: string
+    readonly task: string
+    readonly status: AgentRecord['status']
+    readonly startedAt: number
+    readonly steps: number
+  }> {
+    return [...agentRecords.values()]
+      .sort((left, right) => left.startedAt - right.startedAt)
+      .map((record) => ({
+        id: record.id,
+        name: record.name,
+        task: record.task,
+        status: record.status,
+        startedAt: record.startedAt,
+        steps: record.steps,
+      }))
+  }
 
-    for await (const chunk of stream) {
-      if (signal.aborted) break
-      if (chunk.type === 'text') answer += chunk.text
-      if (chunk.type === 'done') break
+  function cancelAgentRecord(input: { readonly id?: string }): { readonly cancelled: number } {
+    const wanted = input.id?.trim() ?? ''
+    if (wanted.length === 0 || wanted === 'all') {
+      let cancelled = 0
+      for (const record of agentRecords.values()) {
+        if (record.status !== 'running') continue
+        record.status = 'cancelled'
+        record.controller.abort()
+        cancelled += 1
+      }
+      return { cancelled }
     }
 
-    return answer.trim().length > 0 ? answer : copy.subagentNoAnswer
+    const record = agentRecords.get(wanted)
+    if (record === undefined) {
+      throw new Error(`没有这个子代理：${wanted}。下一步：用 /agents 查看当前任务`)
+    }
+    if (record.status !== 'running') return { cancelled: 0 }
+    record.status = 'cancelled'
+    record.controller.abort()
+    return { cancelled: 1 }
+  }
+
+  function agentDescriptors(
+    definition: AgentDefinition,
+    sources: readonly ToolInfo[],
+    skills: readonly Skill[],
+  ): readonly {
+    readonly name: string
+    readonly description: string
+    readonly parameters: Record<string, unknown>
+  }[] {
+    const allowed = (name: string): boolean =>
+      definition.tools === undefined ||
+      definition.tools.includes('*') ||
+      definition.tools.includes(name)
+    const descriptors = sources
+      .filter((source) => allowed(source.name))
+      .map(({ name, description, parameters }) => ({ name, description, parameters }))
+    if (skills.length > 0 && allowed('skill')) {
+      descriptors.push({
+        name: 'skill',
+        description: skillToolDescription(skills),
+        parameters: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: '技能名' },
+          },
+          required: ['name'],
+        },
+      })
+    }
+    return descriptors
+  }
+
+  async function runAgentTask(
+    definition: AgentDefinition,
+    task: string,
+    parentSignal: AbortSignal,
+    options: {
+      readonly sources: readonly ToolInfo[]
+      readonly skills: readonly Skill[]
+      readonly hooks: ReturnType<typeof loadHooks>
+      readonly copy: ReturnType<typeof loopCopy>
+      readonly effort?: EffortLevel
+      readonly modelName: string
+      readonly emit: (event: unknown) => void
+      readonly onUsage: (usage: {
+        readonly inputTokens: number
+        readonly outputTokens: number
+      }) => void
+      readonly requestApproval: (event: unknown, signal: AbortSignal) => Promise<string>
+    },
+  ): Promise<string> {
+    const controller = new AbortController()
+    const onParentAbort = (): void => controller.abort()
+    if (parentSignal.aborted) controller.abort()
+    parentSignal.addEventListener('abort', onParentAbort, { once: true })
+
+    const record = createAgentRecord(definition.name, task, controller)
+    const descriptors = agentDescriptors(definition, options.sources, options.skills)
+    const messages: ChatMessage[] = [
+      {
+        role: 'system',
+        content: [
+          definition.body,
+          '',
+          '你可以调用提供的工具。只执行与任务相关的操作；不要调用其他子代理。',
+          '完成后直接给出结论、修改内容、验证结果和未解决问题。',
+        ].join('\n'),
+      },
+      { role: 'user', content: task },
+    ]
+
+    options.emit({
+      type: 'agent',
+      phase: 'start',
+      id: record.id,
+      name: definition.name,
+      task: record.task,
+    })
+
+    let answer = ''
+    let status: AgentRecord['status'] = 'done'
+    let step = 0
+
+    try {
+      while (true) {
+        if (controller.signal.aborted) break
+        step += 1
+        record.steps = step
+        let stepAnswer = ''
+        const calls: ToolCall[] = []
+        const stream = model.stream(
+          'stream',
+          {
+            messages,
+            tools: descriptors,
+            ...(options.effort === undefined ? {} : { effort: options.effort }),
+          },
+          { signal: controller.signal },
+        ) as AsyncIterable<ModelChunk>
+
+        for await (const chunk of stream) {
+          if (controller.signal.aborted) break
+          if (chunk.type === 'text') {
+            stepAnswer += chunk.text
+            options.emit({
+              type: 'agent',
+              phase: 'delta',
+              id: record.id,
+              name: definition.name,
+              text: chunk.text,
+            })
+            continue
+          }
+          if (chunk.type === 'tool_call') {
+            calls.push(chunk.call)
+            continue
+          }
+          if (chunk.type === 'usage') {
+            sessionTokens += chunk.inputTokens + chunk.outputTokens
+            lastInputTokens = chunk.inputTokens
+            lastContextWindow = chunk.contextWindow
+            options.onUsage({
+              inputTokens: chunk.inputTokens,
+              outputTokens: chunk.outputTokens,
+            })
+            try {
+              await events.call('publish', {
+                topic: 'usage',
+                payload: {
+                  at: Date.now(),
+                  sessionId: sessionId ?? '',
+                  model: options.modelName,
+                  inputTokens: chunk.inputTokens,
+                  outputTokens: chunk.outputTokens,
+                  contextWindow: chunk.contextWindow,
+                },
+              })
+            } catch {
+              // 子代理用量事件发不出去不阻断主任务。
+            }
+            options.emit({
+              type: 'usage',
+              inputTokens: chunk.inputTokens,
+              outputTokens: chunk.outputTokens,
+              contextWindow: chunk.contextWindow,
+              sessionTokens,
+            })
+            continue
+          }
+          if (chunk.type === 'done') break
+        }
+
+        if (controller.signal.aborted) break
+        if (calls.length === 0) {
+          answer = stepAnswer.trim()
+          break
+        }
+
+        messages.push({
+          role: 'assistant',
+          content: stepAnswer,
+          toolCalls: calls,
+        })
+
+        for (const call of calls) {
+          if (controller.signal.aborted) break
+          let output = ''
+          const callArgs =
+            call.args !== null &&
+            typeof call.args === 'object' &&
+            !Array.isArray(call.args)
+              ? (call.args as Record<string, unknown>)
+              : {}
+          const allowed =
+            definition.tools === undefined ||
+            definition.tools.includes('*') ||
+            definition.tools.includes(call.name)
+          const preHook = runHooks(options.hooks, {
+            event: 'PreToolUse',
+            tool: call.name,
+            args: JSON.stringify(callArgs),
+            cwd: process.cwd(),
+          })
+
+          if (preHook.blocked) {
+            output = options.copy.toolHookBlocked(call.name, preHook.output)
+          } else if (call.name === 'skill') {
+            const skillName = String(callArgs['name'] ?? '')
+            const skill = options.skills.find((entry) => entry.name === skillName)
+            output =
+              skill === undefined
+                ? options.copy.skillMissing(
+                    skillName,
+                    options.skills.map((entry) => entry.name).join(', '),
+                  )
+                : skill.body
+          } else {
+            const info = options.sources.find((entry) => entry.name === call.name)
+            if (info === undefined) {
+              output = options.copy.unknownTool(call.name)
+            } else if (!allowed) {
+              output = options.copy.agentToolNotAllowed(definition.name, call.name)
+            } else {
+              const verdict = (await policy.call('decide', {
+                tool: { name: call.name, kind: info.kind },
+                args: callArgs,
+                context: `子代理 ${definition.name} 的任务：${task.slice(0, 1200)}`,
+                scope: `${sessionId ?? ''}\u0000${process.cwd()}`,
+              })) as Verdict
+
+              let permitted = verdict.decision === 'allow'
+              if (verdict.decision === 'deny') {
+                output = options.copy.denied(verdict.reason)
+              } else if (verdict.decision === 'ask') {
+                const approvalId = `approval-${record.id}-${Date.now()}`
+                const choice = await options.requestApproval(
+                  {
+                    type: 'approval',
+                    id: approvalId,
+                    tool: call.name,
+                    kind: info.kind,
+                    args: callArgs,
+                    reason: `子代理 ${definition.name}：${verdict.reason}`,
+                  },
+                  controller.signal,
+                )
+                if (controller.signal.aborted) break
+                if (choice === 'allow' || choice === 'allow-session') {
+                  if (choice === 'allow-session') {
+                    await policy.call('allowForSession', {
+                      name: call.name,
+                      kind: info.kind,
+                      args: callArgs,
+                      scope: `${sessionId ?? ''}\u0000${process.cwd()}`,
+                    })
+                  }
+                  permitted = true
+                } else {
+                  output = options.copy.deniedByUser(call.name)
+                }
+              }
+
+              if (controller.signal.aborted) break
+              if (permitted) {
+                try {
+                  output = String(
+                    await tools.call('call', { name: call.name, args: callArgs }),
+                  )
+                } catch (error) {
+                  output = options.copy.toolFailed(
+                    error instanceof Error ? error.message : String(error),
+                  )
+                }
+              }
+            }
+          }
+
+          if (!preHook.blocked) {
+            const postHook = runHooks(options.hooks, {
+              event: 'PostToolUse',
+              tool: call.name,
+              args: JSON.stringify(callArgs),
+              cwd: process.cwd(),
+            })
+            if (postHook.output.length > 0) output += `\n[hook] ${postHook.output}`
+          }
+
+          options.emit({
+            type: 'agent',
+            phase: 'tool',
+            id: record.id,
+            name: definition.name,
+            tool: call.name,
+            output: output.slice(0, 2000),
+          })
+          messages.push({
+            role: 'tool',
+            content: output,
+            toolCallId: call.id,
+            toolName: call.name,
+          })
+        }
+      }
+
+      if (controller.signal.aborted || record.status === 'cancelled') {
+        status = 'cancelled'
+        answer = options.copy.agentCancelled
+      } else if (answer.length === 0) {
+        status = 'failed'
+        answer = options.copy.subagentNoAnswer
+      }
+    } catch (error) {
+      if (controller.signal.aborted || record.status === 'cancelled') {
+        status = 'cancelled'
+        answer = options.copy.agentCancelled
+      } else {
+        status = 'failed'
+        answer = options.copy.toolFailed(
+          error instanceof Error ? error.message : String(error),
+        )
+      }
+    } finally {
+      parentSignal.removeEventListener('abort', onParentAbort)
+      if (record.status === 'running') record.status = status
+      options.emit({
+        type: 'agent',
+        phase: 'end',
+        id: record.id,
+        name: definition.name,
+        status: record.status,
+        output: answer.slice(0, 2000),
+      })
+    }
+
+    return answer.trim().length > 0 ? answer : options.copy.subagentNoAnswer
+  }
+
+  async function* runAgentGroup(
+    rawArgs: unknown,
+    parentSignal: AbortSignal,
+    options: {
+      readonly definitions: readonly AgentDefinition[]
+      readonly sources: readonly ToolInfo[]
+      readonly skills: readonly Skill[]
+      readonly hooks: ReturnType<typeof loadHooks>
+      readonly copy: ReturnType<typeof loopCopy>
+      readonly effort?: EffortLevel
+      readonly modelName: string
+      readonly onUsage: (usage: {
+        readonly inputTokens: number
+        readonly outputTokens: number
+      }) => void
+    },
+  ): AsyncGenerator<unknown, string> {
+    const args =
+      rawArgs !== null && typeof rawArgs === 'object'
+        ? (rawArgs as { task?: unknown; tasks?: unknown; name?: unknown })
+        : {}
+    const requestedName =
+      typeof args.name === 'string' && args.name.trim().length > 0
+        ? args.name.trim()
+        : 'general'
+    const definition = options.definitions.find((entry) => entry.name === requestedName)
+    if (definition === undefined) {
+      return options.copy.agentUnknown(
+        requestedName,
+        options.definitions.map((entry) => entry.name).join(', '),
+      )
+    }
+
+    const tasks: string[] = []
+    if (typeof args.task === 'string' && args.task.trim().length > 0) {
+      tasks.push(args.task.trim())
+    }
+    if (Array.isArray(args.tasks)) {
+      for (const value of args.tasks) {
+        if (typeof value === 'string' && value.trim().length > 0) tasks.push(value.trim())
+      }
+    }
+    if (tasks.length === 0) return options.copy.subagentMissingTask
+
+    const queue = new AsyncEventQueue<unknown>()
+    const outputs = new Array<string>(tasks.length).fill('')
+    let approvalTail = Promise.resolve()
+
+    const requestApproval = async (
+      event: unknown,
+      signal: AbortSignal,
+    ): Promise<string> => {
+      let release: () => void = () => {}
+      const current = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const previous = approvalTail
+      approvalTail = previous.then(() => current)
+      await previous
+      try {
+        const approval = event as { id?: unknown }
+        const id = String(approval.id ?? '')
+        const answer = waitForAnswer(id, signal, 'deny')
+        queue.push(event)
+        return await answer
+      } finally {
+        release()
+      }
+    }
+
+    const running = tasks.map((task, index) =>
+      runAgentTask(definition, task, parentSignal, {
+        sources: options.sources,
+        skills: options.skills,
+        hooks: options.hooks,
+        copy: options.copy,
+        ...(options.effort === undefined ? {} : { effort: options.effort }),
+        modelName: options.modelName,
+        emit: (event) => queue.push(event),
+        onUsage: options.onUsage,
+        requestApproval,
+      }).then((output) => {
+        outputs[index] = output
+      }),
+    )
+
+    void Promise.allSettled(running).then(() => queue.close())
+
+    for await (const event of queue) {
+      if (parentSignal.aborted) {
+        cancelAgentRecord({})
+        break
+      }
+      yield event
+    }
+
+    await Promise.allSettled(running)
+    const combined = outputs.filter((output) => output.trim().length > 0).join('\n\n---\n\n')
+    return combined.length > 0 ? combined : options.copy.subagentNoAnswer
   }
 
   async function info(): Promise<{ id: string; resumed: boolean; messages: number; tokens: number }> {
@@ -298,7 +843,11 @@ export function createTurn(
     return messages
       .map((message) => {
         const name = message.toolName === undefined ? '' : `(${message.toolName})`
-        return `${message.role}${name}: ${message.content.slice(0, 2000)}`
+        const images =
+          (message.images?.length ?? 0) === 0
+            ? ''
+            : ` [图片 ${message.images?.length ?? 0} 张]`
+        return `${message.role}${name}${images}: ${message.content.slice(0, 2000)}`
       })
       .join('\n')
   }
@@ -528,12 +1077,18 @@ export function createTurn(
       if (data === null) continue
       const last = data.records.at(-1)
       const firstUser = data.records.find((record) => record.role === 'user')
+      const previewText =
+        (firstUser?.content ?? '').trim().length > 0
+          ? (firstUser?.content ?? '')
+          : (firstUser?.images?.length ?? 0) > 0
+            ? '[图片]'
+            : ''
       const storage = typeof ref.storage === 'string' ? ref.storage : undefined
       summaries.push({
         id: ref.id,
         messages: data.records.length,
         at: last?.at ?? 0,
-        preview: (firstUser?.content ?? '').replace(/\s+/g, ' ').slice(0, 60),
+        preview: previewText.replace(/\s+/g, ' ').slice(0, 60),
         ...(storage === undefined ? {} : { storage }),
       })
     }
@@ -570,9 +1125,19 @@ export function createTurn(
     const copy = loopCopy(payload.language ?? 'en')
     const turnStartedAt = Date.now()
     let turnOutputTokens = 0
+    const interrupt = (): {
+      readonly type: 'interrupted'
+      readonly durationMs: number
+      readonly tokens: number
+    } => ({
+      type: 'interrupted',
+      durationMs: Math.max(0, Date.now() - turnStartedAt),
+      tokens: turnOutputTokens,
+    })
     await ensureSession()
     const memory = [loadMemory(), loadAutoMemory()].filter((part) => part.length > 0).join('\n\n')
     const skills = loadSkills()
+    const agentDefinitions = loadAgents()
     const hooks = loadHooks()
     let compactNotified = false
     let userText = expandCommand(payload.text, loadCommands())
@@ -591,7 +1156,13 @@ export function createTurn(
       userText = `${userText}\n\n[hook]\n${promptHook.output}`
     }
 
-    const userMessage: TimedMessage = { role: 'user', content: userText, at: Date.now() }
+    const images = normalizeImages(payload.images)
+    const userMessage: TimedMessage = {
+      role: 'user',
+      content: userText,
+      ...(images.length === 0 ? {} : { images }),
+      at: Date.now(),
+    }
     transcript.push(userMessage)
     await record(userMessage)
 
@@ -602,7 +1173,7 @@ export function createTurn(
         description,
         parameters,
       })),
-      AGENT_TOOL,
+      agentTool(agentDefinitions),
       ASK_TOOL,
       ...(skills.length === 0
         ? []
@@ -652,8 +1223,11 @@ export function createTurn(
       .filter((part) => part.length > 0)
       .join('\n\n')
 
-    for (let step = 0; step < MAX_STEPS; step += 1) {
-      if (context.signal.aborted) return
+    while (true) {
+      if (context.signal.aborted) {
+        yield interrupt()
+        return
+      }
       const calls: ToolCall[] = []
       let answer = ''
       let callUsage: SessionUsage | null = null
@@ -684,7 +1258,10 @@ export function createTurn(
         const plan = splitForCompaction(transcript, autocompact.keepMessages)
         if (plan.dropped.length > 0) {
           const summary = await summarize(plan.dropped, context.signal)
-          if (context.signal.aborted) return
+          if (context.signal.aborted) {
+            yield interrupt()
+            return
+          }
 
           if (summary !== null) {
             compacted = {
@@ -739,7 +1316,10 @@ export function createTurn(
       ) as AsyncIterable<ModelChunk>
 
       for await (const chunk of stream) {
-        if (context.signal.aborted) return
+        if (context.signal.aborted) {
+          yield interrupt()
+          return
+        }
 
         if (chunk.type === 'text') {
           answer += chunk.text
@@ -858,15 +1438,22 @@ export function createTurn(
         }
 
         let output = ''
+        let askQuestion: string | undefined
         if (preHook.blocked) {
           output = copy.toolHookBlocked(call.name, preHook.output)
         } else if (isAgent) {
-          const args = call.args as { task?: unknown }
-          const task = typeof args.task === 'string' ? args.task : ''
-          output =
-            task.trim().length === 0
-              ? copy.subagentMissingTask
-              : await runSubagent(task, context.signal, copy)
+          output = yield* runAgentGroup(call.args, context.signal, {
+            definitions: agentDefinitions,
+            sources: list,
+            skills,
+            hooks,
+            copy,
+            ...(payload.effort === undefined ? {} : { effort: payload.effort }),
+            modelName,
+            onUsage: (usage) => {
+              turnOutputTokens += usage.outputTokens
+            },
+          })
         } else if (isSkill) {
           const args = call.args as { name?: unknown }
           const name = typeof args.name === 'string' ? args.name : ''
@@ -885,6 +1472,7 @@ export function createTurn(
             allowInput?: unknown
           }
           const question = typeof args.question === 'string' ? args.question : ''
+          askQuestion = question
           const options = Array.isArray(args.options)
             ? args.options.filter((item): item is string => typeof item === 'string')
             : []
@@ -897,7 +1485,10 @@ export function createTurn(
             const valuePromise = waitForAnswer(id, context.signal, copy.askCancelled)
             yield { type: 'ask', id, question, options, allowInput }
             const value = await valuePromise
-            if (context.signal.aborted) return
+            if (context.signal.aborted) {
+              yield interrupt()
+              return
+            }
             output = value.trim().length > 0 ? value : copy.askNoAnswer
           }
         } else if (info === undefined) {
@@ -931,7 +1522,10 @@ export function createTurn(
               reason: verdict.reason,
             }
             const choice = await answerPromise
-            if (context.signal.aborted) return
+            if (context.signal.aborted) {
+              yield interrupt()
+              return
+            }
 
             if (choice === 'allow' || choice === 'allow-session') {
               if (choice === 'allow-session') {
@@ -948,6 +1542,10 @@ export function createTurn(
             }
           }
 
+          if (context.signal.aborted) {
+            yield interrupt()
+            return
+          }
           if (allowed) {
             try {
               output = String(await tools.call('call', { name: call.name, args: call.args }))
@@ -984,7 +1582,12 @@ export function createTurn(
           // 同上：诊断断线不影响主流程
         }
 
-        yield { type: 'tool', name: call.name, output }
+        yield {
+          type: 'tool',
+          name: call.name,
+          output,
+          ...(askQuestion === undefined ? {} : { question: askQuestion }),
+        }
         const toolMessage: TimedMessage = {
           role: 'tool',
           content: output,
@@ -996,13 +1599,6 @@ export function createTurn(
         await record(toolMessage)
       }
     }
-
-    const stopHook = runHooks(hooks, { event: 'Stop', cwd: process.cwd() })
-    if (stopHook.output.length > 0) {
-      yield { type: 'text', text: `\n[hook] ${stopHook.output}` }
-    }
-
-    yield { type: 'text', text: copy.toolCallLimit }
   }
 
   async function sessionBackends(): Promise<{ available: string[]; default: string }> {
@@ -1078,5 +1674,7 @@ export function createTurn(
     setWorkspace,
     skills,
     hooks,
+    agents: agentList,
+    cancelAgent: cancelAgentRecord,
   }
 }

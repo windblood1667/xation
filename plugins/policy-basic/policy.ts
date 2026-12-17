@@ -31,6 +31,10 @@ export interface Policy {
   decide(input: DecideInput): Promise<DecideResult>
   setMode(mode: string): Mode
   getMode(): Mode
+  enterPlan(): { readonly mode: Mode; readonly previousMode: Mode }
+  beginPlanExecution(): { readonly mode: Mode }
+  leavePlan(): { readonly mode: Mode }
+  isPlanMode(): boolean
   allowForSession(input: string | SessionAllowInput): boolean
 }
 
@@ -65,6 +69,7 @@ export function createPolicy(
   reviewer?: Reviewer,
 ): Policy {
   let mode: Mode = initial
+  let planReturnMode: Mode | null = initial === 'plan' ? 'manual' : null
   const allowedTools = new Set<string>()
   const allowedCalls = new Set<string>()
 
@@ -120,12 +125,36 @@ export function createPolicy(
       if (!MODES.includes(next as Mode)) {
         throw new Error(`未知模式：${next}。下一步：用 ${MODES.join(' / ')} 之一`)
       }
+      if (next === 'plan' && mode !== 'plan') planReturnMode = mode
+      if (mode === 'plan' && next !== 'plan') planReturnMode = null
       mode = next as Mode
       return mode
     },
 
     getMode() {
       return mode
+    },
+
+    enterPlan() {
+      if (mode !== 'plan') planReturnMode = mode
+      mode = 'plan'
+      return { mode, previousMode: planReturnMode ?? 'manual' }
+    },
+
+    beginPlanExecution() {
+      mode = 'acceptEdits'
+      planReturnMode = null
+      return { mode }
+    },
+
+    leavePlan() {
+      mode = planReturnMode ?? 'manual'
+      planReturnMode = null
+      return { mode }
+    },
+
+    isPlanMode() {
+      return mode === 'plan'
     },
 
     allowForSession(input) {

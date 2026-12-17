@@ -1,4 +1,4 @@
-import type { TurnView } from '../../contracts/channel/types.ts'
+import type { TurnView } from './contracts/channel/types.ts'
 import type { TuiLanguage } from '../../tui/src/index.ts'
 import { terminalCopy } from './copy.ts'
 

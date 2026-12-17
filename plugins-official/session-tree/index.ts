@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import { serve, xationHome } from '../../sdk/src/index.ts'
-import type { SessionRecord } from '../../contracts/session/types.ts'
+import type { SessionRecord } from './contracts/session/types.ts'
 import { createSessionStore } from './store.ts'
 
 const directory =

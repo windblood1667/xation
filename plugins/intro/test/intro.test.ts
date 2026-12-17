@@ -42,14 +42,22 @@ test('预设只来自用户 providers.json，自定义始终存在', () => {
   writeFileSync(
     file,
     JSON.stringify({
-      providers: [{ id: 'mine', label: '我的端点', baseUrl: 'https://example.test/v1', model: 'm' }],
+      providers: [
+        {
+          id: 'mine',
+          label: '我的端点',
+          baseUrl: 'https://example.test/v1',
+          model: 'm',
+          protocol: 'responses',
+        },
+      ],
     }),
   )
   process.env['XATION_PROVIDERS_FILE'] = file
 
   try {
     const presets = createIntro(memorySettings()).presets()
-    assert.ok(presets.some((preset) => preset.id === 'mine'))
+    assert.equal(presets.find((preset) => preset.id === 'mine')?.protocol, 'responses')
     assert.equal(presets.find((preset) => preset.id === 'custom')?.baseUrl, '')
   } finally {
     delete process.env['XATION_PROVIDERS_FILE']

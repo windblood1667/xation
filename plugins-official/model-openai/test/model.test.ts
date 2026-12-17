@@ -69,7 +69,7 @@ test('逐块产出文本并以正常结束收尾', async () => {
 
 test('一个多字节字符被拆成两个网络包时不乱码', async () => {
   const prefix = encoder.encode('data: {"choices":[{"delta":{"content":"你')
-  const source = encoder.encode('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n')
+  const source = encoder.encode('data: {"choices":[{"delta":{"content":"你好"}}]}\n\ndata: [DONE]\n\n')
   const split = prefix.byteLength + 1
 
   const model = createModel({
@@ -113,28 +113,22 @@ test('缺少密钥时点名变量并给出下一步', async () => {
   )
 })
 
-test('没有结束标记就断开时按正常结束处理', async () => {
+test('没有结束标记就断开时报告不完整', async () => {
   const model = createModel({
     ...options,
     fetchImpl: fakeFetch([bytes('data: {"choices":[{"delta":{"content":"半"}}]}\n\n')]),
   })
 
-  const chunks = await collect(model)
-
-  assert.equal(textOf(chunks), '半')
-  assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'stop' })
+  await assert.rejects(() => collect(model), /结束标记前断开/)
 })
 
-test('最后一行没有空行结尾时仍然产出内容', async () => {
+test('最后一行没有空行结尾时报告不完整', async () => {
   const model = createModel({
     ...options,
     fetchImpl: fakeFetch([bytes('data: {"choices":[{"delta":{"content":"尾"}}]}')]),
   })
 
-  const chunks = await collect(model)
-
-  assert.equal(textOf(chunks), '尾')
-  assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'stop' })
+  await assert.rejects(() => collect(model), /结束标记前断开/)
 })
 
 test('CRLF 分帧的服务端也能产出内容', async () => {

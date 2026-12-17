@@ -8,6 +8,7 @@ import {
   estimateTokens,
   formatDuration,
   formatTokens,
+  interruptSummary,
   paintMetricText,
   turnSummary,
 } from '../src/format.ts'
@@ -26,6 +27,13 @@ test('formatTokens: keeps the exact count', () => {
 
 test('turnSummary: matches the transcript line', () => {
   assert.equal(turnSummary(184_000, 3465), 'Worked for 3m 4s, took 3465 tok.')
+})
+
+test('interruptSummary: matches the interrupted transcript line', () => {
+  assert.equal(
+    interruptSummary(63_000, 0),
+    'Interrupted after 1m 3s, took 0 tok.',
+  )
 })
 
 test('estimateTokens: CJK counts per character, latin per four', () => {

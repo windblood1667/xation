@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import type { ChatMessage } from '../../../contracts/chat-model/types.ts'
+import type { ChatMessage } from '../contracts/chat-model/types.ts'
+import { SAMPLE_IMAGE } from '../contracts/chat-model/testkit.ts'
 import {
   autocompactFrom,
   compactToKeep,
@@ -94,4 +95,23 @@ test('autocompact: token 估算对中文和英文使用同一口径', () => {
   assert.equal(estimateMessageTokens([message('user', '你好')]), 2)
   assert.equal(estimateMessageTokens([message('user', 'abcd')]), 1)
   assert.equal(estimateMessageTokens([message('user', '你a')]), 2)
+})
+
+test('autocompact: 图片按固定 token 估算，保留消息时附件不丢失', () => {
+  const imageMessage: ChatMessage = {
+    role: 'user',
+    content: '看图',
+    images: [SAMPLE_IMAGE],
+  }
+  assert.equal(estimateMessageTokens([imageMessage]), 1602)
+
+  const compacted = compactToKeep(
+    [
+      { role: 'user', content: '旧问题' },
+      { role: 'assistant', content: '旧回答' },
+      imageMessage,
+    ],
+    1,
+  )
+  assert.deepEqual(compacted.messages.at(-1), imageMessage)
 })

@@ -1,6 +1,6 @@
 import { serve } from '../../sdk/src/index.ts'
 import { createCommandTool } from './tool.ts'
-import type { ToolCall } from '../../contracts/tool/types.ts'
+import type { ToolCall } from './contracts/tool/types.ts'
 
 const tool = createCommandTool(process.env['XATION_WORKSPACE'] ?? process.cwd())
 

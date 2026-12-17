@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { Client } from '../../../sdk/src/index.ts'
-import type { ModelChunk, ModelRequest } from '../../../contracts/chat-model/types.ts'
+import type { ModelChunk, ModelRequest } from '../contracts/chat-model/types.ts'
 import { createTurn } from '../loop.ts'
 
 function model(): Client {

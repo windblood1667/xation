@@ -12,7 +12,6 @@ mkdir -p "$ASSEMBLY" "$WORK/sessions"
 # Git Bash 在 Windows 上会把 ln -s 变成复制，插件里的相对导入需要这些目录在上一级。
 cp -R "$ROOT/sdk" "$WORK/sdk"
 cp -R "$ROOT/tui" "$WORK/tui"
-cp -R "$ROOT/contracts" "$WORK/contracts"
 
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 
@@ -54,7 +53,7 @@ printf '{"servers":{"fake":{"url":"http://127.0.0.1:%s/mcp"}}}\n' "$PORT" > "$WO
 
 mkdir -p "$ASSEMBLY/model-tool"
 cat > "$ASSEMBLY/model-tool/manifest.json" <<'EOF'
-{"name":"model-tool","version":"0.0.1","main":"index.ts","provides":{"chat-model":"1.2.0"}}
+{"name":"model-tool","version":"0.0.1","main":"index.ts","provides":{"chat-model":"1.0.0"}}
 EOF
 cat > "$ASSEMBLY/model-tool/index.ts" <<'EOF'
 import { serve } from '../../sdk/src/index.ts'
@@ -62,7 +61,7 @@ import { serve } from '../../sdk/src/index.ts'
 await serve({
   name: 'model-tool',
   version: '0.0.1',
-  provides: { 'chat-model': '1.2.0' },
+  provides: { 'chat-model': '1.0.0' },
   methods: {
     async *stream(payload) {
       const request = payload as { messages: Array<{ role: string; content: string }> }

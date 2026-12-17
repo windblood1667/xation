@@ -5,7 +5,7 @@ import type {
   ModelChunk,
   ModelRequest,
   ToolCall,
-} from '../../contracts/chat-model/types.ts'
+} from './contracts/chat-model/types.ts'
 
 export interface AnthropicOptions {
   readonly baseUrl?: string
@@ -94,6 +94,25 @@ function toAnthropicMessages(messages: ModelRequest['messages']): {
         blocks.push({ type: 'tool_use', id: call.id, name: call.name, input: call.args ?? {} })
       }
       converted.push({ role: 'assistant', content: blocks.length > 0 ? blocks : [{ type: 'text', text: '' }] })
+      continue
+    }
+
+    if ((message.images?.length ?? 0) > 0) {
+      const blocks: unknown[] = []
+      for (const image of message.images ?? []) {
+        blocks.push({
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: image.mimeType,
+            data: image.data,
+          },
+        })
+      }
+      if (message.content.length > 0) {
+        blocks.push({ type: 'text', text: message.content })
+      }
+      converted.push({ role: 'user', content: blocks })
       continue
     }
 
@@ -288,12 +307,19 @@ export function createModel(options: AnthropicOptions): ChatModel {
       }
 
       for (const text of pendingThinking.splice(0)) {
-        yield { type: 'thinking', text }
+        if (text.length > 0) yield { type: 'thinking', text }
       }
       for (const text of pendingText.splice(0)) {
         yield { type: 'text', text }
       }
 
+      if (!finished && !streamOptions.signal.aborted) {
+        throw new ModelRequestError(
+          '流在结束事件前断开，回答可能不完整。下一步：重试一次，或检查端点兼容性。',
+        )
+      }
+
+      if (streamOptions.signal.aborted || stopReason === 'max_tokens') blocks.clear()
       const calls: ToolCall[] = []
       for (const index of [...blocks.keys()].sort((left, right) => left - right)) {
         const block = blocks.get(index)

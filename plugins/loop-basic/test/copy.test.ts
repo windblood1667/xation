@@ -20,7 +20,6 @@ test('主循环英文界面提示不包含中文', () => {
     copy.denied('policy'),
     copy.deniedByUser('write'),
     copy.toolFailed('boom'),
-    copy.toolCallLimit,
   ]
   assert.ok(messages.every((message) => !/\p{Script=Han}/u.test(message)))
 })

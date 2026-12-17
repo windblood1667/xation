@@ -21,7 +21,7 @@ const runtime = await serve({
 
 void (async () => {
   const events = runtime.client('events')
-  for await (const event of events.stream('subscribe', { topics: ['tool.*'] })) {
+  for await (const event of events.stream('subscribe', { topics: ['tool.*', 'rpc.lifecycle'] })) {
     recorder.record(event as Event)
   }
 })()

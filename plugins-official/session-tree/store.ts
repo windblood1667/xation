@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { assertValidId } from '../../contracts/session/ids.ts'
-import type { SessionRecord } from '../../contracts/session/types.ts'
+import { assertValidId } from './contracts/session/ids.ts'
+import type { SessionRecord } from './contracts/session/types.ts'
 import type { SessionTreeData, SessionTreeStore, TreeNode } from './types.ts'
 
 const CAPABILITY = 'session-tree'

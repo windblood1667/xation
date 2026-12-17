@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
-import type { ToolCall } from '../../contracts/tool/types.ts'
+import type { ToolCall } from './contracts/tool/types.ts'
 import { DEFAULT_MCP_FILES_LABEL, resolveConfigFiles } from './files.ts'
 import { createMcpBridge } from './mcp.ts'
 import type { McpBridge, McpConfigFile, McpOptions } from './mcp.ts'
@@ -19,6 +19,7 @@ const ready = new Promise<McpBridge>((resolve) => {
 
 async function configFiles(): Promise<McpConfigFile[]> {
   let value = ''
+  settings = await runtime.available('settings') ? runtime.client('settings') : undefined
   if (settings !== undefined) {
     try {
       const all = (await settings.call('all', {})) as Record<string, string>

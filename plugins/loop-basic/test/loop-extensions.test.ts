@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { Client } from '../../../sdk/src/index.ts'
-import type { ModelChunk, ModelRequest } from '../../../contracts/chat-model/types.ts'
+import type { ModelChunk, ModelRequest } from '../contracts/chat-model/types.ts'
 import { createTurn } from '../loop.ts'
 
 function fakeModel(script: (request: ModelRequest) => ModelChunk[], seen: ModelRequest[] = []): Client {

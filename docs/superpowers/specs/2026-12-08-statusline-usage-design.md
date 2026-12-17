@@ -13,7 +13,7 @@
 
 ## 契约
 
-`contracts/chat-model`：
+各相关插件自带的 `contracts/chat-model` 副本：
 
 - `EffortLevel = 'low' | 'medium' | 'high'`
 - `ModelRequest.effort?: EffortLevel`

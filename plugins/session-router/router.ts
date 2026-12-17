@@ -5,7 +5,7 @@ import type {
   SessionRecord,
   SessionUsage,
   SessionWorked,
-} from '../../contracts/session/types.ts'
+} from './contracts/session/types.ts'
 import type {
   Backend,
   BackendInfo,
@@ -348,7 +348,7 @@ export function createRouter(options: RouterOptions): Router {
     describe() {
       return {
         capability: 'session',
-        version: '1.1.0',
+        version: '1.0.0',
         methods: [
           'append',
           'load',

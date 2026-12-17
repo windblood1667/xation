@@ -74,8 +74,8 @@ sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
 ### 三层 + 组合根
 
 - **内核**（`kernel/`，Go）：只做装载、依赖排序、拉起插件、握手、监督回滚、登记。`kernel/*.go` 被纯度测试约束：零领域词（`llm|prompt|session|openai|anthropic|chat|completion`）、只依赖标准库 + semver、正文 1200 行硬上限。
-- **契约**（`contracts/`）：`chat-model`、`session`、`tool`、`channel`，每个是“纯类型 + testkit + 一致性测试”。业务词汇只允许住在这里。
-- **插件**（`plugins/` 默认集，`plugins-official/` 可选实现）：各自独立进程，只通过能力名和消息互相调用，代码零互相引用。
+- **契约**（各插件自己的 `contracts/`）：`chat-model`、`session`、`tool`、`channel`，每个使用它的插件都携带一份配套副本；同名副本内容必须一致。业务词汇只允许住在这里。
+- **插件**（`plugins/` 默认集，`plugins-official/` 可选实现）：各自独立进程，自带配套契约，只通过能力名和消息互相调用，代码零互相引用。
 - **组合根**：`kernel/cmd/xation/main.go` 决定 runtime、console 通道、插件目录与数据根；发行时 `tools/bundle-dist.mjs` 枚举默认插件集。除此之外不应出现具体插件名。
 
 ### 进程与协议
@@ -91,7 +91,8 @@ sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
 
 - 新模型、工具、通道、对话循环、会话后端：新建插件目录 + `manifest.json` + `index.ts`，**内核 diff 必须为空**。需要改内核判断，说明契约设计失败。
 - 可选依赖用 `optionalRequires`：提供者存在就绑定并排序，缺失就跳过（例如 `session-router` 的可选存储后端、`tool-hub` 的可选工具来源）。
-- 新增公共契约的前提是已有第二个真实实现；PR 必须回答“第二个实现 / 在哪 / 换装测试”。没有就继续写具体代码，或记进 `docs/deferred.md`。
+- 新增跨实现配套契约的前提是已有第二个真实实现；PR 必须回答“第二个实现 / 在哪 / 换装测试”。没有就继续写具体代码，或记进 `docs/deferred.md`。
+- 同名能力必须使用同一份配套契约；形状或行为不同时改用独立能力名，并用独立命名的兼容层插件桥接。兼容层不得复用官方插件身份。
 - 消费者不得按具体插件名分支；能力差异只能存在于实现内部。
 
 ### 代码落点
@@ -109,7 +110,7 @@ sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
 
 - 一个插件 = `manifest.json` + 入口（源码为 `.ts`，发行版为打包后的 `.mjs`）。入口只负责 `serve()` 接线；逻辑放独立文件，便于直接用 `node --test` 测。
 - 插件单测放在 `<plugin>/test/*.test.ts`，用 `node:test` + `node:assert/strict`。
-- 实现公共契约的插件还要在 `test/conformance.test.ts` 里复用对应 `contracts/<name>/testkit.ts` 的断言；换装时上层零改动。
+- 实现跨实现契约的插件还要在 `test/conformance.test.ts` 里复用本插件 `contracts/<name>/testkit.ts` 的断言；换装时上层零改动。
 - 相对导入带 `.ts` 后缀（`allowImportingTsExtensions` + `verbatimModuleSyntax`），只用 ESM。
 
 ## 运行数据与发行

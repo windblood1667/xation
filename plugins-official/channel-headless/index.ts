@@ -26,23 +26,32 @@ for await (const line of lines) {
   const text = line.trim()
   if (text.length === 0) continue
 
-  let request: { type?: string; text?: string }
+  let request: { type?: string; text?: string; images?: unknown }
   try {
-    request = JSON.parse(text) as { type?: string; text?: string }
+    request = JSON.parse(text) as { type?: string; text?: string; images?: unknown }
   } catch {
     process.stdout.write(`${JSON.stringify({ type: 'error', reason: '输入不是合法 JSON' })}\n`)
     continue
   }
 
-  if (request.type !== 'text' || (request.text ?? '').length === 0) {
-    process.stdout.write(`${JSON.stringify({ type: 'error', reason: '只接受 {"type":"text","text":"..."}' })}\n`)
+  const hasImages = Array.isArray(request.images) && request.images.length > 0
+  if (
+    request.type !== 'text' ||
+    ((request.text ?? '').length === 0 && !hasImages)
+  ) {
+    process.stdout.write(
+      `${JSON.stringify({ type: 'error', reason: '只接受 {"type":"text","text":"..."}，可附带 images 数组' })}\n`,
+    )
     continue
   }
 
   const view = createTurnView(sink)
   view.begin()
 
-  for await (const event of loop.stream('turn', { text: request.text })) {
+  for await (const event of loop.stream('turn', {
+    text: request.text ?? '',
+    ...(hasImages ? { images: request.images } : {}),
+  })) {
     const chunk = event as {
       type?: string
       text?: string

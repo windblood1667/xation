@@ -9,10 +9,66 @@ import { UserFacingError } from './message.ts'
 export interface PlanInfo {
   readonly name: string
   readonly at: number
+  readonly status: PlanStatus
+}
+
+export type PlanStatus = 'draft' | 'active' | 'done'
+
+export interface PlanState {
+  readonly name: string
+  readonly status: PlanStatus
+  readonly previousMode?: string
+  readonly updatedAt: number
 }
 
 export function planDirectory(): string {
   return process.env['XATION_PLAN_DIR'] ?? path.join(xationHome(), 'plans')
+}
+
+function stateFile(directory: string): string {
+  return path.join(directory, 'state.json')
+}
+
+export function loadPlanState(directory: string = planDirectory()): PlanState | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(stateFile(directory), 'utf8')) as Partial<PlanState>
+    if (
+      typeof parsed.name !== 'string' ||
+      (parsed.status !== 'draft' && parsed.status !== 'active' && parsed.status !== 'done') ||
+      typeof parsed.updatedAt !== 'number'
+    ) {
+      return null
+    }
+    return {
+      name: parsed.name,
+      status: parsed.status,
+      ...(typeof parsed.previousMode === 'string'
+        ? { previousMode: parsed.previousMode }
+        : {}),
+      updatedAt: parsed.updatedAt,
+    }
+  } catch {
+    // 状态文件缺失或损坏时按“没有活动计划”处理，不影响已有计划文件。
+    return null
+  }
+}
+
+export function savePlanState(
+  state: PlanState,
+  directory: string = planDirectory(),
+): void {
+  fs.mkdirSync(directory, { recursive: true })
+  fs.writeFileSync(stateFile(directory), `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+}
+
+export function clearPlanState(directory: string = planDirectory()): void {
+  fs.rmSync(stateFile(directory), { force: true })
+}
+
+export function createPlanName(now: number = Date.now()): string {
+  const iso = new Date(now).toISOString()
+  const stamp = iso.slice(0, 19).replace(/[-:T]/g, '')
+  return `plan-${stamp}-${Math.random().toString(16).slice(2, 6)}`
 }
 
 function planFile(name: string, directory: string, language: TuiLanguage): string {
@@ -31,11 +87,17 @@ export function listPlans(directory: string = planDirectory()): PlanInfo[] {
     return []
   }
 
+  const active = loadPlanState(directory)
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
     .map((entry) => {
       const file = path.join(directory, entry.name)
-      return { name: entry.name.slice(0, -3), at: fs.statSync(file).mtimeMs }
+      const name = entry.name.slice(0, -3)
+      return {
+        name,
+        at: fs.statSync(file).mtimeMs,
+        status: active?.name === name ? active.status : ('draft' as const),
+      }
     })
     .sort((left, right) => right.at - left.at)
 }
@@ -74,5 +136,6 @@ export function deletePlan(
   const file = planFile(name, directory, language)
   if (!fs.existsSync(file)) return false
   fs.rmSync(file, { force: true })
+  if (loadPlanState(directory)?.name === name) clearPlanState(directory)
   return true
 }

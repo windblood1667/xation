@@ -406,6 +406,12 @@ test('fullscreen: Working 行有流光高亮', () => {
   state = applyEvent(state, { type: 'busy', busy: true })
   renderer.render(state)
 
+  const rows = renderedRows(terminal)
+  const working = rows.findIndex((row) => row.includes('Working'))
+  assert.ok(working > 0)
+  assert.equal(rows[working - 1], '         │')
+  assert.ok(rows[working]?.startsWith('         └ - Working'))
+
   terminal.reset()
   state = applyEvent(state, { type: 'animation.frame', frame: 2 })
   renderer.render(state)
@@ -677,6 +683,161 @@ test('fullscreen: worked summary branches from the end of the agent message', ()
   assert.ok(terminal.output().includes('\x1b[38;2;205;130;110m◆ '))
   assert.ok(terminal.output().includes('\x1b[38;2;110;110;110mWorked for 3m 4s, took \x1b[39m'))
   assert.ok(terminal.output().includes('\x1b[38;2;205;130;110m3465 tok\x1b[39m'))
+})
+
+test('fullscreen: Working spinner aligns with Worked branch', () => {
+  const workingTerminal = fakeTerminal(80, 18)
+  const workingRenderer = createRenderer(workingTerminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  let workingState = initialState('fullscreen')
+  workingState = applyEvent(workingState, { type: 'user', text: 'task' })
+  workingState = applyEvent(workingState, {
+    type: 'assistant.delta',
+    id: 'a1',
+    text: 'working',
+  })
+  workingState = applyEvent(workingState, { type: 'busy', busy: true })
+  workingRenderer.render(workingState)
+
+  const workedTerminal = fakeTerminal(80, 18)
+  const workedRenderer = createRenderer(workedTerminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  let workedState = initialState('fullscreen')
+  workedState = applyEvent(workedState, { type: 'user', text: 'task' })
+  workedState = applyEvent(workedState, {
+    type: 'assistant.delta',
+    id: 'a1',
+    text: 'done',
+  })
+  workedState = applyEvent(workedState, { type: 'assistant.end', id: 'a1' })
+  workedState = applyEvent(workedState, {
+    type: 'worked',
+    text: 'Worked for 1s, took 1 tok.',
+  })
+  workedRenderer.render(workedState)
+
+  const workingRows = renderedRows(workingTerminal)
+  const workedRows = renderedRows(workedTerminal)
+  const working = workingRows.findIndex((row) => row.includes('Working'))
+  const worked = workedRows.findIndex((row) => row.includes('Worked'))
+  assert.ok(working > 0 && worked > 0)
+  assert.ok(workingRows[working - 2]?.includes('◆ working'))
+  assert.equal(workingRows[working - 1], '         │')
+  assert.equal(workingRows[working]?.indexOf('-'), workedRows[worked]?.indexOf('◆'))
+  assert.equal(
+    workingRows[working]?.indexOf('Working'),
+    workedRows[worked]?.indexOf('Worked'),
+  )
+})
+
+test('fullscreen: 无模型输出时中断仍显示助手树和中断结束节点', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, {
+    color: true,
+    layout: { language: 'en' },
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, {
+    type: 'interrupted',
+    text: 'Interrupted after 0s, took 0 tok.',
+  })
+  renderer.render(state)
+
+  const rows = renderedRows(terminal)
+  const opener = rows.findIndex(
+    (row) => row.trimStart().startsWith('Agent') && row.includes('◆'),
+  )
+  const ending = rows.findIndex((row) =>
+    row.includes('Interrupted after 0s, took 0 tok.'),
+  )
+  assert.ok(opener >= 0)
+  assert.ok(ending > opener)
+  assert.equal(rows[ending - 1], '         │')
+  assert.ok(rows[ending]?.startsWith('         └ ■ Interrupted after'))
+  assert.ok(terminal.output().includes('\x1b[38;2;205;130;110m■ '))
+  assert.ok(!rows.some((row) => row.includes('Working')))
+  renderer.close()
+})
+
+test('fullscreen: 已有输出后中断不重复打开助手树', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, {
+    type: 'assistant.delta',
+    id: 'a1',
+    text: '先看一部分',
+  })
+  state = applyEvent(state, {
+    type: 'interrupted',
+    text: 'Interrupted after 2s, took 3 tok.',
+  })
+  renderer.render(state)
+
+  const rows = renderedRows(terminal)
+  const openers = rows.filter(
+    (row) => row.trimStart().startsWith('Agent') && row.includes('◆'),
+  )
+  const partial = rows.findIndex((row) => row.includes('◆ 先看一部分'))
+  const ending = rows.findIndex((row) =>
+    row.includes('Interrupted after 2s, took 3 tok.'),
+  )
+  assert.equal(openers.length, 1)
+  assert.ok(partial >= 0 && ending > partial)
+  assert.ok(rows[ending]?.startsWith('         └ ■ Interrupted after'))
+  renderer.close()
+})
+
+test('fullscreen: 消息区与补全和输入区之间保留一行间距', () => {
+  const terminal = fakeTerminal(100, 20)
+  const renderer = createRenderer(terminal, {
+    color: false,
+    colors: MARGIN_LIGHT_COLORS,
+  })
+  let state = initialState('fullscreen')
+  for (let index = 0; index < 30; index += 1) {
+    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+  }
+  state = applyEvent(state, { type: 'input', text: '/' })
+  renderer.render(state)
+
+  const rows = renderedRows(terminal)
+  const firstSuggestion = rows.findIndex((row) => row.includes('/help'))
+  assert.ok(firstSuggestion > 1)
+  assert.equal(rows[firstSuggestion - 1], '')
+  assert.ok(rows[firstSuggestion - 2]?.includes('line-29'))
+})
+
+test('fullscreen: 消息区与配置面板之间保留一行间距', () => {
+  const terminal = fakeTerminal(100, 20)
+  const renderer = createRenderer(terminal, {
+    color: false,
+    colors: MARGIN_LIGHT_COLORS,
+  })
+  let state = initialState('fullscreen')
+  for (let index = 0; index < 30; index += 1) {
+    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+  }
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: '设置', lines: ['主题  深色'] },
+  })
+  renderer.render(state)
+
+  const rows = renderedRows(terminal)
+  const panel = rows.findIndex((row) => row.includes('— 设置 —'))
+  assert.ok(panel > 1)
+  assert.equal(rows[panel - 1], '')
+  assert.ok(rows[panel - 2]?.includes('line-29'))
 })
 
 function rowOf(raw: string, text: string): number {
@@ -1910,6 +2071,84 @@ test('scrollbar: 轨道点击定位、滑块拖动和悬停反馈', () => {
   renderer.close()
 })
 
+test('scrollbar: 未悬停时保留页面底色，悬停后才叠加交互底色', () => {
+  for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
+    const terminal = resizableTerminal(80, 18)
+    const renderer = createRenderer(terminal, {
+      color: true,
+      colors,
+      layout: { scrollbar: 'always' },
+    })
+    let state = initialState('fullscreen')
+    for (let index = 0; index < 80; index += 1) {
+      state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    }
+    renderer.render(state)
+    state = applyEvent(state, { type: 'scroll', scroll: 5 })
+    renderer.render(state)
+
+    const row = Array.from({ length: 18 }, (_, index) => index + 1).find(
+      (y) => renderer.hitScrollbar(80, y)?.kind === 'thumb',
+    )
+    assert.ok(row !== undefined)
+    const marker = `\x1b[${row};80H`
+    const cell = (output: string): string => {
+      const index = output.lastIndexOf(marker)
+      return index < 0 ? '' : output.slice(index + marker.length, index + marker.length + 160)
+    }
+
+    const idle = cell(terminal.output())
+    assert.ok(idle.includes(`\x1b[${colors.paper}m`))
+    assert.ok(!idle.includes(`\x1b[${colors.surfaceStrong}m`))
+
+    terminal.reset()
+    renderer.hover(80, row)
+    assert.ok(cell(terminal.output()).includes(`\x1b[${colors.surfaceStrong}m`))
+
+    terminal.reset()
+    renderer.clearHover()
+    const cleared = cell(terminal.output())
+    assert.ok(cleared.includes(`\x1b[${colors.paper}m`))
+    assert.ok(!cleared.includes(`\x1b[${colors.surfaceStrong}m`))
+    renderer.close()
+  }
+})
+
+test('scrollbar: 自动隐藏后清空的单元格仍恢复页面底色', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  try {
+    const terminal = resizableTerminal(80, 18)
+    const renderer = createRenderer(terminal, {
+      color: true,
+      colors: MARGIN_DARK_COLORS,
+      layout: { scrollbar: 'scrolling' },
+    })
+    let state = initialState('fullscreen')
+    for (let index = 0; index < 80; index += 1) {
+      state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    }
+    renderer.render(state)
+    state = applyEvent(state, { type: 'scroll', scroll: 5 })
+    renderer.render(state)
+
+    const row = Array.from({ length: 18 }, (_, index) => index + 1).find(
+      (y) => renderer.hitScrollbar(80, y) !== null,
+    )
+    assert.ok(row !== undefined)
+    terminal.reset()
+    mock.timers.tick(5_100)
+
+    const marker = `\x1b[${row};80H`
+    const index = terminal.output().lastIndexOf(marker)
+    assert.ok(index >= 0)
+    const cleared = terminal.output().slice(index + marker.length, index + marker.length + 160)
+    assert.ok(cleared.includes(`\x1b[${MARGIN_DARK_COLORS.paper}m`))
+    renderer.close()
+  } finally {
+    mock.timers.reset()
+  }
+})
+
 test('scrollbar: 弹窗内容的滚动方向与正文相反', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: false })
@@ -2346,6 +2585,33 @@ for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
   })
 }
 
+test('timeline: 助手开头菱形固定在最上方，独立于思考和工具', () => {
+  for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
+    const terminal = fakeTerminal(100, 32)
+    const renderer = createRenderer(terminal, { colors, color: false, layout: { language: 'en' } })
+    let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'check' })
+    state = applyEvent(state, { type: 'tool', title: 'ask', text: 'Question\nAnswer' })
+    state = applyEvent(state, { type: 'thinking.delta', id: 't', text: 'Reasoning' })
+    state = applyEvent(state, { type: 'thinking.end', id: 't' })
+    state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'Ready' })
+    renderer.render(state)
+
+    const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map((row) => row.trimEnd())
+    const opener = rows.findIndex(
+      (row) => row.trimStart().startsWith('Agent') && row.includes('◆') && !row.includes('Thinking'),
+    )
+    const ask = rows.findIndex((row) => row.includes('├ ask'))
+    const thinking = rows.findIndex((row) => row.includes('◇ Thinking'))
+    const answer = rows.findIndex((row) => row.includes('◆ Ready'))
+
+    assert.ok(opener >= 0)
+    assert.ok(ask > opener)
+    assert.ok(thinking > opener)
+    assert.ok(answer > thinking)
+    renderer.close()
+  }
+})
+
 test('Margin: real empty workspace and input baseline survive startup notices', () => {
   for (const colors of [MARGIN_LIGHT_COLORS, MARGIN_DARK_COLORS]) {
     const terminal = fakeTerminal(120, 40)
@@ -2451,20 +2717,92 @@ test('completion keeps the insertion cursor while browsing matches', () => {
   }
 })
 
-test('system notices start at column one outside the agent timeline', () => {
+test('system notices stay at column one before or after an agent tree', () => {
   for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
     const terminal = fakeTerminal(100, 32)
     const renderer = createRenderer(terminal, { colors, color: false, layout: { language: 'en' } })
-    let state = applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'a', text: 'Answer' })
+    let state = applyEvent(initialState('fullscreen'), { type: 'system', text: 'Startup' })
+    state = applyEvent(state, { type: 'user', text: 'check' })
+    state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'Answer' })
+    state = applyEvent(state, { type: 'assistant.end', id: 'a' })
+    state = applyEvent(state, { type: 'worked', text: 'Worked for 1s, took 1 tok.' })
     state = applyEvent(state, { type: 'system', text: 'Notice\ncontinued' })
     state = applyEvent(state, { type: 'system', tone: 'success', text: 'Done' })
     state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
     renderer.render(state)
     const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map(row => row.trimEnd())
-    for (const expected of ['· Notice', '  continued', '✓ Done', '! Failed']) {
+    for (const expected of ['· Startup', '· Notice', '  continued', '✓ Done', '! Failed']) {
       assert.ok(rows.includes(expected), expected)
     }
-    assert.ok(rows.some(row => row.startsWith('   Agent') && row.includes('◆ Answer')))
+    assert.ok(rows.some(row => row.startsWith('   Agent') && row.includes('◆')))
+    assert.ok(rows.some(row => row.includes('◆ Answer')))
     renderer.close()
   }
+})
+
+test('system notices during an open agent tree stay inside without splitting it', () => {
+  const terminal = fakeTerminal(100, 32)
+  const renderer = createRenderer(terminal, {
+    colors: MARGIN_DARK_COLORS,
+    color: true,
+    layout: { language: 'en' },
+  })
+  let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'check' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'First' })
+  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
+  state = applyEvent(state, { type: 'system', text: 'Notice\ncontinued' })
+  state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a2', text: 'Second' })
+  renderer.render(state)
+
+  const rows = renderedRows(terminal)
+  const openerCount = rows.filter(
+    (row) => row.trimStart().startsWith('Agent') && row.includes('◆'),
+  ).length
+  const first = rows.findIndex((row) => row.includes('◆ First'))
+  const notice = rows.findIndex((row) => row.includes('▪ Notice'))
+  const continued = rows.findIndex((row) => row.includes('continued'))
+  const failed = rows.findIndex((row) => row.includes('▪ Failed'))
+  const second = rows.findIndex((row) => row.includes('◆ Second'))
+
+  assert.equal(openerCount, 1)
+  assert.ok(first >= 0 && notice > first && continued > notice)
+  assert.ok(failed > continued && second > failed)
+  assert.ok(rows[notice]?.startsWith('         ▪ Notice'))
+  assert.ok(rows[continued]?.startsWith('         │ continued'))
+  assert.ok(rows[second]?.startsWith('         ◆ Second'))
+  assert.ok(terminal.output().includes('\x1b[38;2;159;173;193m▪ '))
+  assert.ok(terminal.output().includes('\x1b[38;2;156;163;176mNotice'))
+  assert.ok(terminal.output().includes('\x1b[38;2;255;144;150m▪ '))
+  renderer.close()
+})
+
+test('fullscreen: 子代理显示名称、状态和最近进度', () => {
+  const terminal = fakeTerminal(100, 30)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = applyEvent(initialState('fullscreen'), {
+    type: 'agent.start',
+    id: 'agent-1',
+    title: 'reviewer',
+    text: 'Inspect code',
+  })
+  state = applyEvent(state, {
+    type: 'agent.delta',
+    id: 'agent-1',
+    text: 'Reading files',
+  })
+  state = applyEvent(state, {
+    type: 'agent.tool',
+    id: 'agent-1',
+    tool: 'read',
+    text: 'a.ts',
+  })
+  state = applyEvent(state, { type: 'agent.end', id: 'agent-1', status: 'done' })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('reviewer'))
+  assert.ok(visible.includes('Done'))
+  assert.ok(visible.includes('▸ read'))
+  renderer.close()
 })

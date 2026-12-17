@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createCommandTool } from '../tool.ts'
-import type { Tools } from '../../../contracts/tool/types.ts'
+import type { Tools } from '../contracts/tool/types.ts'
 
 function call(tools: Tools, input: Parameters<Tools['call']>[0]): string {
   const result = tools.call(input)

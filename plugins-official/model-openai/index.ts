@@ -1,56 +1,49 @@
 import { serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import { createModel } from './model.ts'
-import type { ModelRequest } from '../../contracts/chat-model/types.ts'
+import { resolveOpenAiModelOptions } from './options.ts'
+import type { ModelRequest } from './contracts/chat-model/types.ts'
 
 let settings: Client | undefined
+let cachedKey = ''
+let cachedModel: ReturnType<typeof createModel> | undefined
 
-function env(name: string): string {
-  return process.env[name] ?? ''
-}
-
-function timeoutFromEnv(): number {
-  const parsed = Number(env('XATION_TIMEOUT_MS'))
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000
-}
-
-function contextWindowFromEnv(): number {
-  const parsed = Number(env('XATION_CONTEXT_WINDOW'))
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 128_000
-}
-
-async function currentOptions(): Promise<{
-  baseUrl: string
-  apiKey: string
-  model: string
-  contextWindow: number
-  timeoutMs: number
-}> {
+async function currentOptions() {
   const client = settings
   if (client === undefined) {
     throw new Error('设置还没接好。下一步：确认宿主已启动')
   }
 
   const stored = (await client.call('all', {})) as Record<string, string>
+  return resolveOpenAiModelOptions(stored, process.env)
+}
 
-  return {
-    baseUrl: env('XATION_BASE_URL') || stored['model.baseUrl'] || '',
-    apiKey: env('XATION_API_KEY') || stored['model.apiKey'] || '',
-    model: env('XATION_MODEL') || stored['model.model'] || '',
-    contextWindow: contextWindowFromEnv(),
-    timeoutMs: timeoutFromEnv(),
+async function currentModel(): Promise<ReturnType<typeof createModel>> {
+  const options = await currentOptions()
+  const key = JSON.stringify([
+    options.baseUrl,
+    options.apiKey,
+    options.model,
+    options.protocol,
+    options.contextWindow,
+    options.timeoutMs,
+  ])
+  if (cachedModel === undefined || cachedKey !== key) {
+    cachedModel = createModel(options)
+    cachedKey = key
   }
+  return cachedModel
 }
 
 const runtime = await serve({
   name: 'model-openai',
   version: '0.0.1',
-  provides: { 'chat-model': '1.3.0' },
+  provides: { 'chat-model': '1.0.0' },
   requires: { settings: '^1.0.0' },
   methods: {
     stream: async function* (payload, context) {
-      const options = await currentOptions()
-      yield* createModel(options).stream(payload as ModelRequest, { signal: context.signal })
+      const client = await currentModel()
+      yield* client.stream(payload as ModelRequest, { signal: context.signal })
     },
     describe: async () => {
       const options = await currentOptions()

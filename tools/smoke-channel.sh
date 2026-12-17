@@ -8,14 +8,12 @@ WORK=$(mktemp -d -t xation-channel-smoke.XXXXXX)
 # Git Bash 在 Windows 上会把 ln -s 变成复制，插件里的相对导入需要这些目录在上一级。
 cp -R "$ROOT/sdk" "$WORK/sdk"
 cp -R "$ROOT/tui" "$WORK/tui"
-cp -R "$ROOT/contracts" "$WORK/contracts"
 
 trap 'rm -f "$BIN"; rm -rf "$WORK"' EXIT
 
 # Git Bash 在 Windows 上会把 ln -s 变成复制，插件里的相对导入需要这些目录就在旁边。
 cp -R "$ROOT/sdk" "$WORK/sdk"
 cp -R "$ROOT/tui" "$WORK/tui"
-cp -R "$ROOT/contracts" "$WORK/contracts"
 
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
 

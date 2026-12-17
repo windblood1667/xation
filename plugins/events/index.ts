@@ -9,6 +9,6 @@ await serve({
   provides: { events: '1.0.0' },
   methods: {
     publish: (payload) => bus.publish(payload as { topic: string; payload?: unknown }),
-    subscribe: (payload) => bus.subscribe(payload as { topics?: readonly string[] }),
+    subscribe: (payload, context) => bus.subscribe(payload as { topics?: readonly string[] }, context.signal),
   },
 })

@@ -60,6 +60,10 @@ export function turnSummary(elapsedMs: number, tokens: number): string {
   return `Worked for ${formatDuration(elapsedMs)}, took ${formatTokens(tokens)} tok.`
 }
 
+export function interruptSummary(elapsedMs: number, tokens: number): string {
+  return `Interrupted after ${formatDuration(elapsedMs)}, took ${formatTokens(tokens)} tok.`
+}
+
 // 真实用量要等模型提供方在流里回报；在那之前按字符给一个可见的近似值。
 export function estimateTokens(text: string): number {
   let tokens = 0

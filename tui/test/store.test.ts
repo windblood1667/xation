@@ -28,6 +28,17 @@ test('worked 作为助手消息后的独立时间线分支保存', () => {
   assert.equal(state.messages[0]?.done, true)
 })
 
+test('interrupted 作为助手树的独立结束节点保存', () => {
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'interrupted',
+    text: 'Interrupted after 0s, took 0 tok.',
+  })
+
+  assert.equal(state.messages[0]?.role, 'interrupted')
+  assert.equal(state.messages[0]?.text, 'Interrupted after 0s, took 0 tok.')
+  assert.equal(state.messages[0]?.done, true)
+})
+
 test('窗口未知时不伪造上下文百分比', () => {
   const state = applyEvent(initialState('fullscreen'), {
     type: 'usage',
@@ -132,9 +143,42 @@ test('工具卡片之后的内容按时间顺序追加', () => {
   )
 })
 
+test('子代理进度卡片持续累积并在结束时更新状态', () => {
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'agent.start',
+    id: 'agent-1',
+    title: 'reviewer',
+    text: '检查代码',
+  })
+  state = applyEvent(state, {
+    type: 'agent.delta',
+    id: 'agent-1',
+    text: '正在读取文件',
+  })
+  state = applyEvent(state, {
+    type: 'agent.tool',
+    id: 'agent-1',
+    tool: 'read',
+    text: 'a.ts',
+  })
+  state = applyEvent(state, { type: 'agent.end', id: 'agent-1', status: 'done' })
+
+  assert.equal(state.messages[0]?.role, 'agent')
+  assert.equal(state.messages[0]?.title, 'reviewer')
+  assert.match(state.messages[0]?.text ?? '', /正在读取文件/)
+  assert.match(state.messages[0]?.text ?? '', /▸ read/)
+  assert.equal(state.messages[0]?.done, true)
+  assert.equal(state.messages[0]?.agentStatus, 'done')
+})
+
 test('thinking: 空思考块不生成卡片', () => {
   let state = initialState('fullscreen')
   state = applyEvent(state, { type: 'thinking.delta', id: 't-empty', text: '' })
+  assert.equal(state.messages.length, 0)
+
+  state = applyEvent(state, { type: 'thinking.delta', id: 't-blank', text: ' \n\t ' })
+  state = applyEvent(state, { type: 'thinking.end', id: 't-blank' })
   assert.equal(state.messages.length, 0)
 
   state = applyEvent(state, { type: 'thinking.delta', id: 't-empty', text: '想一下' })
@@ -142,4 +186,19 @@ test('thinking: 空思考块不生成卡片', () => {
 
   state = applyEvent(state, { type: 'thinking.delta', id: 't-empty', text: '' })
   assert.equal(state.messages[0]?.text, '想一下')
+
+  state = applyEvent(state, { type: 'thinking.delta', id: 't-empty', text: '\n' })
+  assert.equal(state.messages[0]?.text, '想一下\n')
+})
+
+test('assistant: 只含空白的回答分片不生成空卡片', () => {
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a-blank', text: ' \n\t ' })
+  state = applyEvent(state, { type: 'assistant.end', id: 'a-blank' })
+  assert.equal(state.messages.length, 0)
+
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a-blank', text: '回答' })
+  assert.equal(state.messages[0]?.text, '回答')
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a-blank', text: '\n' })
+  assert.equal(state.messages[0]?.text, '回答\n')
 })

@@ -21,7 +21,6 @@ mkdir -p "$PLUGINS"
 # 插件里的相对导入（../../sdk）需要这些目录就在上一级。
 cp -R "$ROOT/sdk" "$WS/sdk"
 cp -R "$ROOT/tui" "$WS/tui"
-cp -R "$ROOT/contracts" "$WS/contracts"
 
 for plugin in "$ROOT"/plugins/*; do
   cp -R "$plugin" "$PLUGINS/$(basename "$plugin")"

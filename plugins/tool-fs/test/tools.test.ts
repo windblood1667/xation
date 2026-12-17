@@ -40,6 +40,93 @@ test('写入并读回', () => {
   assert.equal(fs.readFileSync(path.join(root, 'sub/new.txt'), 'utf8'), '写进来的')
 })
 
+test('edit: 精确替换多处内容，并要求每段原文唯一', () => {
+  const root = workspace()
+  const checkpoints = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-edit-cp-'))
+  fs.writeFileSync(path.join(root, 'code.ts'), 'const a = 1\nconst b = 2\nconst a2 = 1\n', 'utf8')
+  const tools = createTools(root, { directory: checkpoints })
+
+  const result = call(tools, {
+    name: 'edit',
+    args: {
+      path: 'code.ts',
+      edits: [
+        { oldText: 'const a = 1', newText: 'const a = 10' },
+        { oldText: 'const b = 2', newText: 'const b = 20' },
+      ],
+    },
+  })
+
+  assert.match(result, /2 处/)
+  assert.equal(
+    fs.readFileSync(path.join(root, 'code.ts'), 'utf8'),
+    'const a = 10\nconst b = 20\nconst a2 = 1\n',
+  )
+
+  assert.throws(
+    () =>
+      call(tools, {
+        name: 'edit',
+        args: { path: 'code.ts', edits: [{ oldText: 'const', newText: 'let' }] },
+      }),
+    /出现多次/,
+  )
+
+  call(tools, { name: 'rewind', args: { path: 'code.ts' } })
+  assert.equal(
+    fs.readFileSync(path.join(root, 'code.ts'), 'utf8'),
+    'const a = 1\nconst b = 2\nconst a2 = 1\n',
+  )
+  fs.rmSync(checkpoints, { recursive: true, force: true })
+})
+
+test('glob: 按模式列出文件并跳过依赖目录', () => {
+  const root = workspace()
+  fs.mkdirSync(path.join(root, 'src', 'nested'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'node_modules', 'pkg'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'src', 'one.ts'), 'export const one = 1\n')
+  fs.writeFileSync(path.join(root, 'src', 'nested', 'two.ts'), 'export const two = 2\n')
+  fs.writeFileSync(path.join(root, 'node_modules', 'pkg', 'index.ts'), 'export const x = 0\n')
+  const tools = createTools(root)
+
+  const result = call(tools, { name: 'glob', args: { pattern: '**/*.ts' } })
+  const lines = result.split('\n')
+
+  assert.ok(lines.includes('src/one.ts'))
+  assert.ok(lines.includes('src/nested/two.ts'))
+  assert.ok(!lines.some((line) => line.includes('node_modules')))
+})
+
+test('grep: 按正则返回路径、行号与上下文', () => {
+  const root = workspace()
+  fs.mkdirSync(path.join(root, 'src'))
+  fs.writeFileSync(
+    path.join(root, 'src', 'sample.ts'),
+    'const first = 1\nconst target = 2\nconst last = 3\n',
+    'utf8',
+  )
+  const tools = createTools(root)
+
+  const result = call(tools, {
+    name: 'grep',
+    args: {
+      pattern: 'target',
+      path: 'src',
+      glob: '**/*.ts',
+      context: 1,
+    },
+  })
+
+  assert.match(result, /src\/sample\.ts:2:const target = 2/)
+  assert.match(result, /src\/sample\.ts:1-const first = 1/)
+  assert.match(result, /src\/sample\.ts:3-const last = 3/)
+
+  assert.throws(
+    () => call(tools, { name: 'grep', args: { pattern: '[' } }),
+    /正则表达式/,
+  )
+})
+
 test('列出目录时目录带斜杠', () => {
   const tools = createTools(workspace())
   const listing = call(tools, { name: 'list', args: {} })
@@ -187,7 +274,8 @@ test('按时间点回退文件到之后第一次写入前的状态', () => {
 test('切换工作区后读写落到新目录', () => {
   const root = workspace()
   const next = workspace()
-  const tools = createTools(root)
+  const checkpoints = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-cp-switch-'))
+  const tools = createTools(root, { directory: checkpoints })
 
   const result = tools.setWorkspace(next)
   assert.equal(result.workspace, fs.realpathSync(next))
@@ -198,4 +286,5 @@ test('切换工作区后读写落到新目录', () => {
 
   fs.rmSync(root, { recursive: true, force: true })
   fs.rmSync(next, { recursive: true, force: true })
+  fs.rmSync(checkpoints, { recursive: true, force: true })
 })

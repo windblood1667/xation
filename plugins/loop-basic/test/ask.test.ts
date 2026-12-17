@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { Client } from '../../../sdk/src/index.ts'
-import type { ModelChunk, ModelRequest } from '../../../contracts/chat-model/types.ts'
+import type { ModelChunk, ModelRequest } from '../contracts/chat-model/types.ts'
 import { createTurn } from '../loop.ts'
 
 function fakeModel(script: (request: ModelRequest) => ModelChunk[]): Client {
@@ -98,5 +98,6 @@ test('ask: 模型提问后等待用户回答，再把答案作为工具结果返
 
   const tool = events.find((event) => event['type'] === 'tool')
   assert.equal(tool?.['output'], 'B')
+  assert.equal(tool?.['question'], '选哪个？')
   assert.ok(events.some((event) => event['text'] === '收到：B'))
 })

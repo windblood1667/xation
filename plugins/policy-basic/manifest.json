@@ -5,6 +5,6 @@
   "provides": { "policy": "1.0.0" },
   "requires": {
     "settings": "^1.0.0",
-    "chat-model": "^1.2.0"
+    "chat-model": "^1.0.0"
   }
 }
