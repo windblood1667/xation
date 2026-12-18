@@ -1,0 +1,158 @@
+import { createModelProfile, groupModelProviders, normalizeModelProtocol, MODEL_PROFILES_KEY, modelProfileSettings, serializeModelProfiles } from './model-profiles.ts'
+import type { Client } from '../../sdk/src/index.ts'
+import type { ModelProfile, ModelProtocol, ProviderGroup } from './model-profiles.ts'
+
+export const PROVIDERS_KEY = 'model.providers'
+
+export type Provider = {
+  readonly name: string
+  readonly baseUrl: string
+  readonly apiKey: string
+  readonly protocol?: ModelProtocol
+  readonly models: readonly string[]
+}
+
+export function catalogIds(value: unknown): string[] {
+  if (!value || typeof value !== 'object') return []
+  const list: unknown = Array.isArray(value) ? value : 'data' in value ? value.data : 'models' in value ? value.models : null
+  if (!Array.isArray(list)) return []
+  const names = new Set<string>()
+  for (const item of list) {
+    const raw: unknown = typeof item === 'string' ? item : item?.id ?? item?.name
+    if (typeof raw !== 'string' || /\p{Cc}/u.test(raw)) continue
+    const name = raw.trim()
+    if (name && name.length <= 256) names.add(name)
+  }
+  return [...names]
+}
+
+export function validEndpoint(value: string): boolean {
+  if (!URL.canParse(value) || /\p{Cc}/u.test(value)) return false
+  const url = new URL(value)
+  return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.hash && !url.search
+}
+
+export async function discoverModels(baseUrl: string, apiKey: string, signal: AbortSignal): Promise<string[]> {
+  signal.throwIfAborted()
+  if (!validEndpoint(baseUrl)) return []
+  const headers = new Headers({ Accept: 'application/json' })
+  try {
+    if (apiKey) headers.set('Authorization', `Bearer ${apiKey}`)
+    const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
+      headers, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return []
+    }
+    const names = catalogIds(await response.json())
+    signal.throwIfAborted()
+    return names.filter(name => !apiKey || name !== apiKey)
+  } catch {
+    signal.throwIfAborted()
+    return []
+  }
+}
+
+export function readProviders(raw: string | undefined): Provider[] {
+  if (!raw) return []
+  let entries: unknown
+  try {
+    entries = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(entries)) return []
+  const result: Provider[] = []
+  for (const entry of entries) {
+    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || /\p{Cc}/u.test(entry.name) ||
+      typeof entry.baseUrl !== 'string' || !validEndpoint(entry.baseUrl) || typeof entry.apiKey !== 'string') continue
+    const protocol = normalizeModelProtocol(entry.protocol)
+    result.push({ name: entry.name, baseUrl: entry.baseUrl, apiKey: entry.apiKey,
+      models: catalogIds(entry.models), ...(protocol ? { protocol } : {}) })
+  }
+  return result
+}
+
+export function sameProvider(left: Pick<Provider, 'name' | 'baseUrl'>, right: Pick<Provider, 'name' | 'baseUrl'>): boolean {
+  return left.baseUrl === right.baseUrl && left.name.toLowerCase() === right.name.toLowerCase()
+}
+
+export function saveProvider(saved: readonly Provider[], provider: Provider): Provider[] {
+  return [provider, ...saved.filter(item => !sameProvider(item, provider))]
+}
+
+export function reviseProvider(
+  saved: readonly Provider[], profiles: readonly ModelProfile[], active: ModelProfile,
+  original: Pick<Provider, 'name' | 'baseUrl'>, updated: Provider,
+) {
+  const matches = (profile: ModelProfile, target: Provider) =>
+    sameProvider({ name: profile.provider, baseUrl: profile.baseUrl }, target)
+  if (!sameProvider(original, updated) && (saved.some(item => sameProvider(item, updated)) ||
+    profiles.some(item => matches(item, updated)) || matches(active, updated))) return null
+
+  const migrate = (profile: ModelProfile): ModelProfile => {
+    if (!sameProvider({ name: profile.provider, baseUrl: profile.baseUrl }, original)) return profile
+    return {
+      ...profile, provider: updated.name, baseUrl: updated.baseUrl, apiKey: updated.apiKey,
+      verified: profile.verified && profile.baseUrl === updated.baseUrl && profile.apiKey === updated.apiKey,
+    }
+  }
+  const previous = saved.find(item => sameProvider(item, original))
+  const next = { ...updated, models: updated.models.length ? updated.models : previous?.models ?? [] }
+  return {
+    providers: previous ? saved.map(item => item === previous ? next : item) : [...saved, next],
+    profiles: profiles.map(migrate), active: migrate(active),
+  }
+}
+
+export async function persistRevision(
+  settings: Pick<Client, 'call'>, revision: NonNullable<ReturnType<typeof reviseProvider>>,
+  active: ModelProfile, signal: AbortSignal,
+): Promise<void> {
+  const changes = [
+    { key: PROVIDERS_KEY, value: JSON.stringify(revision.providers) },
+    { key: MODEL_PROFILES_KEY, value: serializeModelProfiles(revision.profiles) },
+    ...(active !== revision.active ? modelProfileSettings(revision.active) : []),
+  ]
+  const previous = await settings.call('all', {}, { signal })
+  if (!previous || typeof previous !== 'object') throw new TypeError('Cannot read settings. Check the settings plugin.')
+  const undo: Array<{ key: string; value: string }> = []
+  try {
+    for (const change of changes) {
+      const value: unknown = Reflect.get(previous, change.key)
+      if (value === change.value) continue
+      await settings.call('set', change, { signal })
+      undo.push({ key: change.key, value: typeof value === 'string' ? value : '' })
+    }
+  } catch (cause) {
+    const failures: unknown[] = []
+    for (const prior of undo.reverse()) {
+      try {
+        await settings.call('set', prior, { timeoutMs: 3000 })
+      } catch (error) {
+        failures.push(error)
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Provider rollback failed. Check settings before switching.', { cause })
+    throw cause
+  }
+}
+
+export function providerGroups(profiles: readonly ModelProfile[], saved: readonly Provider[]): ProviderGroup[] {
+  const groups = groupModelProviders(profiles)
+  for (const provider of saved) {
+    const index = groups.findIndex(group => sameProvider(group, provider))
+    const existing = groups[index]?.profiles ?? []
+    const models = existing.map(profile => ({ ...profile, apiKey: provider.apiKey,
+      verified: profile.verified && profile.apiKey === provider.apiKey }))
+    const known = new Set(models.map(profile => profile.model))
+    for (const model of provider.models) {
+      if (known.has(model)) continue
+      const profile = createModelProfile({ ...provider, provider: provider.name, model })
+      if (profile) models.push(profile)
+    }
+    groups[index < 0 ? groups.length : index] = { name: provider.name, baseUrl: provider.baseUrl, apiKey: provider.apiKey, profiles: models }
+  }
+  return groups
+}

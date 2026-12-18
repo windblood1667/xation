@@ -3,10 +3,25 @@ import assert from 'node:assert/strict'
 
 import { renderMarkdown } from '../src/markdown.ts'
 import { createTheme } from '../src/theme.ts'
+import { stripAnsi, textWidth } from '../src/wrap.ts'
 
 process.env['COLORTERM'] = 'truecolor'
 
 const theme = createTheme(true)
+
+test('markdown: 表格、标题、列表、代码块在窄屏和宽屏都保留长行尾部', () => {
+  const long = '长内容'.repeat(15) + 'TAIL'
+  for (const room of [6, 12, 21, 32, 70]) {
+    for (const content of [`# ${long}`, `      - ${long}`, '```js\n' + long + '\n```',
+      `| name | value | n |\n| --- | :---: | ---: |\n| ok | ${long} | 123456789 |`]) {
+      const lines = renderMarkdown(content, room, theme).map(stripAnsi)
+      assert.ok(lines.every(line => textWidth(line) <= room), `${room}: ${lines.join('\n')}`)
+      const plain = lines.join('').replace(/[│\s]/g, '')
+      assert.ok(plain.includes('TAIL'), plain)
+      assert.doesNotMatch(plain, /…|\uFFFD/)
+    }
+  }
+})
 
 test('markdown: 标题、列表、粗体与行内代码', () => {
   const lines = renderMarkdown('# 标题\n- **重点** 和 `code`', 60, theme)

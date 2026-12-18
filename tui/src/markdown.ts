@@ -1,5 +1,5 @@
 import type { Theme } from './theme.ts'
-import { textWidth, truncate, wrap } from './wrap.ts'
+import { textWidth, wrap, wrapCells } from './wrap.ts'
 
 function clean(text: string): string {
   return text.replace(/\x1b/g, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
@@ -44,14 +44,13 @@ function alignment(separator: string): Array<'left' | 'center' | 'right'> {
 }
 
 function padCell(text: string, width: number, align: 'left' | 'center' | 'right'): string {
-  const clipped = truncate(text, width)
-  const gap = Math.max(0, width - textWidth(clipped))
-  if (align === 'right') return ' '.repeat(gap) + clipped
+  const gap = Math.max(0, width - textWidth(text))
+  if (align === 'right') return ' '.repeat(gap) + text
   if (align === 'center') {
     const left = Math.floor(gap / 2)
-    return ' '.repeat(left) + clipped + ' '.repeat(gap - left)
+    return ' '.repeat(left) + text + ' '.repeat(gap - left)
   }
-  return clipped + ' '.repeat(gap)
+  return text + ' '.repeat(gap)
 }
 
 function renderTable(
@@ -61,20 +60,43 @@ function renderTable(
   room: number,
   theme: Theme,
 ): string[] {
-  const columns = Math.max(1, header.length)
-  const width = Math.max(3, Math.floor((room - (columns - 1) * 3 - 2) / columns))
-  const line = (cells: readonly string[]): string => {
-    const parts: string[] = []
-    for (let index = 0; index < columns; index += 1) {
-      const align = aligns[index] ?? 'left'
-      parts.push(padCell(cells[index] ?? '', width, align))
+  const all = [header, ...rows]
+  const columns = all.reduce((count, row) => Math.max(count, row.length), 1)
+  const budget = room - (3 * columns + 1)
+  if (budget < columns * 2) {
+    const stacked: string[] = []
+    for (const line of wrapCells(header.join(' | '), room)) stacked.push(theme.bold(line))
+    for (const row of rows) {
+      row.forEach((cell, index) => {
+        const label = header[index] ?? String(index + 1)
+        for (const line of wrapCells(`${label}: ${cell}`, room)) stacked.push(theme.muted(line))
+      })
     }
-    return truncate(`│ ${parts.join(' │ ')} │`, room)
+    return stacked
   }
-
-  const out = [theme.bold(line(header))]
-  out.push(theme.faint(`├${Array.from({ length: columns }, () => '─'.repeat(width + 2)).join('┼')}┤`))
-  for (const row of rows) out.push(theme.muted(line(row)))
+  const natural = Array.from({ length: columns }, (_, index) =>
+    all.reduce((max, row) => Math.max(max, textWidth(row[index] ?? '')), 2))
+  const widths = natural.map(() => 2)
+  let remaining = budget - 2 * columns
+  for (let size = 3; remaining > 0 && natural.some(width => width >= size); size++) {
+    for (const [index, width] of natural.entries()) {
+      if (width >= size && remaining > 0) {
+        widths[index] = size
+        remaining--
+      }
+    }
+  }
+  const out: string[] = []
+  all.forEach((row, rowIndex) => {
+    const cells = widths.map((width, index) => wrapCells(row[index] ?? '', width))
+    const height = cells.reduce((max, lines) => Math.max(max, lines.length), 1)
+    for (let line = 0; line < height; line++) {
+      const parts = widths.map((width, index) => padCell(cells[index]?.[line] ?? '', width, aligns[index] ?? 'left'))
+      const value = `│ ${parts.join(' │ ')} │`
+      out.push(rowIndex === 0 ? theme.bold(value) : theme.muted(value))
+    }
+    if (rowIndex === 0) out.push(theme.faint(`├${widths.map(width => '─'.repeat(width + 2)).join('┼')}┤`))
+  })
   return out
 }
 
@@ -171,9 +193,9 @@ function highlightCode(line: string, language: string, theme: Theme): string {
 }
 
 export function renderMarkdown(text: string, width: number, theme: Theme): string[] {
-  const lines = clean(text).split('\n')
+  const lines = clean(text).replace(/\t/g, '    ').replace(/\r/g, '').split('\n')
   const out: string[] = []
-  const room = Math.max(4, width)
+  const room = Math.max(2, width)
   let fence: string | null = null
   let code: string[] = []
 
@@ -181,7 +203,7 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
     if (code.length === 0) return
     const diff = fence !== null && /^(diff|patch)$/i.test(fence.trim())
     for (const line of code) {
-      const body = truncate(line, room - 2)
+      const prefix = room >= 4 ? '│ ' : ''
       const tone = diff
         ? line.startsWith('+')
           ? theme.green
@@ -191,9 +213,9 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
               ? theme.cyan
               : theme.gray
         : null
-      out.push(tone === null
-        ? `${theme.faint('│ ')}${highlightCode(body, fence ?? '', theme)}`
-        : `${theme.faint('│ ')}${tone(body)}`)
+      for (const body of wrapCells(line, room - prefix.length)) {
+        out.push(theme.faint(prefix) + (tone === null ? highlightCode(body, fence ?? '', theme) : tone(body)))
+      }
     }
     code = []
   }
@@ -206,7 +228,7 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
     if (fenceMatch !== null) {
       if (fence === null) {
         fence = fenceMatch[1]?.trim() ?? ''
-        if (fence.length > 0) out.push(theme.faint(`  ${fence}`))
+        if (fence.length > 0) for (const line of wrapCells(`  ${fence}`, room)) out.push(theme.faint(line))
       } else {
         flushCode()
         fence = null
@@ -243,7 +265,7 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
 
     const heading = /^(#{1,6})\s+(.*)$/.exec(raw)
     if (heading !== null) {
-      out.push(theme.accent(theme.bold(truncate(heading[2] ?? '', room))))
+      for (const line of wrap(heading[2] ?? '', room)) out.push(theme.accent(theme.bold(line)))
       index += 1
       continue
     }
@@ -253,8 +275,14 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
       const indent = list[1] ?? ''
       const marker = list[2] ?? '-'
       const body = list[3] ?? ''
+      const remaining = room - indent.length - marker.length - 1
+      if (remaining < 2) {
+        for (const line of wrapCells(raw, room)) out.push(inline(line, theme))
+        index++
+        continue
+      }
       let first = true
-      for (const part of wrap(body, Math.max(4, room - indent.length - marker.length - 1))) {
+      for (const part of wrap(body, remaining)) {
         const lead = first
           ? `${indent}${marker} `
           : `${indent}${' '.repeat(marker.length + 1)}`

@@ -118,6 +118,20 @@ test('config.workedFormat.default: unknown keys do not break the config', () => 
   assert.ok(warning?.includes('workedFormat'))
 })
 
+test('config.copyOnSelect.off: 默认拖选不改剪贴板', () => {
+  assert.equal(parseTuiConfig({}).config.copyOnSelect, 'off')
+  assert.equal(parseTuiConfig({ copyOnSelect: 'off' }).config.copyOnSelect, 'off')
+  assert.ok(parseTuiConfig({ copyOnSelect: 'other' }).warning)
+})
+
+test('config.copyOnSelect.on: 设置随重启保留', (context) => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-selection-'))
+  context.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'tui.json')
+  saveTuiConfig({ copyOnSelect: 'on' }, file)
+  assert.equal(loadTuiConfig(file).config.copyOnSelect, 'on')
+})
+
 test('config.notify.on: 一轮结束会响铃', () => {
   const { config } = parseTuiConfig({ notify: 'on' })
   assert.equal(config.notify, 'on')

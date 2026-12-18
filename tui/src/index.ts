@@ -1,5 +1,6 @@
 export type {
   ViewAsk,
+  ViewCompaction,
   ViewEvent,
   ViewMessage,
   ViewMode,

@@ -45,7 +45,12 @@ test('命令补全：候选列表与完整命令', () => {
 
 test('命令说明按界面语言切换', () => {
   const english = commandsFor('en')
-  assert.equal(english.length, 52)
+  assert.equal(english.length, 54)
+  assert.ok(isKnownCommand('/models'))
+  assert.equal(matchingCommands('/models')[0]?.description, matchingCommands('/model')[0]?.description)
+  assert.equal(completeCommand('/go'), '/goal')
+  assert.match(matchingCommands('/goal', 'zh-CN')[0]?.description ?? '', /目标/)
+  assert.match(matchingCommands('/goal', 'en')[0]?.description ?? '', /goal/i)
   assert.equal(
     english.find((command) => command.name === '/resume')?.description,
     'Resume a session (latest or id)',

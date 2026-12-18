@@ -29,6 +29,7 @@ export interface TuiConfig {
   readonly panelHeight: number
   readonly scrollbar: TuiScrollbar
   readonly notify: TuiNotify
+  readonly copyOnSelect: TuiNotify
   readonly scrollOnSend: TuiNotify
   readonly themeFile: string
   readonly bindings: Readonly<Record<string, string>>
@@ -52,6 +53,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   panelHeight: 8,
   scrollbar: 'overflow',
   notify: 'off',
+  copyOnSelect: 'off',
   scrollOnSend: 'on',
   themeFile: '',
   bindings: {},
@@ -232,6 +234,7 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       copy,
     ),
     notify: pickEnum(source, 'notify', NOTIFY, DEFAULT_TUI_CONFIG.notify, warnings, copy),
+    copyOnSelect: pickEnum(source, 'copyOnSelect', NOTIFY, DEFAULT_TUI_CONFIG.copyOnSelect, warnings, copy),
     scrollOnSend: pickEnum(
       source,
       'scrollOnSend',

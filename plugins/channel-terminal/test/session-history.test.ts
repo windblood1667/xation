@@ -7,6 +7,19 @@ import { buildHistoryMessages } from '../session-history.ts'
 const worked = (value: NonNullable<SessionRecord['worked']>): string =>
   `Worked ${value.durationMs}ms`
 
+test('会话恢复：Worked 显示本轮输入加输出，跨工具多次调用累加，不跨用户轮次', () => {
+  const records: SessionRecord[] = [
+    { at: 0, role: 'user', content: 'first' },
+    { at: 1, role: 'assistant', content: 'answer', usage: { inputTokens: 2079, outputTokens: 80, contextWindow: 8192 }, worked: { durationMs: 321, tokens: 80 } },
+    { at: 2, role: 'user', content: 'second' },
+    { at: 3, role: 'assistant', content: '', usage: { inputTokens: 12, outputTokens: 3, contextWindow: 8192 } },
+    { at: 4, role: 'tool', content: 'result' },
+    { at: 5, role: 'assistant', content: 'done', usage: { inputTokens: 23, outputTokens: 2, contextWindow: 8192 }, worked: { durationMs: 1200, tokens: 5 } },
+  ]
+  const history = buildHistoryMessages(records, 'en', summary => String(summary.tokens))
+  assert.deepEqual(history.filter(item => item.role === 'worked').map(item => item.text), ['2159', '40'])
+})
+
 test('session-history: ask 从助手工具调用恢复问题和回答', () => {
   const records: SessionRecord[] = [
     { role: 'user', content: '问我一个问题', at: 1 },

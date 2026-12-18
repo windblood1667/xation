@@ -58,6 +58,11 @@
       "enum": ["on", "off"],
       "description": "一轮结束后是否响铃提醒"
     },
+    "copyOnSelect": {
+      "enum": ["on", "off"],
+      "default": "off",
+      "description": "拖选文字后松开鼠标时自动复制到系统剪贴板"
+    },
     "scrollOnSend": {
       "enum": ["on", "off"],
       "description": "发送新消息时是否自动回到底部；关掉后保留当前滚动位置"

@@ -32,6 +32,9 @@ export interface TuiCopy {
     readonly edit: string
     readonly selectConfirmExit: string
     readonly continueBack: string
+    readonly confirmProvider: string
+    readonly editProvider: string
+    readonly confirmEdit: string
     readonly selectConfirmBack: string
   }
   readonly transcript: {
@@ -65,12 +68,17 @@ export interface TuiCopy {
     readonly agentCancelled: string
     readonly agentFailed: string
     readonly agentFallback: string
+    readonly compacting: string
+    readonly compacted: string
+    readonly compactionFailed: string
+    readonly compactionInterrupted: string
   }
   readonly placeholders: {
     readonly search: string
     readonly answer: string
   }
   readonly backToBottom: string
+  readonly selectionCopied: string
   readonly backToBottomUnread: string
   readonly commands: Readonly<Record<string, string>>
 }
@@ -99,14 +107,17 @@ const EN: TuiCopy = {
     chooseProvider: 'Choose a provider',
     credentials: 'Connection details',
     testing: 'Testing connection',
-    testingMessage: 'Sending a minimal request…',
+    testingMessage: 'Fetching the model list…',
     wait: 'Please wait',
     failed: 'Connection failed',
     failedDetail: 'No response from the model',
     retry: 'Retry',
     edit: 'Edit',
     selectConfirmExit: '↑↓ Select · Enter Confirm · Esc Exit',
-    continueBack: 'Enter Continue · Esc Back',
+    continueBack: '↑↓ Edit field · Enter Preview · Esc Back',
+    confirmProvider: 'Enter Save provider · Esc Edit',
+    editProvider: 'Edit provider',
+    confirmEdit: 'Enter Save changes · Esc Edit',
     selectConfirmBack: '↑↓ Select · Enter Confirm · Esc Back',
   },
   transcript: {
@@ -140,12 +151,17 @@ const EN: TuiCopy = {
     agentCancelled: 'Cancelled',
     agentFailed: 'Failed',
     agentFallback: 'Agent',
+    compacting: 'Compacting context…',
+    compacted: 'Compacted context',
+    compactionFailed: 'Compaction failed',
+    compactionInterrupted: 'Compaction interrupted',
   },
   placeholders: {
     search: 'Search',
     answer: 'Write your answer here...',
   },
   backToBottom: 'Back to bottom',
+  selectionCopied: 'Copied to clipboard',
   backToBottomUnread: 'Back to bottom · {count} new',
   commands: {
     '/help': 'Show commands',
@@ -159,7 +175,8 @@ const EN: TuiCopy = {
     '/recap': 'Summarize the current session',
     '/mode': 'Change permission mode',
     '/model': 'Switch saved model or set protocol',
-    '/provider': 'Choose or add a model provider',
+    '/models': 'Switch saved model or set protocol',
+    '/provider': 'Manage provider connections',
     '/connect': 'Add a provider connection and test it',
     '/settings': 'Open settings',
     '/setup': 'Reconfigure the model',
@@ -184,6 +201,7 @@ const EN: TuiCopy = {
     '/tasks': 'Show background tasks',
     '/history': 'Search input history',
     '/plan': 'Create, review, approve, or resume a plan',
+    '/goal': 'Set or show a goal, resume it, or clear it',
     '/outline': 'Manage plan files',
     '/permissions': 'Show permission rules',
     '/trust': 'Show directory trust',
@@ -227,14 +245,17 @@ const ZH_CN: TuiCopy = {
     chooseProvider: '选择提供商',
     credentials: '填写连接信息',
     testing: '正在测试连接',
-    testingMessage: '发送一条最小请求…',
+    testingMessage: '正在获取模型列表…',
     wait: '请稍等',
     failed: '连接失败',
     failedDetail: '没有拿到模型回复',
     retry: '重试',
     edit: '修改',
     selectConfirmExit: '↑↓ 选择 · Enter 确认 · Esc 退出',
-    continueBack: 'Enter 继续 · Esc 返回',
+    continueBack: '↑↓ 切换字段 · Enter 预览 · Esc 返回',
+    confirmProvider: 'Enter 保存提供商 · Esc 返回编辑',
+    editProvider: '编辑提供商',
+    confirmEdit: 'Enter 保存修改 · Esc 返回编辑',
     selectConfirmBack: '↑↓ 选择 · Enter 确认 · Esc 返回',
   },
   transcript: {
@@ -268,12 +289,17 @@ const ZH_CN: TuiCopy = {
     agentCancelled: '已取消',
     agentFailed: '失败',
     agentFallback: '子代理',
+    compacting: '正在压缩上下文…',
+    compacted: '上下文压缩完成',
+    compactionFailed: '上下文压缩失败',
+    compactionInterrupted: '上下文压缩已中断',
   },
   placeholders: {
     search: '搜索',
     answer: '在这里输入回答…',
   },
   backToBottom: '回到底部',
+  selectionCopied: '已复制到剪贴板',
   backToBottomUnread: '回到底部 · {count} 条新内容',
   commands: {
     '/help': '显示命令',
@@ -287,7 +313,8 @@ const ZH_CN: TuiCopy = {
     '/recap': '回顾当前会话',
     '/mode': '切换权限模式',
     '/model': '切换已保存模型或设置协议',
-    '/provider': '选择或添加模型提供商',
+    '/models': '切换已保存模型或设置协议',
+    '/provider': '管理提供商连接',
     '/connect': '添加提供商连接并测试',
     '/settings': '打开设置',
     '/setup': '重新配置模型',
@@ -312,6 +339,7 @@ const ZH_CN: TuiCopy = {
     '/tasks': '查看后台任务',
     '/history': '搜索输入历史',
     '/plan': '创建、查看、批准或继续计划',
+    '/goal': '设置或查看目标，resume 继续，clear 清除',
     '/outline': '计划文件',
     '/permissions': '查看权限规则',
     '/trust': '查看目录信任',

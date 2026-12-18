@@ -17,6 +17,16 @@ test('usage 换算上下文百分比并累计会话 token', () => {
   assert.equal(state.status.tokens, 30)
 })
 
+test('compaction 是临时 UI 状态，不进入消息历史', () => {
+  const before = initialState('fullscreen')
+  const running = applyEvent(before, { type: 'compaction', compaction: { phase: 'running' } })
+  assert.equal(running.compaction?.phase, 'running')
+  assert.deepEqual(running.messages, [])
+  const cleared = applyEvent(running, { type: 'compaction', compaction: null })
+  assert.equal(cleared.compaction, null)
+  assert.deepEqual(cleared.messages, [])
+})
+
 test('worked 作为助手消息后的独立时间线分支保存', () => {
   const state = applyEvent(initialState('fullscreen'), {
     type: 'worked',

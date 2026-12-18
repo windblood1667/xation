@@ -1,6 +1,18 @@
 export type LoopLanguage = 'en' | 'zh-CN'
 
 const EN = {
+  goalNone: 'No goal. Use /goal <task> to start.',
+  goalCleared: 'Goal cleared.',
+  goalBusy: 'Goal running. Use /goal clear to stop it first.',
+  goalStatus: (text: string, rounds: number, active: boolean) =>
+    `Goal: ${text} · ${rounds} rounds · ${active ? 'running' : 'paused'}`,
+  goalMet: (reason: string) => `Goal met: ${reason}`,
+  goalContinue: 'Goal not met yet... continuing',
+  goalPrompt: (text: string) => `Continue working toward this goal: ${text}`,
+  goalFailed: 'Could not verify completion. Check the model and retry.',
+  goalInterrupted: 'The turn was interrupted, incomplete, or blocked.',
+  goalPaused: (reason: string) => `Goal paused: ${reason} Use /goal resume to continue.`,
+  goalStorage: 'Cannot access the saved goal. Check data permissions or use /goal clear.',
   defaultModel: 'unknown model',
   promptHookBlocked: (output: string) => `hook blocked this prompt: ${output}`,
   compactNoWindow:
@@ -34,6 +46,17 @@ const EN = {
 }
 
 const ZH_CN: typeof EN = {
+  goalNone: '暂无目标。使用 /goal <任务> 开始。',
+  goalCleared: '目标已清除。',
+  goalBusy: '目标正在执行。请先用 /goal clear 停止。',
+  goalStatus: (text, rounds, active) => `目标：${text} · ${rounds} 轮 · ${active ? '执行中' : '已暂停'}`,
+  goalMet: (reason) => `目标已达成：${reason}`,
+  goalContinue: '目标尚未达成，继续执行…',
+  goalPrompt: (text) => `继续完成这个目标：${text}`,
+  goalFailed: '无法判断目标是否达成，请检查模型。',
+  goalInterrupted: '本轮被中断、未完整结束或受到限制。',
+  goalPaused: (reason) => `目标已暂停：${reason} 使用 /goal resume 继续。`,
+  goalStorage: '无法读写目标。请检查数据目录权限，或用 /goal clear 清除损坏的记录。',
   defaultModel: '未知模型',
   promptHookBlocked: (output) => `hook 阻止了这次提交：${output}`,
   compactNoWindow:

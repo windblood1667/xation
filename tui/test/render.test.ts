@@ -5,7 +5,7 @@ import { createRenderer } from '../src/render.ts'
 import { MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS, CLAUDE_COLORS, createTheme, MONO_COLORS } from '../src/theme.ts'
 import { applyEvent, initialState } from '../src/store.ts'
 import { selectRows } from '../src/select.ts'
-import { wrap } from '../src/wrap.ts'
+import { wrap, textWidth, stripAnsi } from '../src/wrap.ts'
 
 process.env['COLORTERM'] = 'truecolor'
 
@@ -71,6 +71,162 @@ function renderedRows(terminal: ReturnType<typeof fakeTerminal>): string[] {
     .slice(1)
     .map((line) => stripControl(line).trimEnd())
 }
+
+test('卡片长标题和展开内容按屏幕宽度换行，换行后的尾部仍可点击', () => {
+  for (const width of [24, 48, 76]) {
+    const terminal = fakeTerminal(width, 60)
+    const renderer = createRenderer(terminal, { layout: { spacing: 0, language: 'en' } })
+    let state = applyEvent(initialState('fullscreen'), { type: 'tool', title: 'tool_'.repeat(18) + 'NAME', text: '工具'.repeat(35) + 'Z' })
+    state = applyEvent(state, { type: 'thinking.delta', id: 'thought', text: '思考'.repeat(35) + 'Q' })
+    state = applyEvent(state, { type: 'expand.tools', expanded: true })
+    renderer.render(state)
+    const rows = renderedRows(terminal).slice(1, -6).map(stripAnsi)
+    assert.ok(rows.every(row => textWidth(row) <= width - 1), rows.join('\n'))
+    assert.doesNotMatch(rows.join(''), /…/)
+    for (const tail of ['Z', 'Q']) {
+      const index = rows.findIndex(row => row.endsWith(tail))
+      assert.ok(index >= 0, tail)
+      assert.ok(renderer.hitCard(3, index + 2))
+    }
+    renderer.close()
+  }
+})
+
+test('全屏拖选：反向跨行、高亮、中文宽字符和清除', () => {
+  const terminal = resizableTerminal(48, 14)
+  const renderer = createRenderer(terminal)
+  const state = applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'first', text: 'abc中文\nxyz' })
+  renderer.render(state)
+  assert.equal(renderer.beginSelection(3, 14), false)
+  assert.equal(renderer.beginSelection(4, 3), true)
+  renderer.dragSelection(7, 2)
+  assert.equal(renderer.selectedText(), '中文\nxy')
+  assert.ok(terminal.output().includes('\x1b[7m中文'))
+  assert.equal(renderer.endSelection(7, 2), 'selected')
+  renderer.render(state)
+  assert.equal(renderer.selectedText(), '中文\nxy')
+  renderer.clearSelection()
+  assert.equal(renderer.selectedText(), '')
+  renderer.close()
+})
+
+test('从树左侧拖过多条消息：不选中角色、节点或树线，保留正文中的同形符号', () => {
+  const terminal = fakeTerminal(96, 24)
+  const renderer = createRenderer(terminal, { layout: { spacing: 0 } })
+  let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'question' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'first', text: 'answer\n│ literal' })
+  state = applyEvent(state, { type: 'worked', text: 'finished' })
+  renderer.render(state)
+  const rows = renderedRows(terminal)
+  const start = rows.findIndex(line => line.includes('question')) + 1
+  const last = rows.findIndex(line => line.includes('finished')) + 1
+  assert.ok(start > 0 && last > start)
+  renderer.beginSelection(1, start)
+  renderer.endSelection(80, last)
+  assert.equal(renderer.selectedText(), 'question\nanswer\n│ literal\nfinished')
+  const highlights = Array.from(terminal.output().matchAll(/\x1b\[(\d+)G\x1b\[7m([^\x1b]*)/g),
+    match => [Number(match[1]), match[2]])
+  assert.deepEqual(highlights, [[12, 'question'], [12, 'answer'], [12, '│ literal'], [14, 'finished']])
+  renderer.beginSelection(1, start)
+  renderer.endSelection(9, start)
+  assert.equal(renderer.selectedText(), '')
+  renderer.close()
+})
+
+test('复制选区后就近短暂提示，重复复制重新计时，不写进对话', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const terminal = resizableTerminal(48, 14)
+  const renderer = createRenderer(terminal, { layout: { language: 'zh-CN' } })
+  const state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
+  renderer.render(state)
+  renderer.beginSelection(1, 2)
+  renderer.endSelection(35, 2)
+  renderer.selectionCopied()
+  assert.equal(renderer.selectedText(), '')
+  assert.match(terminal.output(), /已复制/)
+  assert.ok(renderedRows(terminal).some(line => line.includes('hello') && line.includes('已复制')))
+  context.mock.timers.tick(1000)
+  renderer.selectionCopied()
+  terminal.reset()
+  context.mock.timers.tick(600)
+  assert.equal(terminal.output(), '')
+  context.mock.timers.tick(1000)
+  assert.ok(terminal.output().length > 0)
+  assert.doesNotMatch(terminal.output(), /已复制/)
+  assert.equal(state.messages.length, 1)
+  renderer.close()
+})
+
+test('从树节点起笔可连树复制，从正文反向拖过节点则只选正文', () => {
+  const terminal = fakeTerminal(96, 20)
+  const renderer = createRenderer(terminal, { layout: { spacing: 0, language: 'en' } })
+  renderer.render(applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'a', text: 'hello\nworld' }))
+  const rows = renderedRows(terminal)
+  const start = rows.findIndex(row => row.includes('Agent')) + 1
+  assert.ok(start > 0)
+  renderer.beginSelection(10, start)
+  renderer.endSelection(28, start + 2)
+  assert.match(renderer.selectedText(), /◆\n +◆ hello\n +│ world/)
+  renderer.beginSelection(16, start + 2)
+  renderer.endSelection(1, start)
+  assert.equal(renderer.selectedText(), 'hello\nworld')
+  renderer.close()
+})
+
+test('输入和状态栏分开复制，提示不进入选区、不破坏点击；临时树分支随时间消失', context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const terminal = resizableTerminal(96, 20)
+  const renderer = createRenderer(terminal, { layout: { language: 'en' } })
+  const chat = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
+  const state = applyEvent(chat, { type: 'input', text: 'draft' })
+  renderer.render(state)
+  const rows = renderedRows(terminal)
+  const input = rows.findIndex(line => line.includes('draft')) + 1
+  const status = rows.findIndex(line => line.includes('manual')) + 1
+  assert.ok(input && status)
+  for (const [row, text] of [[input, 'draft'], [status, 'manual']] as const) {
+    assert.ok(renderer.beginSelection(1, row))
+    renderer.endSelection(16, row)
+    assert.equal(renderer.selectedText().trim(), text)
+    terminal.reset()
+    renderer.selectionCopied()
+    assert.ok(renderedRows(terminal).some(line => line.includes('Copied') && line.includes(text)))
+  }
+  context.mock.timers.tick(1600)
+  assert.equal(renderer.hit(2, status), 'mode')
+  renderer.notify('temporary', 'tree')
+  assert.match(stripControl(terminal.output()), /└.*temporary/)
+  assert.equal(state.messages.length, 1)
+  terminal.reset()
+  context.mock.timers.tick(3000)
+  renderer.redraw()
+  assert.doesNotMatch(terminal.output(), /temporary/)
+  renderer.close()
+})
+
+test('转录拖选：单击不复制、松开位置生效，调整窗口清除选区', () => {
+  const terminal = resizableTerminal(48, 14)
+  const renderer = createRenderer(terminal, { layout: { language: 'en' } })
+  const state = applyEvent(applyEvent(initialState(), { type: 'user', text: 'hello' }), { type: 'transcript', open: true })
+  renderer.render(state)
+  assert.equal(renderer.beginSelection(3, 13), true)
+  assert.equal(renderer.endSelection(3, 13), 'click')
+  assert.equal(renderer.selectedText(), '')
+  renderer.beginSelection(3, 13)
+  assert.equal(renderer.endSelection(6, 13), 'selected')
+  assert.equal(renderer.selectedText(), 'hell')
+  renderer.beginSelection(7, 13)
+  renderer.endSelection(1, 13)
+  assert.equal(renderer.selectedText(), 'hello')
+  renderer.selectionCopied()
+  assert.match(terminal.output(), /Copied/)
+  renderer.beginSelection(3, 13)
+  renderer.endSelection(6, 13)
+  terminal.resize(45, 12)
+  renderer.render(state)
+  assert.equal(renderer.selectedText(), '')
+  renderer.close()
+})
 
 test('普通视图只追加新增文字，重复渲染不会写两遍', () => {
   const terminal = fakeTerminal()
@@ -734,6 +890,64 @@ test('fullscreen: Working spinner aligns with Worked branch', () => {
   )
 })
 
+test('compaction: 自动压缩替代 Working，无颜色也转动，结束后图标保持静止', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'zh-CN' } })
+  let state = applyEvent(initialState('fullscreen'), { type: 'busy', busy: true })
+  state = applyEvent(state, { type: 'compaction', compaction: { phase: 'running' } })
+  renderer.render(state)
+  assert.match(terminal.output(), /◌ 正在压缩上下文/)
+  assert.doesNotMatch(terminal.output(), /Working/)
+  terminal.reset()
+  state = applyEvent(state, { type: 'animation.frame', frame: 1 })
+  renderer.render(state)
+  assert.match(terminal.output(), /◔ 正在压缩上下文/)
+  for (const [phase, symbol] of [['done', '✓'], ['failed', '⚠'], ['interrupted', '■']] as const) {
+    terminal.reset()
+    state = applyEvent(state, { type: 'compaction', compaction: { phase } })
+    renderer.render(state)
+    assert.ok(terminal.output().includes(symbol))
+    assert.doesNotMatch(terminal.output(), /◔/)
+  }
+  assert.equal(state.messages.length, 0)
+  renderer.close()
+})
+
+test('compaction: 经典视图在同一行刷新，取消后恢复输入提示', () => {
+  const terminal = resizableTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = applyEvent(initialState(), { type: 'compaction', compaction: { phase: 'running' } })
+  renderer.render(state)
+  assert.match(terminal.output(), /◌ Compacting context/)
+  terminal.reset()
+  state = applyEvent(state, { type: 'animation.frame', frame: 2 })
+  renderer.render(state)
+  assert.match(terminal.output(), /\r\x1b\[K◑ Compacting context/)
+  state = applyEvent(state, { type: 'compaction', compaction: { phase: 'interrupted' } })
+  renderer.render(state)
+  assert.match(terminal.output(), /■ Compaction interrupted/)
+  terminal.reset()
+  renderer.render(applyEvent(state, { type: 'compaction', compaction: null }))
+  assert.match(terminal.output(), /> /)
+  renderer.close()
+})
+
+test('compaction: 树末尾显示独立 spinner，不进入消息历史', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'a1', text: 'before' })
+  state = applyEvent(state, { type: 'compaction', compaction: { phase: 'running' } })
+  renderer.render(state)
+  const rows = renderedRows(terminal)
+  assert.ok(rows.some(row => row.includes('Compacting context')))
+  assert.ok(rows.some(row => row.includes('◌') || row.includes('-') || row.includes('\\')))
+  assert.equal(state.messages.length, 1)
+  state = applyEvent(state, { type: 'compaction', compaction: { phase: 'done', text: 'Compacted 3 messages' } })
+  renderer.render(state)
+  assert.ok(renderedRows(terminal).some(row => row.includes('Compacted 3 messages')))
+  renderer.close()
+})
+
 test('fullscreen: 无模型输出时中断仍显示助手树和中断结束节点', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal, {
@@ -1154,6 +1368,8 @@ test('setup: 凭据页遮住密钥并显示当前输入', () => {
   assert.ok(visible.includes('**********'))
   assert.ok(!visible.includes('secret-key'))
   assert.ok(visible.includes('API 地址'))
+  assert.deepEqual(renderer.hitList(7, 7), { area: 'setup', index: 0 })
+  assert.deepEqual(renderer.hitList(7, 9), { area: 'setup', index: 2 })
 })
 
 test('link hit: 点击 Markdown 链接返回 URL', () => {

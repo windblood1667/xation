@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { spawn, spawnSync } from 'node:child_process'
+import { createWheelScroll } from './wheel.ts'
 import { serve, xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import type {
@@ -48,6 +49,7 @@ import type {
   Theme,
   ThemeColors,
   TuiLanguage,
+  ViewCompaction,
   ViewEvent,
   ViewMessage,
   ViewModal,
@@ -111,7 +113,6 @@ import {
   createModelProfile,
   filterModelProfiles,
   findProviderGroup,
-  groupModelProviders,
   mergeActiveProfile,
   modelProfileSettings,
   normalizeModelProtocol,
@@ -123,6 +124,8 @@ import {
   upsertModelProfile,
 } from './model-profiles.ts'
 import type { ModelProfile, ProviderGroup } from './model-profiles.ts'
+import { PROVIDERS_KEY, discoverModels, persistRevision, providerGroups, readProviders, reviseProvider, sameProvider, saveProvider, validEndpoint } from './providers.ts'
+import type { Provider } from './providers.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
@@ -152,6 +155,8 @@ type ProviderChoice =
   | { readonly kind: 'connect' }
 
 type ModelPickerChoice =
+  | { readonly kind: 'scope'; readonly group: ProviderGroup }
+  | { readonly kind: 'refresh'; readonly group: ProviderGroup }
   | { readonly kind: 'profile'; readonly profile: ModelProfile }
   | { readonly kind: 'new'; readonly template: ModelProfile; readonly model: string }
   | { readonly kind: 'providers' }
@@ -221,7 +226,7 @@ function copyText(text: string, copy: TerminalCopy): void {
 
   const failures: string[] = []
   for (const candidate of candidates) {
-    const result = spawnSync(candidate.command, candidate.args, { input: text })
+    const result = spawnSync(candidate.command, candidate.args, { input: text, timeout: 3000 })
     if (result.error === undefined && result.status === 0) return
     failures.push(
       result.error?.message ??
@@ -317,10 +322,21 @@ function hasModelEnvOverride(): boolean {
   return MODEL_ENV_KEYS.some((key) => (process.env[key] ?? '').length > 0)
 }
 
-function knownModelProfiles(): ModelProfile[] {
-  return activeProfile.baseUrl.length > 0 && activeProfile.model.length > 0
+function knownProviders(): ProviderGroup[] {
+  const profiles = activeProfile.baseUrl.length > 0 && activeProfile.model.length > 0
     ? mergeActiveProfile(modelProfiles, activeProfile)
     : [...modelProfiles]
+  return providerGroups(profiles, providers)
+}
+
+function knownModelProfiles(): ModelProfile[] {
+  return knownProviders().flatMap(group => group.profiles)
+}
+
+async function storeProvider(provider: Provider): Promise<void> {
+  const next = saveProvider(providers, provider)
+  await settings.call('set', { key: PROVIDERS_KEY, value: JSON.stringify(next) })
+  providers = next
 }
 
 function isActiveModelProfile(profile: ModelProfile): boolean {
@@ -438,6 +454,7 @@ let sessionInput = 0
 let sessionOutput = 0
 let modelName = ''
 let modelProfiles: ModelProfile[] = []
+let providers: Provider[] = []
 let activeProfile: ModelProfile = {
   provider: '',
   baseUrl: '',
@@ -493,6 +510,7 @@ const storedSettings = (await settings.call('all', {})) as Record<string, string
 effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
 await refreshEffortLevels()
 modelProfiles = parseModelProfiles(storedSettings[MODEL_PROFILES_KEY])
+providers = readProviders(storedSettings[PROVIDERS_KEY])
 activeProfile = activeModelProfile(storedSettings, process.env, modelProfiles)
 modelName = activeProfile.model
 let prices = pricesFrom(process.env, storedSettings)
@@ -592,6 +610,7 @@ async function turn(
   onApproval: (approval: ApprovalRequest) => void,
   onWorked: (worked: SessionWorked) => void,
   onInterrupted: (worked: SessionWorked) => void,
+  onCompaction: (event: ViewCompaction) => void,
   autocompact: AutocompactSettings | null,
   copy: TerminalCopy,
   signal?: AbortSignal,
@@ -626,9 +645,9 @@ async function turn(
       readonly reason?: string
       readonly durationMs?: number
       readonly tokens?: number
-      readonly phase?: string
       readonly task?: string
       readonly status?: string
+      readonly phase?: string
     }
 
     if (chunk.type === 'text') onText(chunk.text ?? '')
@@ -695,6 +714,14 @@ async function turn(
         durationMs: chunk.durationMs ?? 0,
         tokens: chunk.tokens ?? 0,
       })
+    }
+    if (chunk.type === 'compaction') {
+      if (chunk.phase === 'start' || chunk.phase === 'done' || chunk.phase === 'failed' || chunk.phase === 'interrupted') {
+        onCompaction({
+          phase: chunk.phase === 'start' ? 'running' : chunk.phase,
+          ...(chunk.text === undefined ? {} : { text: chunk.text }),
+        })
+      }
     }
     if (chunk.type === 'usage') {
       onUsage({
@@ -767,6 +794,16 @@ async function executeCommand(
 
   if (command === WORKFLOW_COMMAND) {
     return workflowCopy(copy.language).interactiveOnly
+  }
+
+  if (command === '/goal' && (rest === '' || rest === 'clear')) {
+    let output = ''
+    for await (const event of loop.stream('turn', { text, language: copy.language })) {
+      if (event && typeof event === 'object' && 'text' in event && typeof event.text === 'string') {
+        output += event.text
+      }
+    }
+    return output.trim()
   }
 
   switch (command) {
@@ -1064,14 +1101,9 @@ async function executeCommand(
       if (rest.length === 0) return copy.command.providerPipeHint
       if (hasModelEnvOverride()) return copy.view.modelPinned
       try {
-        const group = findProviderGroup(groupModelProviders(knownModelProfiles()), rest)
+        const group = findProviderGroup(knownProviders(), rest)
         if (group === null) return copy.view.providerUnknown(rest)
-        const only = group.profiles.length === 1 ? group.profiles[0] : undefined
-        if (only !== undefined) {
-          await activateModelProfile(only, copy)
-          return copy.command.modelSet(profileLabel(only))
-        }
-        return group.profiles.map(profileLabel).join('\n')
+        return copy.picker.providerSummary(group.profiles.length, group.baseUrl)
       } catch (error) {
         return copy.view.modelSwitchFailed(messageOf(error))
       }
@@ -1173,11 +1205,11 @@ async function executeCommand(
     case '/resume': {
       if (rest.length === 0) return copy.command.resumeUsage
       try {
-        const data = (await loop.call(
+        await loop.call(
           'resume',
           rest === 'latest' ? { latest: true } : { sessionId: rest },
-        )) as SessionRecords
-        return copy.command.resumed(data.id, data.records.length)
+        )
+        return ''
       } catch (error) {
         return messageOf(error)
       }
@@ -1336,6 +1368,7 @@ async function executeCommand(
       return parts.length > 0 ? parts.join('\n\n') : copy.common.noChanges
     }
 
+    case '/models':
     case '/model': {
       const current =
         activeProfile.baseUrl.length > 0 && activeProfile.model.length > 0
@@ -1806,12 +1839,20 @@ function runInteractive(): void {
 
   let retryText: string | null = null
   let setupPresets: Preset[] = []
-  let setupPreset: Preset | undefined
+  let setupProtocol = DEFAULT_MODEL_PROTOCOL
+  let originalEndpoint = ''
+  let editingProvider: ProviderGroup | null = null
   let setupFieldsMeta: SetupField[] = []
   let setupValues: Record<string, string> = {}
   let setupPresetIndex = 0
   let setupFieldIndex = 0
-  let setupPhase: 'provider' | 'credentials' | 'testing' | 'failed' = 'provider'
+  let setupPhase: 'provider' | 'credentials' | 'testing' | 'review' = 'provider'
+  let discovery: AbortController | null = null
+  let pendingProvider: Provider | null = null
+  let savingProvider = false
+  let fromPresets = false
+  let catalogMessage = ''
+  let modelSwitch: Promise<boolean> | null = null
   let setupMessage: string | null = null
   let trustIndex = 0
   let scrollbarDrag: {
@@ -1820,6 +1861,7 @@ function runInteractive(): void {
   } | null = null
   let pendingKeyInput = ''
   let keyFlushTimer: ReturnType<typeof setTimeout> | null = null
+  let compactionTimer: ReturnType<typeof setTimeout> | null = null
 
   const terminal = {
     write: (text: string): void => {
@@ -1870,7 +1912,14 @@ function runInteractive(): void {
     })
   }
 
+  const wheel = createWheelScroll(scroll => {
+    if (state.transcript) set({ type: 'transcript.scroll', scroll })
+    else if (state.mode === 'fullscreen' && !state.modal && !state.setup && !state.ask) set({ type: 'scroll', scroll })
+  })
+
   function set(event: ViewEvent): void {
+    if (event.type === 'history' || event.type === 'mode' || event.type === 'transcript' ||
+        event.type === 'modal' || event.type === 'setup' || event.type === 'ask') wheel.close()
     if (
       state.mode === 'fullscreen' &&
       state.scroll > 0 &&
@@ -1900,12 +1949,21 @@ function runInteractive(): void {
     set({ type: 'system', text, tone: 'error' })
   }
 
+  function showCompaction(compaction: ViewCompaction | null): void {
+    if (compactionTimer !== null) clearTimeout(compactionTimer)
+    compactionTimer = null
+    set({ type: 'compaction', compaction })
+    if (compaction === null || compaction.phase === 'running') return
+    compactionTimer = setTimeout(() => showCompaction(null), compaction.phase === 'failed' ? 5000 : 1600)
+  }
+
   let animationFrame = 0
-  setInterval(() => {
-    if (state.mode !== 'fullscreen' || state.setup !== null) return
+  const animationTimer = setInterval(() => {
+    if (state.setup !== null) return
+    const compacting = state.compaction?.phase === 'running'
     const contextDanger = state.contextPct !== null && state.contextPct >= state.contextDangerAt
-    if (active === null && !effortHasSplash(effort) && !contextDanger) return
-    if (!colorEnabled()) return
+    if (!compacting && (state.mode !== 'fullscreen' || !colorEnabled() ||
+      (active === null && !effortHasSplash(effort) && !contextDanger))) return
     animationFrame = (animationFrame + 1) % 100_000
     set({ type: 'animation.frame', frame: animationFrame })
   }, 200)
@@ -1919,8 +1977,11 @@ function runInteractive(): void {
   }
 
   function shutdown(): never {
+    clearInterval(animationTimer)
+    wheel.close()
     cancelIdleRecap()
     if (keyFlushTimer !== null) clearTimeout(keyFlushTimer)
+    if (compactionTimer !== null) clearTimeout(compactionTimer)
     renderer.close()
     runtime.close()
     process.exit(0)
@@ -1945,7 +2006,7 @@ function runInteractive(): void {
 
   function formatWorked(worked: SessionWorked): string {
     return fillTemplate(tuiConfig.workedFormat, {
-      duration: formatDuration(worked.durationMs),
+      duration: worked.durationMs < 1000 ? `${worked.durationMs}ms` : formatDuration(worked.durationMs),
       tokens: formatTokens(worked.tokens),
     })
   }
@@ -1955,6 +2016,7 @@ function runInteractive(): void {
     displayText = text,
     images: readonly LoadedImage[] = [],
   ): Promise<void> {
+    if (state.compaction !== null) showCompaction(null)
     let step = 0
     let answerId = `a-${Date.now()}`
     let thinkingId = `t-${answerId}`
@@ -2008,7 +2070,7 @@ function runInteractive(): void {
         (usage) => {
           sessionInput += usage.inputTokens
           sessionOutput += usage.outputTokens
-          reported += usage.outputTokens
+          reported += usage.inputTokens + usage.outputTokens
           set({
             type: 'context.threshold',
             compactionPct: compactionLinePercent(autocompact, usage.contextWindow),
@@ -2080,6 +2142,7 @@ function runInteractive(): void {
         (value) => {
           interrupted.value = value
         },
+        showCompaction,
         autocompact,
         copy(),
         controller.signal,
@@ -2088,7 +2151,7 @@ function runInteractive(): void {
       set({ type: 'assistant.end', id: answerId })
       set({ type: 'thinking.end', id: thinkingId })
 
-      if (planModeActive) {
+      if (planModeActive && !/^\/goal(?:\s|$)/.test(text)) {
         const pc = workflowCopy(tuiConfig.language)
         const savedName = workflow.complete(lastAnswer, tuiConfig.language)
         if (savedName !== null) set({ type: 'system', text: pc.saved(savedName) })
@@ -2109,6 +2172,9 @@ function runInteractive(): void {
       // 用户中断不是失败；结束节点在 finally 统一补上
     } finally {
       clearInterval(ticker)
+      if (state.compaction?.phase === 'running') {
+        showCompaction({ phase: controller.signal.aborted ? 'interrupted' : 'failed' })
+      }
       if (askData !== null) closeAsk()
       active = null
       set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
@@ -2116,8 +2182,8 @@ function runInteractive(): void {
       if (state.setup === null && !failed) scheduleIdleRecap()
       if (tuiConfig.notify === 'on') process.stdout.write('\x07')
       const completedWork = worked.value
-      if (!failed && completedWork !== null) {
-        set({ type: 'worked', text: formatWorked(completedWork) })
+      if (!failed && completedWork !== null && !controller.signal.aborted && interrupted.value === null) {
+        set({ type: 'worked', text: formatWorked({ ...completedWork, tokens: reported || completedWork.tokens }) })
       } else if (!failed) {
         const interruptedWork =
           interrupted.value ??
@@ -2127,7 +2193,7 @@ function runInteractive(): void {
         if (interruptedWork !== null) {
           set({
             type: 'interrupted',
-            text: interruptSummary(interruptedWork.durationMs, interruptedWork.tokens),
+            text: interruptSummary(interruptedWork.durationMs, reported || interruptedWork.tokens),
           })
         }
       }
@@ -2138,6 +2204,7 @@ function runInteractive(): void {
   function setupView(): ViewSetup {
     return {
       phase: setupPhase,
+      ...(editingProvider ? { editingProvider: editingProvider.name } : {}),
       presets: setupPresets.map((preset) => ({ id: preset.id, label: preset.label })),
       presetIndex: setupPresetIndex,
       fields: setupFieldsMeta.map((field) => ({
@@ -2177,154 +2244,175 @@ function runInteractive(): void {
       setupPresets = [{ id: 'custom', label: copy().setup.custom, baseUrl: '', model: '' }]
     }
 
-    setupFieldsMeta = await setupFields(tuiConfig.language)
-    const stored = (await settings.call('all', {})) as Record<string, string>
-    setupValues = {}
-    for (const field of setupFieldsMeta) setupValues[field.key] = stored[field.key] ?? ''
     setupPresetIndex = 0
-    setupPreset = undefined
-    setupFieldIndex = 0
     setupPhase = 'provider'
     setupMessage = null
-    editor = createEditor()
-    set({ type: 'input', text: '' })
-    set({ type: 'cursor', cursor: 0 })
+    resetProviderEditor()
     publishSetup()
   }
 
-  function cancelSetup(): void {
-    retryText = null
+  function resetProviderEditor(): void {
+    editor = createEditor(editor.history)
+    set({ type: 'input', text: '' })
+    set({ type: 'cursor', cursor: 0 })
+  }
+
+  function exitProviderForm(): void {
+    discovery?.abort()
+    discovery = null
+    pendingProvider = null
+    editingProvider = null
+    setupValues = {}
+    resetProviderEditor()
     set({ type: 'setup', setup: null })
-    set({ type: 'system', text: copy().setup.skipped })
   }
 
   function backSetup(): void {
-    if (setupPhase === 'provider') {
-      cancelSetup()
-      return
-    }
-
-    if (setupPhase === 'failed') {
+    if (savingProvider) return
+    if (setupPhase === 'testing' || setupPhase === 'review') {
+      discovery?.abort()
+      discovery = null
+      pendingProvider = null
       setupPhase = 'credentials'
-      setupFieldIndex = Math.max(0, setupFieldsMeta.length - 1)
       setupMessage = null
-      loadSetupField()
       publishSetup()
+      loadSetupField()
       return
     }
-
-    if (setupPhase === 'credentials') {
-      if (setupFieldIndex > 0) {
-        setupFieldIndex -= 1
-        loadSetupField()
-        publishSetup()
-        return
-      }
+    if (setupPhase === 'credentials' && fromPresets) {
+      resetProviderEditor()
+      setupValues = {}
       setupPhase = 'provider'
       setupMessage = null
-      editor = createEditor()
-      set({ type: 'input', text: '' })
       publishSetup()
+      return
     }
+    retryText = null
+    retryImages = []
+    exitProviderForm()
   }
 
   function choosePreset(): void {
     const preset = setupPresets[setupPresetIndex]
-    setupPreset = preset
-    if (preset !== undefined && preset.id !== 'custom') {
-      for (const field of setupFieldsMeta) {
-        if (field.key === 'model.baseUrl') setupValues[field.key] = preset.baseUrl
-        if (field.key === 'model.model') setupValues[field.key] = preset.model
-      }
-    }
+    openProviderForm(preset && preset.id !== 'custom' ? preset.label : '', preset?.baseUrl ?? '', '', preset?.protocol, true)
+  }
 
+  function openProviderForm(name: string, url: string, key: string, protocol?: string, presets = false, original: ProviderGroup | null = null): void {
+    fromPresets = presets
+    editingProvider = original
+    const labels = copy().picker
+    setupFieldsMeta = [
+      { key: 'name', label: labels.providerName },
+      { key: 'url', label: labels.apiAddress },
+      { key: 'key', label: labels.apiKey, secret: true },
+    ]
+    originalEndpoint = url.replace(/\/+$/, '')
+    setupProtocol = normalizeModelProtocol(protocol) ?? DEFAULT_MODEL_PROTOCOL
+    setupValues = { name, url, key }
+    setupFieldIndex = name ? (url ? 2 : 1) : 0
     setupPhase = 'credentials'
-    setupFieldIndex = 0
     setupMessage = null
+    publishSetup()
     loadSetupField()
-    publishSetup()
   }
 
-  function advanceSetupField(value: string): void {
+  function focusProviderField(index: number): void {
+    setupFieldIndex = index
+    resetProviderEditor()
+    publishSetup()
+    loadSetupField()
+  }
+
+  function editProviderField(key: Key): void {
+    if (key.type === 'up' || key.type === 'down' || (key.type === 'ctrl' && key.key === 'i')) {
+      focusProviderField(moveSelect(setupFieldIndex, key.type === 'up' ? -1 : 1, setupFieldsMeta.length))
+      return
+    }
+    if (key.type === 'enter') {
+      void previewProvider()
+      return
+    }
     const field = setupFieldsMeta[setupFieldIndex]
-    if (field === undefined) return
-
-    const trimmed = value.trim()
-    if (trimmed.length === 0) {
-      setupMessage = copy().setup.fieldRequired(field.label)
-      publishSetup()
-      return
+    if (!field) return
+    if (key.type === 'text' && /\p{Cc}/u.test(key.text)) return
+    editor = key.type === 'ctrl' && key.key === 'u' ? createEditor() : applyKey(editor, key).editor
+    if (field.key === 'url' && originalEndpoint && editor.text.replace(/\/+$/, '') !== originalEndpoint) {
+      setupValues['key'] = ''
+      originalEndpoint = ''
     }
-
-    setupMessage = null
-    setupValues[field.key] = trimmed
-
-    if (setupFieldIndex < setupFieldsMeta.length - 1) {
-      setupFieldIndex += 1
-      loadSetupField()
-      publishSetup()
-      return
-    }
-
-    void startSetupTest()
+    setupValues[field.key] = editor.text
+    set({ type: 'input', text: editor.text })
+    set({ type: 'cursor', cursor: editor.cursor })
   }
 
-  async function startSetupTest(): Promise<void> {
+  async function previewProvider(): Promise<void> {
+    const baseUrl = (setupValues['url'] ?? '').trim().replace(/\/+$/, '')
+    const name = (setupValues['name'] ?? '').trim()
+    const apiKey = (setupValues['key'] ?? '').trim()
+    if (!name || !validEndpoint(baseUrl)) {
+      setupMessage = !name ? copy().setup.fieldRequired(copy().picker.providerName) : copy().picker.invalidAddress
+      focusProviderField(!name ? 0 : 1)
+      return
+    }
+    if (knownProviders().some(group => sameProvider(group, { name, baseUrl }) &&
+        (!editingProvider || !sameProvider(group, editingProvider)))) {
+      setupMessage = copy().picker.duplicateProvider
+      focusProviderField(0)
+      return
+    }
+    const controller = new AbortController()
+    discovery = controller
     setupPhase = 'testing'
-    setupMessage = copy().setup.waiting
+    setupMessage = null
+    resetProviderEditor()
     publishSetup()
-
     try {
-      await setup.call('submit', {
-        values: setupValues,
-        language: tuiConfig.language,
-      })
-      await testConnection(model, 15_000, tuiConfig.language)
-      const preset = setupPreset
-      const baseUrl = (setupValues['model.baseUrl'] ?? '').replace(/\/+$/, '')
-      const sameBase = modelProfiles.find((profile) => profile.baseUrl === baseUrl)
-      const protocol =
-        normalizeModelProtocol(preset?.protocol) ??
-        sameBase?.protocol ??
-        DEFAULT_MODEL_PROTOCOL
-      const provider =
-        preset !== undefined && preset.id !== 'custom' && preset.label.length > 0
-          ? preset.label
-          : sameBase?.provider ?? ''
-      const candidate = createModelProfile({
-        ...(provider.length === 0 ? {} : { provider }),
-        baseUrl,
-        apiKey: setupValues['model.apiKey'] ?? '',
-        model: setupValues['model.model'] ?? '',
-        protocol,
-        verified: true,
-      })
-      if (candidate !== null) {
-        await persistModelProfile(candidate)
-        await writeActiveModelSettings(candidate)
-        activeProfile = candidate
-      } else {
-        const stored = (await settings.call('all', {})) as Record<string, string>
-        activeProfile = activeModelProfile(stored, process.env, modelProfiles)
-        await settings.call('set', { key: 'model.verified', value: 'true' })
-      }
-      const stored = (await settings.call('all', {})) as Record<string, string>
-      prices = pricesFrom(process.env, stored)
-      modelName = process.env['XATION_MODEL'] ?? activeProfile.model
-      setupPreset = undefined
-      set({ type: 'setup', setup: null })
-      set({ type: 'status', status: { model: modelName } })
-
-      const retry = retryText
-      const images = retryImages
-      retryText = null
-      retryImages = []
-      if (retry !== null) void runTurn(retry, retry, images)
-    } catch (error) {
-      setupPhase = 'failed'
-      setupPresetIndex = 0
-      setupMessage = messageOf(error)
+      const found = await discoverModels(baseUrl, apiKey, controller.signal)
+      if (controller.signal.aborted) return
+      pendingProvider = { name, baseUrl, apiKey, protocol: setupProtocol, models: found }
+      setupPhase = 'review'
+      setupMessage = found.length ? copy().picker.preview(found.length) + '\n' + found.slice(0, 12).join(' · ') : copy().picker.emptyPreview
       publishSetup()
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        backSetup()
+        setError(messageOf(error))
+      }
+    } finally {
+      if (discovery === controller) discovery = null
+    }
+  }
+
+  async function confirmProvider(): Promise<void> {
+    const pending = pendingProvider
+    if (!pending || savingProvider) return
+    savingProvider = true
+    try {
+      const original = editingProvider
+      if (original) {
+        const revision = reviseProvider(providers, modelProfiles, activeProfile, original, pending)
+        if (!revision) throw new UserFacingError(copy().picker.duplicateProvider)
+        await persistRevision(settings, revision, activeProfile, AbortSignal.timeout(15_000))
+        providers = revision.providers
+        modelProfiles = revision.profiles
+        activeProfile = revision.active
+      } else {
+        await storeProvider(pending)
+      }
+      exitProviderForm()
+      if (original) {
+        renderer.notify(copy().picker.providerUpdated, 'status')
+      } else if (!modelName || retryText !== null) {
+        const group = knownProviders().find(item => sameProvider(item, pending))
+        openModels(group ?? null)
+      } else {
+        renderer.notify(copy().picker.providerSaved, 'status')
+      }
+    } catch (error) {
+      setupMessage = copy().picker.saveProviderFailed(messageOf(error))
+      publishSetup()
+    } finally {
+      savingProvider = false
     }
   }
 
@@ -2336,6 +2424,7 @@ function runInteractive(): void {
       { key: 'theme', label: c.theme, kind: 'choice', values: ['margin-dark', 'margin-light'] },
       { key: 'language', label: c.language, kind: 'choice', values: ['en', 'zh-CN'] },
       { key: 'notify', label: c.notify, kind: 'boolean' },
+      { key: 'copyOnSelect', label: c.copyOnSelect, kind: 'boolean' },
       { key: 'scrollOnSend', label: c.scrollOnSend, kind: 'boolean' },
       {
         key: 'panelHeight',
@@ -2392,16 +2481,15 @@ function runInteractive(): void {
 
   function settingsItemsForTab(): SettingItem[] {
     const all = settingItems()
+    const display = ['theme', 'language', 'notify', 'copyOnSelect', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar']
     if (settingsTab === 0) {
-      return all.filter((item) =>
-        ['theme', 'language', 'notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key),
-      )
+      return all.filter((item) => display.includes(item.key))
     }
     if (settingsTab === 1) return all.filter((item) => item.key.startsWith('recap.'))
     if (settingsTab === 2) return all.filter((item) => item.key.startsWith('approver.'))
     return all.filter(
       (item) =>
-        !['theme', 'language', 'notify', 'scrollOnSend', 'suggestionLimit', 'panelHeight', 'scrollbar'].includes(item.key) &&
+        !display.includes(item.key) &&
         !item.key.startsWith('recap.') &&
         !item.key.startsWith('approver.'),
     )
@@ -2420,6 +2508,7 @@ function runInteractive(): void {
   function settingValue(item: SettingItem): string {
     if (item.key === 'theme' || item.key === 'language') return tuiConfig[item.key]
     if (item.key === 'notify') return tuiConfig.notify
+    if (item.key === 'copyOnSelect') return tuiConfig.copyOnSelect
     if (item.key === 'scrollOnSend') return tuiConfig.scrollOnSend
     if (item.key === 'panelHeight') return String(tuiConfig.panelHeight)
     if (item.key === 'scrollbar') return tuiConfig.scrollbar
@@ -3122,6 +3211,12 @@ function runInteractive(): void {
   }
 
   function historyMessages(records: readonly SessionRecord[]): ViewMessage[] {
+    sessionInput = 0
+    sessionOutput = 0
+    for (const record of records) {
+      sessionInput += record.usage?.inputTokens ?? 0
+      sessionOutput += record.usage?.outputTokens ?? 0
+    }
     return buildHistoryMessages(records, tuiConfig.language, formatWorked)
   }
 
@@ -3281,7 +3376,6 @@ function runInteractive(): void {
         type: 'usage',
         ...sessionUsageFromRecords(data.records, contextWindow),
       })
-      set({ type: 'system', text: copy().sessions.resumed(data.id) })
       showStoredRecap(data.id)
     } catch (error) {
       setError(copy().sessions.resumeFailed(messageOf(error)))
@@ -3789,13 +3883,24 @@ function runInteractive(): void {
     if (query.length > 0 && !exists) {
       const template =
         modelScope !== null
-          ? modelScope.profiles[0]
+          ? modelScope.profiles[0] ?? {
+              provider: modelScope.name, baseUrl: modelScope.baseUrl, apiKey: modelScope.apiKey,
+              protocol: providers.find(item => modelScope && sameProvider(item, modelScope))?.protocol ?? DEFAULT_MODEL_PROTOCOL,
+              verified: false, model: query,
+            }
           : activeProfile.baseUrl.length > 0 && activeProfile.provider.length > 0
             ? activeProfile
             : undefined
       if (template !== undefined) choices.push({ kind: 'new', template, model: query })
     }
-    if (modelScope === null) choices.push({ kind: 'providers' })
+    if (modelScope === null) {
+      for (const group of knownProviders()) {
+        if (!query || group.name.toLowerCase().includes(query.toLowerCase())) choices.push({ kind: 'scope', group })
+      }
+      choices.push({ kind: 'providers' })
+    } else {
+      choices.push({ kind: 'refresh', group: modelScope })
+    }
     choices.push({ kind: 'connect' })
     return choices
   }
@@ -3805,8 +3910,8 @@ function runInteractive(): void {
       set({ type: 'system', text: copy().view.switchWhileBusy })
       return
     }
-    if (providerOpen && scope === null) return
     if (!providerOpen) pickerScroll = state.scroll
+    catalogMessage = ''
     modelScope = scope
     modelFilter = initialFilter
     modelChoices = scope === null ? knownModelProfiles() : [...scope.profiles]
@@ -3819,6 +3924,8 @@ function runInteractive(): void {
   }
 
   function closePicker(): void {
+    discovery?.abort()
+    discovery = null
     providerOpen = false
     choosingModel = false
     modelScope = null
@@ -3833,6 +3940,10 @@ function runInteractive(): void {
     const choices = modelPickerOptions()
     providerIndex = clampSelect(providerIndex, choices.length)
     const options = choices.map((choice) => {
+      if (choice.kind === 'scope') {
+        return { label: `${c.byProvider} · ${choice.group.name}`, description: choice.group.baseUrl }
+      }
+      if (choice.kind === 'refresh') return { label: c.refresh, description: choice.group.baseUrl }
       if (choice.kind === 'profile') {
         const description = [
           isActiveModelProfile(choice.profile) ? c.current : '',
@@ -3872,7 +3983,7 @@ function runInteractive(): void {
         search: modelFilter,
         searchActive: true,
         searchPlaceholder: c.modelPlaceholder,
-        lines: [...rows.map((row) => row.text), theme.faint(c.modelHint)],
+        lines: [...rows.map((row) => row.text), theme.faint(catalogMessage || c.modelHint)],
         selectCount: choices.length,
         pinned: 2,
         reserve: 1,
@@ -3943,7 +4054,7 @@ function runInteractive(): void {
     if (!providerOpen) pickerScroll = state.scroll
     choosingModel = false
     modelScope = null
-    const groups = groupModelProviders(knownModelProfiles())
+    const groups = knownProviders()
     let presets: Preset[] = []
     try {
       const loaded = (await setup.call('presets', {
@@ -3992,19 +4103,31 @@ function runInteractive(): void {
     set({ type: 'status', status: { model: modelName } })
     await refreshEffortLevels()
     set({ type: 'effort', effort })
-    set({ type: 'system', text: message })
+    renderer.notify(message, 'status')
+    const retry = retryText
+    if (retry !== null) {
+      retryText = null
+      const images = retryImages
+      retryImages = []
+      await runTurn(retry, retry, images)
+    }
   }
 
   async function switchToProfile(profile: ModelProfile): Promise<void> {
+    if (modelSwitch) return
     if (hasModelEnvOverride()) {
       setError(copy().view.modelPinned)
       return
     }
-    try {
-      await activateModelProfile(profile, copy())
-      await syncModelUi(copy().picker.providerSelected(profileLabel(profile)))
-    } catch (error) {
+    const change = saveAndActivateModelProfile(profile, copy()).then(() => true, (error: unknown) => {
       setError(copy().view.modelSwitchFailed(messageOf(error)))
+      return false
+    })
+    modelSwitch = change
+    try {
+      if (await change) await syncModelUi(copy().picker.providerSelected(profileLabel(profile)))
+    } finally {
+      modelSwitch = null
     }
   }
 
@@ -4025,12 +4148,7 @@ function runInteractive(): void {
       setError(copy().command.modelNotConfigured)
       return
     }
-    try {
-      await saveAndActivateModelProfile(next, copy())
-      await syncModelUi(copy().command.modelSet(profileLabel(next)))
-    } catch (error) {
-      setError(copy().view.modelSwitchFailed(messageOf(error)))
-    }
+    await switchToProfile(next)
   }
 
   async function changeModelProtocol(value: string): Promise<void> {
@@ -4091,118 +4209,71 @@ function runInteractive(): void {
       return
     }
 
-    if (activeProfile.baseUrl.length === 0 || activeProfile.provider.length === 0) {
-      setError(copy().command.modelNotConfigured)
-      return
-    }
-    await addModelWithTemplate(activeProfile, query)
+    const groups = knownProviders()
+    const named = findProviderGroup(groups, query)
+    if (named) return openModels(named)
+    const scoped = groups.find(group => query.toLowerCase().startsWith(`${group.name.toLowerCase()}/`))
+    if (scoped) return openModels(scoped, query.slice(scoped.name.length + 1))
+    openModels(!activeProfile.baseUrl && groups.length === 1 ? groups[0] : null, query)
   }
 
   async function connectFlow(initial?: {
     readonly provider?: string
     readonly baseUrl?: string
     readonly apiKey?: string
-    readonly model?: string
     readonly protocol?: string
   }): Promise<void> {
     if (active !== null) {
-      set({ type: 'system', text: copy().view.switchWhileBusy })
+      renderer.notify(copy().view.switchWhileBusy, 'status')
       return
     }
-    if (hasModelEnvOverride()) {
-      setError(copy().view.modelPinned)
-      return
-    }
-    const c = copy().picker
-    const baseUrl = await promptText(
-      c.apiAddress,
-      initial?.baseUrl ?? activeProfile.baseUrl,
-    )
-    if (baseUrl === null) return
-    const normalizedBase = baseUrl.trim().replace(/\/+$/, '')
-    if (normalizedBase.length === 0) {
-      setError(copy().view.fieldRequired(c.apiAddress))
-      return
-    }
+    openProviderForm(initial?.provider ?? '', initial?.baseUrl ?? '', initial?.apiKey ?? '', initial?.protocol)
+  }
 
-    const sameBase = modelProfiles.find((profile) => profile.baseUrl === normalizedBase)
-    const apiKey = await promptText(
-      c.apiKey,
-      initial?.apiKey ??
-        sameBase?.apiKey ??
-        (activeProfile.baseUrl === normalizedBase ? activeProfile.apiKey : ''),
-      true,
-    )
-    if (apiKey === null) return
+  function editProvider(group: ProviderGroup): void {
+    if (active !== null) return renderer.notify(copy().view.switchWhileBusy, 'status')
+    if (hasModelEnvOverride()) return setError(copy().view.modelPinned)
+    const protocol = providers.find(item => sameProvider(item, group))?.protocol ?? group.profiles[0]?.protocol
+    openProviderForm(group.name, group.baseUrl, group.apiKey, protocol, false, group)
+  }
 
-    const modelValue = await promptText(
-      c.modelName,
-      initial?.model ??
-        sameBase?.model ??
-        (activeProfile.baseUrl === normalizedBase ? activeProfile.model : ''),
-    )
-    if (modelValue === null) return
-    if (modelValue.trim().length === 0) {
-      setError(copy().view.fieldRequired(c.modelName))
-      return
-    }
-
-    const provider =
-      initial?.provider?.trim() ||
-      sameBase?.provider ||
-      (activeProfile.baseUrl === normalizedBase ? activeProfile.provider : '')
-    const protocol =
-      normalizeModelProtocol(initial?.protocol) ??
-      sameBase?.protocol ??
-      activeProfile.protocol
-    const candidate = createModelProfile({
-      ...(provider.length === 0 ? {} : { provider }),
-      baseUrl: normalizedBase,
-      apiKey: apiKey.trim(),
-      model: modelValue.trim(),
-      protocol,
-      verified: false,
-    })
-    if (candidate === null) {
-      setError(copy().command.modelNotConfigured)
-      return
-    }
-
-    const previous = activeProfile
+  async function refreshCatalog(group: ProviderGroup): Promise<void> {
+    if (discovery) return
+    const controller = new AbortController()
+    discovery = controller
+    catalogMessage = copy().setup.waiting
+    modelModal()
     try {
-      await writeActiveModelSettings(candidate)
-      await testConnection(model, 15_000, tuiConfig.language)
-      const verified = { ...candidate, verified: true }
-      await persistModelProfile(verified)
-      await writeActiveModelSettings(verified)
-      activeProfile = verified
-      modelName = verified.model
-      prices = pricesFrom(
-        process.env,
-        (await settings.call('all', {})) as Record<string, string>,
-      )
-      await syncModelUi(c.connected)
+      const models = await discoverModels(group.baseUrl, group.apiKey, controller.signal)
+      if (controller.signal.aborted) return
+      if (models.length > 0) {
+        const protocol = providers.find(item => sameProvider(item, group))?.protocol ?? group.profiles[0]?.protocol ?? DEFAULT_MODEL_PROTOCOL
+        await storeProvider({ name: group.name, baseUrl: group.baseUrl, apiKey: group.apiKey, protocol, models })
+        if (controller.signal.aborted) return
+        modelScope = knownProviders().find(item => sameProvider(item, group)) ?? group
+        modelChoices = [...modelScope.profiles]
+        modelFilter = ''
+        providerIndex = 0
+      }
+      catalogMessage = models.length ? copy().picker.refreshOk(models.length) : copy().picker.refreshFailed
     } catch (error) {
-      const failures = await restoreActiveModelSettings(previous)
-      activeProfile = previous
-      modelName = previous.model
-      set({ type: 'status', status: { model: modelName } })
-      const detail =
-        failures.length === 0
-          ? messageOf(error)
-          : copy().picker.connectionRollbackFailed(
-              messageOf(error),
-              failures.join(copy().common.clause),
-            )
-      setError(c.connectionFailed(detail))
+      if (!controller.signal.aborted) catalogMessage = copy().picker.saveProviderFailed(messageOf(error))
+    } finally {
+      if (discovery === controller) {
+        discovery = null
+        modelModal()
+      }
     }
   }
 
   function chooseProvider(index: number): void {
+    if (discovery) return
     if (choosingModel) {
       const choices = modelPickerOptions()
       const choice = choices[clampSelect(index, choices.length)]
       if (choice === undefined) return
+      if (choice.kind === 'scope') return openModels(choice.group)
+      if (choice.kind === 'refresh') return void refreshCatalog(choice.group)
       if (choice.kind === 'profile') {
         closePicker()
         void switchToProfile(choice.profile)
@@ -4229,19 +4300,8 @@ function runInteractive(): void {
     const choice = providerChoices[clampSelect(index, providerChoices.length)]
     if (choice === undefined) return
     if (choice.kind === 'group') {
-      if (choice.group.profiles.length === 1) {
-        const only = choice.group.profiles[0]
-        closePicker()
-        if (only !== undefined) void switchToProfile(only)
-        return
-      }
-      modelScope = choice.group
-      modelChoices = [...choice.group.profiles]
-      modelFilter = ''
-      const currentIndex = modelChoices.findIndex(isActiveModelProfile)
-      providerIndex = Math.max(0, currentIndex)
-      choosingModel = true
-      modelModal()
+      closePicker()
+      editProvider(choice.group)
       return
     }
     closePicker()
@@ -4250,7 +4310,6 @@ function runInteractive(): void {
       void connectFlow({
         provider: preset.label,
         baseUrl: preset.baseUrl,
-        model: preset.model,
         ...(preset.protocol === undefined ? {} : { protocol: preset.protocol }),
       })
       return
@@ -4260,10 +4319,20 @@ function runInteractive(): void {
 
   function handleProviderKey(key: Key, forceCancel = false): void {
     if (cancels(key, forceCancel)) {
+      if (choosingModel && modelScope !== null) {
+        discovery?.abort()
+        discovery = null
+        openModels()
+        return
+      }
+      retryText = null
+      retryImages = []
       closePicker()
       return
     }
+    if (discovery) return
     if (choosingModel && (key.type === 'text' || key.type === 'backspace')) {
+      catalogMessage = ''
       modelFilter = key.type === 'text' ? modelFilter + key.text : modelFilter.slice(0, -1)
       providerIndex = 0
       providerModal()
@@ -4302,6 +4371,8 @@ function runInteractive(): void {
     if (item.kind === 'boolean') {
       if (item.key === 'notify') {
         saveSetting({ notify: tuiConfig.notify === 'on' ? 'off' : 'on' })
+      } else if (item.key === 'copyOnSelect') {
+        saveSetting({ copyOnSelect: tuiConfig.copyOnSelect === 'on' ? 'off' : 'on' })
       } else if (item.key === 'scrollOnSend') {
         saveSetting({ scrollOnSend: tuiConfig.scrollOnSend === 'on' ? 'off' : 'on' })
       } else {
@@ -4558,10 +4629,7 @@ function runInteractive(): void {
       effort = value
       set({ type: 'effort', effort })
       if (announce) {
-        set({
-          type: 'system',
-          text: value === null ? copy().view.effortOff : copy().view.effortSet(value),
-        })
+        renderer.notify(value === null ? copy().view.effortOff : copy().view.effortSet(value), 'status')
       }
     } catch (error) {
       setError(copy().autocompact.saveFailed(messageOf(error)))
@@ -4978,7 +5046,7 @@ function runInteractive(): void {
         status: 'done',
         updatedAt: Date.now(),
       })
-      set({ type: 'system', text: pc.done(name) })
+      renderer.notify(pc.done(name), 'tree')
       return
     }
 
@@ -4991,7 +5059,7 @@ function runInteractive(): void {
         setError(pc.noPlan(request.value))
         return
       }
-      set({ type: 'system', text: pc.deleted(request.value) })
+      renderer.notify(pc.deleted(request.value), 'tree')
       return
     }
   }
@@ -5008,7 +5076,7 @@ function runInteractive(): void {
         process.env['XATION_WORKSPACE'] ?? process.cwd(),
         language,
       )
-      set({ type: 'system', text: attachedNotice(language, loaded) })
+      renderer.notify(attachedNotice(language, loaded), 'input')
     } catch (error) {
       setError(messageOf(error))
     }
@@ -5017,13 +5085,13 @@ function runInteractive(): void {
   function handleDetach(rest: string): void {
     const language = tuiConfig.language
     if (attachments.count === 0) {
-      set({ type: 'system', text: noAttachmentsNotice(language) })
+      renderer.notify(noAttachmentsNotice(language), 'input')
       return
     }
     const arg = rest.trim()
     if (arg.length === 0 || arg.toLowerCase() === 'all') {
       const removed = attachments.clear()
-      set({ type: 'system', text: detachedAllNotice(language, removed.length) })
+      renderer.notify(detachedAllNotice(language, removed.length), 'input')
       return
     }
     const index = Number(arg)
@@ -5032,10 +5100,7 @@ function runInteractive(): void {
       setError(invalidAttachmentIndexNotice(language, arg))
       return
     }
-    set({
-      type: 'system',
-      text: detachedOneNotice(language, removed.image.name ?? removed.image.mimeType),
-    })
+    renderer.notify(detachedOneNotice(language, removed.image.name ?? removed.image.mimeType), 'input')
   }
 
   async function sendTurnWithImages(text: string): Promise<void> {
@@ -5045,11 +5110,14 @@ function runInteractive(): void {
   }
 
   async function submit(text: string): Promise<void> {
-    cancelIdleRecap()
-    if (state.setup !== null && state.setup.phase === 'credentials') {
-      advanceSetupField(text)
+    if (modelSwitch && !(await modelSwitch)) {
+      editor = { ...editor, text, cursor: text.length }
+      set({ type: 'input', text })
+      set({ type: 'cursor', cursor: text.length })
       return
     }
+    cancelIdleRecap()
+
 
     if (text === '/attach' || text.startsWith('/attach ')) {
       handleAttach(text.slice('/attach'.length).trim())
@@ -5160,7 +5228,8 @@ function runInteractive(): void {
         return
       }
       const result = await switchWorkspace(target, tuiConfig.language)
-      set({ type: 'system', text: result.message })
+      if (result.ok) renderer.notify(result.message, 'status')
+      else setError(result.message)
       if (result.ok && result.workspace !== undefined) {
         set({ type: 'cwd', text: result.workspace })
       }
@@ -5193,29 +5262,39 @@ function runInteractive(): void {
         set({ type: 'system', text: copy().view.busyCompact })
         return
       }
-      const result = (await loop.call('compact', {})) as {
-        dropped: number
-        messages: number
-        summarized: boolean
+      const controller = new AbortController()
+      active = controller
+      const { signal } = controller
+      try {
+        set({ type: 'scroll', scroll: 0 })
+        showCompaction({ phase: 'running' })
+        const result = (await loop.call('compact', {}, { signal, timeoutMs: 25_000 })) as {
+          dropped: number
+          messages: number
+          summarized: boolean
+        }
+        signal.throwIfAborted()
+        if (result.dropped === 0) {
+          showCompaction({ phase: 'done', text: copy().command.compactNothing })
+          return
+        }
+        const records = (await loop.call('history', {}, { signal, timeoutMs: 5000 })) as SessionRecord[]
+        signal.throwIfAborted()
+        set({ type: 'history', messages: buildHistoryMessages(records, tuiConfig.language, formatWorked) })
+        set({ type: 'usage', inputTokens: 0, outputTokens: 0, contextWindow: 0, sessionTokens: state.sessionTokens })
+        showCompaction({
+          phase: result.summarized ? 'done' : 'failed',
+          text: result.summarized
+            ? copy().command.compactSummarized(result.dropped, result.messages)
+            : copy().command.compactDropped(result.dropped, result.messages),
+        })
+      } catch (error) {
+        if (signal.aborted) showCompaction({ phase: 'interrupted' })
+        else showCompaction({ phase: 'failed', text: copy().view.failed(messageOf(error)) })
+      } finally {
+        active = null
+        scheduleIdleRecap()
       }
-      const records = (await loop.call('history', {})) as SessionRecord[]
-      set({ type: 'history', messages: historyMessages(records) })
-      set({
-        type: 'usage',
-        inputTokens: 0,
-        outputTokens: 0,
-        contextWindow: 0,
-        sessionTokens: 0,
-      })
-      set({
-        type: 'system',
-        text:
-          result.dropped === 0
-            ? copy().command.compactNothing
-            : result.summarized
-              ? copy().command.compactSummarized(result.dropped, result.messages)
-              : copy().command.compactDropped(result.dropped, result.messages),
-      })
       return
     }
 
@@ -5270,13 +5349,11 @@ function runInteractive(): void {
       }
 
       const group = findProviderGroup(
-        groupModelProviders(knownModelProfiles()),
+        knownProviders(),
         arg,
       )
       if (group !== null) {
-        const only = group.profiles.length === 1 ? group.profiles[0] : undefined
-        if (only !== undefined) await switchToProfile(only)
-        else openModels(group)
+        editProvider(group)
         return
       }
 
@@ -5294,7 +5371,6 @@ function runInteractive(): void {
         await connectFlow({
           provider: preset.label,
           baseUrl: preset.baseUrl,
-          model: preset.model,
           ...(preset.protocol === undefined ? {} : { protocol: preset.protocol }),
         })
       } catch (error) {
@@ -5334,13 +5410,13 @@ function runInteractive(): void {
       return
     }
 
-    if (text === '/model') {
+    if (text === '/model' || text === '/models') {
       openModels()
       return
     }
 
-    if (text.startsWith('/model ')) {
-      const arg = text.slice('/model'.length).trim()
+    if (text.startsWith('/model ') || text.startsWith('/models ')) {
+      const arg = text.slice(text.indexOf(' ')).trim()
       if (arg === 'protocol') {
         set({
           type: 'system',
@@ -5410,10 +5486,16 @@ function runInteractive(): void {
       try {
         const output = await executeCommand(text, askApproval, confirmDanger, copy())
         if (output === null) {
+          if (active !== null) {
+            set({ type: 'system', text: copy().view.busy })
+            return
+          }
           await sendTurnWithImages(text)
           return
         }
-        if (output.length > 0) set({ type: 'system', text: output })
+        if (text === '/copy' && output === copy().command.copied(lastAnswer.trim().length)) {
+          renderer.notify(output, 'tree')
+        } else if (output.length > 0) set({ type: 'system', text: output })
         set({ type: 'status', status: { mode } })
       } catch (error) {
         setError(copy().view.failed(messageOf(error)))
@@ -5517,11 +5599,7 @@ function runInteractive(): void {
       choosePreset()
       return
     }
-    if (setup.phase === 'failed') {
-      setupPresetIndex = hit.index
-      if (hit.index === 0) void startSetupTest()
-      else backSetup()
-    }
+    if (setup.phase === 'credentials') focusProviderField(hit.index)
   }
 
   function syncAsk(): void {
@@ -5918,7 +5996,54 @@ function runInteractive(): void {
     renderer.hover(x, y)
   }
 
+  function copySelection(): void {
+    const text = renderer.selectedText()
+    if (!text) return
+    try {
+      copyText(text, copy())
+      renderer.selectionCopied()
+    } catch (error) {
+      setError(messageOf(error))
+    }
+  }
+
+  function clickMessage(column: number, row: number): boolean {
+    const target = renderer.hit(column, row)
+    if (target === 'bottom') {
+      set({ type: 'scroll', scroll: 0 })
+      return true
+    }
+    if (target !== null) {
+      if (active !== null) renderer.notify(copy().view.switchWhileBusy, 'status')
+      else if (target === 'model') openModels()
+      else void selectStatusValue(target)
+      return true
+    }
+    const link = renderer.hitLink(column, row)
+    if (link !== null) {
+      openExternal(link)
+      return true
+    }
+    if (state.modal !== null || state.setup !== null || state.transcript) return false
+    const card = renderer.hitCard(column, row)
+    if (card === null) return false
+    if (state.focusCard >= 0) set({ type: 'focus.card', index: -1 })
+    set({ type: 'card.toggle', id: card })
+    renderer.hover(column, row)
+    return true
+  }
+
   function handleKey(key: Key, forceCancel = false): void {
+    if (key.type !== 'wheel') wheel.flush()
+    if (key.type === 'ctrl-c' && renderer.selectedText()) {
+      copySelection()
+      return
+    }
+    if (key.type !== 'drag' && key.type !== 'release' && key.type !== 'move') {
+      const dismiss = key.type === 'escape' && renderer.selectedText() !== ''
+      renderer.clearSelection()
+      if (dismiss) return
+    }
     const binding = forceCancel
       ? ({ type: 'action', action: 'cancel' } as const)
       : resolveKeybinding(tuiConfig.bindings, key)
@@ -5940,7 +6065,10 @@ function runInteractive(): void {
     }
 
     if (key.type === 'drag') {
-      if (scrollbarDrag === null) return
+      if (scrollbarDrag === null) {
+        renderer.dragSelection(key.x, key.y)
+        return
+      }
       const scroll = renderer.dragScrollbar(scrollbarDrag.target, key.y, scrollbarDrag.grabOffset)
       if (scroll !== null) scrollTo(scroll)
       return
@@ -5950,6 +6078,10 @@ function runInteractive(): void {
       if (scrollbarDrag !== null) {
         scrollbarDrag = null
         hoverPointer(key.x, key.y)
+      } else {
+        const result = renderer.endSelection(key.x, key.y)
+        if (result === 'click') clickMessage(key.x, key.y)
+        if (result === 'selected' && tuiConfig.copyOnSelect === 'on') copySelection()
       }
       return
     }
@@ -6047,31 +6179,8 @@ function runInteractive(): void {
         handleListClick(listHit)
         return
       }
-      const link = renderer.hitLink(key.x, key.y)
-      if (link !== null) {
-        openExternal(link)
-        return
-      }
-      if (state.modal !== null || state.setup !== null || state.transcript) return
-      const card = renderer.hitCard(key.x, key.y)
-      if (card !== null) {
-        // 鼠标只使用悬停态；点击不改键盘焦点，避免收起后残留选中高亮。
-        if (state.focusCard >= 0) set({ type: 'focus.card', index: -1 })
-        set({ type: 'card.toggle', id: card })
-        renderer.hover(key.x, key.y)
-        return
-      }
-      const target = renderer.hit(key.x, key.y)
-      if (target === 'bottom') {
-        set({ type: 'scroll', scroll: 0 })
-        return
-      }
-      if (active !== null && (target === 'mode' || target === 'effort' || target === 'model')) {
-        set({ type: 'system', text: copy().view.switchWhileBusy })
-        return
-      }
-      if (target === 'mode' || target === 'effort') void selectStatusValue(target)
-      if (target === 'model') openModels()
+      if (renderer.beginSelection(key.x, key.y)) return
+      clickMessage(key.x, key.y)
       return
     }
 
@@ -6143,19 +6252,8 @@ function runInteractive(): void {
     }
 
     if (key.type === 'wheel') {
-      if (state.transcript) {
-        const step = 3
-        const next =
-          key.direction === 'up' ? state.transcriptScroll + step : Math.max(0, state.transcriptScroll - step)
-        set({ type: 'transcript.scroll', scroll: next })
-        return
-      }
-      if (state.mode === 'fullscreen' && state.modal === null && state.setup === null) {
-        const step = 3
-        set({
-          type: 'scroll',
-          scroll: key.direction === 'up' ? state.scroll + step : Math.max(0, state.scroll - step),
-        })
+      if (state.transcript || (state.mode === 'fullscreen' && !state.modal && !state.setup)) {
+        wheel.move(key.direction, state.transcript ? state.transcriptScroll : state.scroll, renderer.scrollLimit())
       }
       return
     }
@@ -6214,36 +6312,9 @@ function runInteractive(): void {
         return
       }
 
-      if (state.setup.phase === 'failed') {
-        if (key.type === 'up' || key.type === 'down') {
-          setupPresetIndex = moveSelect(
-            setupPresetIndex,
-            key.type === 'up' ? -1 : 1,
-            2,
-          )
-          publishSetup()
-        }
-        if (key.type === 'enter') {
-          if (setupPresetIndex === 0) void startSetupTest()
-          else backSetup()
-        }
-        return
-      }
-
-      if (state.setup.phase === 'testing') return
-      if (action === 'cycle-mode') return
-      if (
-        state.setup.phase === 'credentials' &&
-        key.type === 'enter' &&
-        editor.text.trim().length === 0
-      ) {
-        const field = setupFieldsMeta[setupFieldIndex]
-        setupMessage = copy().view.fieldRequired(
-          field?.label ?? copy().common.thisItem,
-        )
-        publishSetup()
-        return
-      }
+      if (state.setup.phase === 'review' && key.type === 'enter') void confirmProvider()
+      if (state.setup.phase === 'credentials') editProviderField(key)
+      return
     }
 
     if (modalClose) {
@@ -6393,7 +6464,10 @@ function runInteractive(): void {
   }
 
   void maybeAskInitialStorage()
-  process.stdout.on('resize', () => renderer.render(state))
+  process.stdout.on('resize', () => {
+    wheel.close()
+    renderer.render(state)
+  })
   process.stdin.setRawMode(true)
   process.stdin.resume()
 
@@ -6436,7 +6510,10 @@ function runInteractive(): void {
 
   async function continueStartup(): Promise<void> {
     try {
-      if ((await setup.call('needsSetup', {})) === true) await beginSetup()
+      if (!hasModelEnvOverride() && (await setup.call('needsSetup', {})) === true) {
+        if (!modelName && knownProviders().length) openModels()
+        else if (!modelName || !activeProfile.baseUrl) await beginSetup()
+      }
     } catch {
       // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
     }
@@ -6568,11 +6645,17 @@ async function runPipe(): Promise<void> {
           output?: string
           id?: string
         }
+        if (chunk.type === 'ask' && chunk.id !== undefined) {
+          await loop.call('answer', { id: chunk.id, value: copy.ask.pipelineCannotAsk })
+          continue
+        }
         if (chunk.type === 'approval' && chunk.id !== undefined) {
           await loop.call('answer', { id: chunk.id, value: 'deny' })
           continue
         }
-        if (chunk.type === 'text') view.event({ type: 'text', text: chunk.text ?? '' })
+        if (chunk.type === 'text' || (chunk.type === 'compaction' && chunk.text)) {
+          view.event({ type: 'text', text: chunk.text ?? '' })
+        }
         if (chunk.type === 'tool') {
           view.event({ type: 'tool', name: chunk.name ?? '', output: chunk.output ?? '' })
         }
@@ -6628,6 +6711,7 @@ async function runPipe(): Promise<void> {
           },
           () => {},
           () => {},
+          (event) => { if (event.text) process.stdout.write(event.text) },
           null,
           copy,
           undefined,

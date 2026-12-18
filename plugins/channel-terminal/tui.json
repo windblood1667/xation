@@ -10,6 +10,7 @@
   "panelHeight": 8,
   "scrollbar": "overflow",
   "notify": "off",
+  "copyOnSelect": "off",
   "scrollOnSend": "on",
   "themeFile": "",
   "bindings": {}

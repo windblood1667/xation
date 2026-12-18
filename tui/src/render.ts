@@ -8,7 +8,8 @@ import { commandSuggestions, isKnownCommand } from './commands.ts'
 import { copyFor } from './copy.ts'
 import { animateScan } from './animation.ts'
 import { clampSelect, selectRows } from './select.ts'
-import { padToWidth, stripAnsi, textWidth, truncate, wrap } from './wrap.ts'
+import { TextSelection } from './text-selection.ts'
+import { padToWidth, stripAnsi, textWidth, truncate, wrap, wrapCells } from './wrap.ts'
 
 export interface Terminal {
   write(text: string): void
@@ -41,6 +42,13 @@ export interface Renderer {
   update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
   hover(x: number, y: number): void
   clearHover(): void
+  beginSelection(column: number, row: number): boolean
+  dragSelection(column: number, row: number): void
+  endSelection(column: number, row: number): 'click' | 'selected' | 'none'
+  selectedText(): string
+  selectionCopied(): void
+  notify(text: string, area: 'tree' | 'input' | 'status'): void
+  clearSelection(): void
   hit(x: number, y: number): 'mode' | 'model' | 'effort' | 'bottom' | null
   hitLink(x: number, y: number): string | null
   hitCard(x: number, y: number): string | null
@@ -51,6 +59,7 @@ export interface Renderer {
   hitAction(x: number, y: number): boolean
   hitScrollbar(x: number, y: number): ScrollbarHit | null
   dragScrollbar(target: ScrollbarTarget, y: number, grabOffset: number): number | null
+  scrollLimit(): number
   close(): void
 }
 
@@ -204,6 +213,29 @@ export function createRenderer(
   const printed = new Map<string, number>()
   const ended = new Set<string>()
   let previousFrame: string[] = []
+  let maxWheelScroll = 0
+  let transcriptCache: { messages: readonly ViewMessage[]; width: number; body: string[]; insets: number[] } | null = null
+  let timeline: {
+    messages: readonly ViewMessage[]
+    width: number
+    editorial: boolean
+    focus: number
+    hover: string | null
+    expand: boolean
+    expanded: readonly string[]
+    body: string[]
+    insets: number[]
+    spans: Array<{ id: string; start: number; end: number }>
+    ends: Array<{ lines: number; spans: number; treeOpen: boolean }>
+  } | null = null
+  let baseFrame: string[] = []
+  let selection: TextSelection | null = null
+  let selectionInsets: number[] = []
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null
+  let notice: { text: string; area: 'tree' | 'input' | 'status' | number } | null = null
+  let inputRow = 0
+  let inputInset = 0
+  let inputText = ''
   let frameWidth = 0
   let frameHeight = 0
   let promptVisible = false
@@ -369,6 +401,23 @@ export function createRenderer(
     )
   }
 
+  function compactionLine(state: ViewState, width: number): string {
+    const status = state.compaction
+    if (status === null) return ''
+    const labels = copyFor(layout.language).timeline
+    const message = status.text?.trim().replace(/[\r\n]+/g, ' ')
+    const room = Math.max(1, width - 2)
+    switch (status.phase) {
+      case 'running': {
+        const frame = ['◌', '◔', '◑', '◕'][state.animationFrame % 4] ?? '◌'
+        return theme.accent(`${frame} ${truncate(labels.compacting, room)}`)
+      }
+      case 'done': return theme.green(`✓ ${truncate(message || labels.compacted, room)}`)
+      case 'failed': return theme.yellow(`⚠ ${truncate(message || labels.compactionFailed, room)}`)
+      case 'interrupted': return theme.muted(`■ ${truncate(message || labels.compactionInterrupted, room)}`)
+    }
+  }
+
   function renderInline(state: ViewState): void {
     clearPrompt()
     // 行内模式下，询问框自己持有光标；主输入行不再保留硬件光标。
@@ -396,6 +445,14 @@ export function createRenderer(
         ended.add(message.id)
         atLineStart = true
       }
+    }
+
+    if (state.compaction && !state.modal && !state.ask) {
+      if (!atLineStart) terminal.write('\n')
+      terminal.write(compactionLine(state, terminal.columns - 1))
+      promptVisible = true
+      atLineStart = false
+      return
     }
 
     const modalKey = state.modal === null ? '' : JSON.stringify(state.modal)
@@ -460,6 +517,7 @@ export function createRenderer(
     if (text.length > room) start = Math.max(0, cursor - room + 1)
 
     const windowText = text.slice(start, start + room)
+    inputText = windowText
     const localCursor = clamp(cursor - start, 0, windowText.length)
     const before = windowText.slice(0, localCursor)
     const at = windowText.slice(localCursor, localCursor + 1) || ' '
@@ -656,7 +714,7 @@ export function createRenderer(
     if (layout.language === 'en') {
       const hint = state.ask
         ? copy.shortcuts.ask
-        : state.busy
+        : state.busy || state.compaction?.phase === 'running'
           ? copy.shortcuts.busy
           : state.input.startsWith('/')
             ? copy.shortcuts.command
@@ -674,7 +732,7 @@ export function createRenderer(
       commandList.length > 0
         ? `${clampSelect(state.completionIndex, commandList.length) + 1}/${commandList.length} · `
         : ''
-    const left = state.busy
+    const left = state.busy || state.compaction?.phase === 'running'
       ? copy.shortcuts.busy
       : state.input.startsWith('/')
         ? `${position}${copy.shortcuts.command}`
@@ -690,7 +748,8 @@ export function createRenderer(
     if (setup === null) return []
     const copy = copyFor(layout.language)
 
-    const lines: string[] = ['', `  ${theme.bold('xation')}`, `  ${theme.accent(copy.setup.title)}`, '']
+    const title = setup.editingProvider ? `${copy.setup.editProvider} · ${setup.editingProvider}` : copy.setup.title
+    const lines: string[] = ['', `  ${theme.bold('xation')}`, `  ${theme.accent(title)}`, '']
     const rowWidth = Math.max(1, width - 2)
     let hint = ''
 
@@ -740,9 +799,10 @@ export function createRenderer(
         ...setup.fields.map((field) => textWidth(field.label)),
       )
       setup.fields.forEach((field, index) => {
+        listHits.push({ area: 'setup', index, row: lines.length + 1 })
         const current = index === setup.fieldIndex
         const raw = current ? state.input : field.value
-        const shown = field.secret ? raw.replace(/./g, '*') : raw
+        const shown = field.secret ? '*'.repeat(raw.length) : raw
         const label = padToWidth(field.label, labelWidth)
 
         if (!current) {
@@ -758,6 +818,19 @@ export function createRenderer(
       })
       if (setup.message !== null) lines.push('', `  ${theme.faint(setup.message)}`)
       hint = copy.setup.continueBack
+    }
+
+    if (setup.phase === 'review') {
+      lines.push(`  ${theme.bold(copy.setup.credentials)}`, '')
+      for (const field of setup.fields) {
+        if (!field.secret) lines.push(`  ${field.label}  ${field.value}`)
+      }
+      lines.push('')
+      for (const line of wrap(setup.message ?? '', Math.max(1, width - 4))) {
+        if (lines.length >= height - 2) break
+        lines.push(`  ${theme.accent(line)}`)
+      }
+      hint = setup.editingProvider ? copy.setup.confirmEdit : copy.setup.confirmProvider
     }
 
     if (setup.phase === 'testing') {
@@ -803,9 +876,11 @@ export function createRenderer(
       `  ${theme.bold('xation')}  ${theme.accent(copy.transcript.title)}  ${theme.faint(copy.transcript.count(state.messages.length))}`,
       '',
     ]
-    const body: string[] = []
-
-    state.messages.forEach((message, index) => {
+    const cached = transcriptCache?.messages === state.messages && transcriptCache.width === width
+      ? transcriptCache : null
+    const body = cached?.body ?? []
+    const insets = cached?.insets ?? []
+    if (!cached) state.messages.forEach((message, index) => {
       if (index > 0) body.push('')
       const prefix = rolePrefix(message, theme)
       const paint =
@@ -813,17 +888,21 @@ export function createRenderer(
           ? (line: string) =>
               line.includes('\x1b') ? line : paintMetricText(line, theme, theme.faint)
           : (line: string) => line
-      const wrapped = wrap(message.text, Math.max(1, width - PREFIX_WIDTH))
+      const wrapped = wrap(message.text, Math.max(2, width - textWidth(stripAnsi(prefix))))
       wrapped.forEach((line, lineIndex) => {
+        insets[body.length] = lineIndex === 0 ? textWidth(stripAnsi(prefix)) : 2
         body.push(lineIndex === 0 ? `${prefix}${paint(line)}` : `  ${paint(line)}`)
       })
     })
 
+    transcriptCache = { messages: state.messages, width, body, insets }
     const bodyHeight = Math.max(1, height - 3)
     const maxScroll = Math.max(0, body.length - bodyHeight)
+    maxWheelScroll = maxScroll
     const offset = Math.min(state.transcriptScroll, maxScroll)
     const end = body.length - offset
     const visible = body.slice(Math.max(0, end - bodyHeight), end)
+    selectionInsets = Array.from({ length: bodyHeight }, (_, index) => insets[end - bodyHeight + index] ?? 0)
     while (visible.length < bodyHeight) visible.unshift('')
     lines.push(...visible)
     lines.push(
@@ -851,6 +930,7 @@ export function createRenderer(
     tabHits = []
     searchRow = 0
     actionRow = 0
+    inputRow = 0
     scrollbarSpans = []
     bottomRow = 0
     statusHits = { row: 0, mode: { start: 0, end: 0 }, model: null, effort: null }
@@ -1022,9 +1102,30 @@ export function createRenderer(
         visibleSuggestions -
         bodyGap,
     )
-    let body: string[] = []
-    const spans: Array<{ readonly id: string; readonly start: number; readonly end: number }> = []
-    let treeOpen = false
+    const empty = state.messages.every(item => item.role === 'system')
+    const cardHover = hoverKey?.startsWith('card:') ? hoverKey : null
+    const cached = !empty && timeline && timeline.width === width && timeline.editorial === editorial &&
+      timeline.focus === state.focusCard && timeline.hover === cardHover &&
+      timeline.expand === state.expandTools && timeline.expanded === state.expandedCards ? timeline : null
+    let unchanged = 0
+    if (cached) {
+      if (cached.messages === state.messages) unchanged = state.messages.length
+      else while (unchanged < state.messages.length && cached.messages[unchanged] === state.messages[unchanged]) unchanged++
+    }
+    const ends = cached?.ends ?? []
+    ends.length = unchanged
+    const last = ends.at(-1)
+    let body = cached?.body ?? []
+    const insets = cached?.insets ?? []
+    const spans = cached?.spans ?? []
+    body.length = last?.lines ?? 0
+    insets.length = body.length
+    spans.length = last?.spans ?? 0
+    function appendBody(line: string, inset: number): void {
+      insets[body.length] = inset
+      body.push(line)
+    }
+    let treeOpen = last?.treeOpen ?? false
     const agentOpener = (margin: number): string =>
       editorial
         ? space +
@@ -1033,7 +1134,6 @@ export function createRenderer(
         : theme.accent(padToWidth(copy.timeline.agent, margin)) +
           theme.accent('◆ ')
 
-    const empty = state.messages.every(item => item.role === 'system')
     if (editorial && layout.banner && empty && !modal) {
       const entry = (label: string, value: string): string => space + theme.accent(padToWidth(label, 11)) + truncate(value, Math.max(1, measure - 11))
       body.push('', entry(copy.empty.project, state.cwd || '.'),
@@ -1046,7 +1146,7 @@ export function createRenderer(
     if (!editorial && state.messages.length === 0 && layout.banner) {
       body = welcome(state, width)
     } else {
-      state.messages.forEach((message, index) => {
+      const renderMessage = (message: ViewMessage, index: number): void => {
         if (message.role === 'user') treeOpen = false
 
         if (message.role === 'worked') {
@@ -1060,15 +1160,16 @@ export function createRenderer(
           const paint = (line: string): string =>
             paintMetricText(line, theme, theme.faint)
 
-          body.push(`${gutter}${theme.faint('│')}`)
+          appendBody(`${gutter}${theme.faint('│')}`, Infinity)
           wrapped.forEach((line, lineIndex) => {
             if (lineIndex === 0) {
-              body.push(
+              appendBody(
                 `${gutter}${theme.faint('└ ')}${theme.accent('◆ ')}${paint(line)}`,
+                margin + 4,
               )
               return
             }
-            body.push(`${' '.repeat(margin + 4)}${paint(line)}`)
+            appendBody(`${' '.repeat(margin + 4)}${paint(line)}`, margin + 4)
           })
           treeOpen = false
           return
@@ -1086,17 +1187,18 @@ export function createRenderer(
             paintMetricText(line, theme, theme.faint)
           if (!treeOpen && margin > 0) {
             if (index > 0 && layout.spacing === 1) body.push('')
-            body.push(agentOpener(margin))
+            appendBody(agentOpener(margin), Infinity)
           }
-          body.push(`${gutter}${theme.faint('│')}`)
+          appendBody(`${gutter}${theme.faint('│')}`, Infinity)
           wrapped.forEach((line, lineIndex) => {
             if (lineIndex === 0) {
-              body.push(
+              appendBody(
                 `${gutter}${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}${paint(line)}`,
+                margin + 4,
               )
               return
             }
-            body.push(`${' '.repeat(margin + 4)}${paint(line)}`)
+            appendBody(`${' '.repeat(margin + 4)}${paint(line)}`, margin + 4)
           })
           treeOpen = false
           return
@@ -1106,7 +1208,7 @@ export function createRenderer(
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
           const rail = `${gutter}${theme.faint('│ ')}`
-          if (index > 0 && layout.spacing === 1) body.push(rail)
+          if (index > 0 && layout.spacing === 1) appendBody(rail, Infinity)
           const marker =
             message.tone === 'error'
               ? theme.red('▪ ')
@@ -1122,8 +1224,9 @@ export function createRenderer(
             line.includes('\x1b') ? line : theme.faint(line)
           const wrapped = wrap(message.text, available)
           wrapped.forEach((line, lineIndex) => {
-            body.push(
+            appendBody(
               lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`,
+              margin + PREFIX_WIDTH,
             )
           })
           return
@@ -1138,10 +1241,10 @@ export function createRenderer(
         if (node) treeOpen = true
         if (opensAgent) {
           if (index > 0 && layout.spacing === 1) body.push('')
-          body.push(agentOpener(margin))
-          if (layout.spacing === 1) body.push(rail)
+          appendBody(agentOpener(margin), Infinity)
+          if (layout.spacing === 1) appendBody(rail, Infinity)
         } else if (index > 0 && layout.spacing === 1) {
-          body.push(chain ? rail : '')
+          appendBody(chain ? rail : '', Infinity)
         }
         const label = message.role === 'user' ? copy.timeline.user : ''
         const marker =
@@ -1157,13 +1260,34 @@ export function createRenderer(
         const prefix = editorial && margin
           ? space + theme.accent(padToWidth(label, margin - inset)) + (message.role === 'user' ? '  ' : marker)
           : theme.accent(padToWidth(margin ? label : '', margin)) + marker
-        const available = Math.max(4, width - margin - PREFIX_WIDTH - (editorial ? inset : 0))
+        const firstInset = textWidth(stripAnsi(prefix))
+        const railInset = margin + PREFIX_WIDTH
+        const available = Math.max(2, width - Math.max(firstInset, railInset) - (editorial ? inset : 0))
 
+        function cardHeader(title: string, hint: string, focused: boolean): void {
+          let first = true
+          const cleanTitle = stripAnsi(title).replace(/[\r\n\t]/g, ' ')
+          const pieces = wrapCells(cleanTitle + hint, available)
+          let remaining = cleanTitle.length
+          for (const piece of pieces) {
+            const label = piece.slice(0, remaining)
+            remaining -= label.length
+            const header = (first ? prefix : rail) + (label ? theme.bold(label) : '') + theme.faint(piece.slice(label.length))
+            appendBody(paintBand(header, width, theme, focused), first ? firstInset : railInset)
+            first = false
+          }
+        }
+
+        function cardDetail(detail: string): void {
+          for (const line of wrapCells(stripAnsi(detail).replace(/\r/g, ''), available)) {
+            appendBody(`${rail}${theme.dim(line)}`, railInset)
+          }
+        }
 
         if (message.role === 'assistant') {
           const rendered = renderMarkdown(message.text, available, theme)
           rendered.forEach((line, lineIndex) => {
-            body.push(lineIndex === 0 ? `${prefix}${line}` : `${rail}${line}`)
+            appendBody(lineIndex === 0 ? `${prefix}${line}` : `${rail}${line}`, lineIndex === 0 ? firstInset : railInset)
           })
           return
         }
@@ -1174,17 +1298,9 @@ export function createRenderer(
           const detail = message.text.length === 0 ? copy.timeline.thinkingEmpty : message.text
           const lines = message.text.length === 0 ? 0 : message.text.split('\n').length
           const start = body.length
-          if (!expanded) {
-            const header = `${prefix}${theme.faint(fillFormat(copy.timeline.thinkingCollapsed, { count: String(lines) }))}`
-            body.push(paintBand(header, width, theme, focused))
-            spans.push({ id: message.id, start, end: body.length })
-            return
-          }
-          const header = `${prefix}${theme.faint(copy.timeline.thinkingExpanded)}`
-          body.push(paintBand(header, width, theme, focused))
-          for (const line of detail.split('\n')) {
-            body.push(`${rail}${theme.dim(truncate(line, available))}`)
-          }
+          cardHeader('', expanded ? copy.timeline.thinkingExpanded :
+            fillFormat(copy.timeline.thinkingCollapsed, { count: String(lines) }), focused)
+          if (expanded) cardDetail(detail)
           spans.push({ id: message.id, start, end: body.length })
           return
         }
@@ -1195,19 +1311,9 @@ export function createRenderer(
           const title = message.title ?? copy.timeline.toolFallback
           const detail = message.text
           const start = body.length
-          if (!expanded) {
-            const lines = detail.split('\n').length
-            const header = `${prefix}${theme.bold(title)}${theme.faint(fillFormat(copy.timeline.toolCollapsed, { count: String(lines) }))}`
-            body.push(paintBand(header, width, theme, focused))
-            spans.push({ id: message.id, start, end: body.length })
-            return
-          }
-
-          const header = `${prefix}${theme.bold(title)}${theme.faint(copy.timeline.toolExpanded)}`
-          body.push(paintBand(header, width, theme, focused))
-          for (const line of detail.split('\n')) {
-            body.push(`${rail}${theme.dim(truncate(line, available))}`)
-          }
+          cardHeader(title, expanded ? copy.timeline.toolExpanded :
+            fillFormat(copy.timeline.toolCollapsed, { count: String(detail.split('\n').length) }), focused)
+          if (expanded) cardDetail(detail)
           spans.push({ id: message.id, start, end: body.length })
           return
         }
@@ -1225,17 +1331,8 @@ export function createRenderer(
           const title = message.title ?? copy.timeline.agentFallback
           const lines = message.text.split('\n').filter((line) => line.length > 0)
           const visible = state.expandTools ? lines : lines.slice(-4)
-          body.push(
-            paintBand(
-              `${prefix}${theme.bold(title)} ${theme.faint(statusLabel)}`,
-              width,
-              theme,
-              false,
-            ),
-          )
-          for (const line of visible) {
-            body.push(`${rail}${theme.dim(truncate(line, available))}`)
-          }
+          cardHeader(title, ` ${statusLabel}`, false)
+          for (const line of visible) cardDetail(line)
           return
         }
 
@@ -1246,12 +1343,28 @@ export function createRenderer(
             : (line: string) => line
         const wrapped = wrap(message.text, available)
         wrapped.forEach((line, lineIndex) => {
-          body.push(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`)
+          appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`, lineIndex === 0 ? firstInset : railInset)
         })
-      })
+      }
+      for (let index = unchanged; index < state.messages.length; index++) {
+        const message = state.messages[index]
+        if (message === undefined) continue
+        renderMessage(message, index)
+        ends.push({ lines: body.length, spans: spans.length, treeOpen })
+      }
     }
 
-    if (state.busy) {
+    timeline = empty ? null : {
+      messages: state.messages, width, editorial, focus: state.focusCard, hover: cardHover,
+      expand: state.expandTools, expanded: state.expandedCards, body, insets, spans, ends,
+    }
+
+    if (state.compaction !== null) {
+      const margin = width >= 64 ? 9 : 0
+      const gutter = ' '.repeat(margin)
+      appendBody(`${gutter}${theme.faint('│')}`, Infinity)
+      appendBody(`${gutter}${theme.faint('└ ')}${compactionLine(state, width - margin - 2)}`, Infinity)
+    } else if (state.busy) {
       const frames = ['-', '\\', '|', '/']
       const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
       const working = fillFormat(layout.workingFormat, {
@@ -1267,11 +1380,16 @@ export function createRenderer(
         : working
       const margin = width >= 64 ? 9 : 0
       const gutter = ' '.repeat(margin)
-      body.push(`${gutter}${theme.faint('│')}`)
-      body.push(`${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`)
+      appendBody(`${gutter}${theme.faint('│')}`, Infinity)
+      appendBody(`${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`, margin + 4)
     }
 
+    if (notice?.area === 'tree' && !modal && !ask && !state.scroll) {
+      const margin = width >= 64 ? 9 : 0
+      appendBody(' '.repeat(margin) + theme.faint('└ ') + theme.accent(truncate(notice.text, Math.max(1, width - margin - 2))), Infinity)
+    }
     const previewMax = Math.max(0, body.length - baseHeight)
+    maxWheelScroll = previewMax === 0 ? 0 : body.length - Math.max(1, baseHeight - 1)
     const scrolled = modal === null && Math.min(state.scroll, previewMax) > 0
     const bodyHeight = Math.max(1, baseHeight - (scrolled ? 1 : 0))
     const maxScroll = Math.max(0, body.length - bodyHeight)
@@ -1279,6 +1397,7 @@ export function createRenderer(
     const startIndex = Math.max(0, body.length - offset - bodyHeight)
     const end = body.length - offset
     const visible = body.slice(startIndex, end)
+    selectionInsets = insets.slice(startIndex, end)
     while (visible.length < bodyHeight) visible.push('')
     lines.push(...visible)
     if (modal === null) {
@@ -1406,17 +1525,20 @@ export function createRenderer(
       }
     }
     if (ask === null || keepInput) {
+      inputRow = lines.length + 2
       // 补全只标记候选项，文本插入点仍属于输入栏。
       const active = !modal && !ask && state.focusCard < 0
       const innerWidth = Math.max(0, width - 2)
       if (editorial) {
         const saved = layout.prompt
         const prompt = saved === '> ' || saved === 'Enter >' ? '' : saved
+        inputInset = inset + textWidth(prompt)
         const inputRule = space + theme.accent('─'.repeat(measure))
         lines.push(inputRule)
         lines.push(space + inputLine(state, measure, active, prompt))
         lines.push(inputRule)
       } else {
+      inputInset = 1 + textWidth(layout.prompt)
       lines.push(theme.muted(`╭${'─'.repeat(innerWidth)}╮`))
       // 弹窗、询问或卡片浏览拥有焦点时，输入框只保留静态文本，
       // 避免主输入光标与另一个光标同时出现。
@@ -1508,7 +1630,8 @@ export function createRenderer(
     return span.target === 'content' ? metrics.maxOffset - topOffset : topOffset
   }
 
-  function drawScrollbars(): void {
+  function drawScrollbars(): string {
+    let output = ''
     const rows: number[] = []
     const columns = terminal.columns
     const hovered = hoverKey === 'scrollbar'
@@ -1526,24 +1649,24 @@ export function createRenderer(
           const position = span.row + index
           const isThumb =
             index >= metrics.thumbStart && index < metrics.thumbStart + metrics.thumb
-          terminal.write(
-            `\x1b[${position};${columns}H${isThumb ? thumbCell : trackCell}`,
-          )
+          output += `\x1b[${position};${columns}H${isThumb ? thumbCell : trackCell}`
           rows.push(position)
         }
       }
     }
     for (const row of scrollbarRows) {
       if (!rows.includes(row) && columns > 0) {
-        terminal.write(`\x1b[${row};${columns}H${theme.page(' ')}`)
+        output += `\x1b[${row};${columns}H${theme.page(' ')}`
       }
     }
     scrollbarRows = rows
+    return output
   }
 
-  function renderFull(state: ViewState): void {
+  function renderFull(state: ViewState, prefix = ''): void {
     if (terminal.columns !== frameWidth || terminal.rows !== frameHeight) {
-      terminal.write('\x1b[2J\x1b[H')
+      selection = null
+      prefix += '\x1b[2J\x1b[H'
       previousFrame = []
       frameWidth = terminal.columns
       frameHeight = terminal.rows
@@ -1551,26 +1674,38 @@ export function createRenderer(
 
     const frame = frameLines(state)
     if (theme.editorial) while (frame.length < terminal.rows) frame.push('')
-    const lines = frame.map((line) => theme.page(line + ' '.repeat(Math.max(0, terminal.columns - textWidth(stripAnsi(line))))))
-    linkHits = lines.flatMap((line, index) => linksInLine(line, index + 1))
+    baseFrame = frame.map((line) => theme.page(line + ' '.repeat(Math.max(0, terminal.columns - textWidth(stripAnsi(line))))))
+    linkHits = baseFrame.flatMap((line, index) => linksInLine(line, index + 1))
+    if (state.modal || state.setup || state.ask) selection = null
+    presentFrame(prefix)
+  }
 
-    let firstDifference = 0
-
-    if (!fullRepaint) {
-      while (
-        firstDifference < lines.length &&
-        firstDifference < previousFrame.length &&
-        lines[firstDifference] === previousFrame[firstDifference]
-      ) {
-        firstDifference += 1
+  function presentFrame(output = ''): void {
+    const lines = selection === null ? [...baseFrame] : baseFrame.map((line, index) => {
+      const overlay = selection?.overlays.get(index + 1)
+      return overlay ? line + overlay : line
+    })
+    if (notice && notice.area !== 'tree' && !lastState?.modal && !lastState?.setup && !lastState?.ask) {
+      const row = notice.area === 'input' ? inputRow : notice.area === 'status' ? statusHits.row : notice.area
+      const line = lines[row - 1]
+      if (line !== undefined) {
+        const width = Math.max(1, terminal.columns - 2)
+        const text = truncate(`✓ ${notice.text}`, width)
+        const gap = textWidth(text) + 2
+        const plain = stripAnsi(baseFrame[row - 1] ?? '')
+        const start = plain.search(new RegExp(` {${gap},}`))
+        const column = start < 0 ? Math.max(1, width - textWidth(text)) : textWidth(plain.slice(0, start)) + 2
+        lines[row - 1] = line + `\x1b[${column}G` + theme.green(text)
       }
     }
 
-    for (let index = firstDifference; index < lines.length; index += 1) {
-      terminal.write(`\x1b[${index + 1};1H\x1b[K${lines[index]}`)
+    for (let index = 0; index < lines.length; index += 1) {
+      if (!fullRepaint && lines[index] === previousFrame[index]) continue
+      output += `\x1b[${index + 1};1H\x1b[K${lines[index]}`
     }
-    if (lines.length < terminal.rows) terminal.write(`\x1b[${lines.length + 1};1H\x1b[J`)
-    drawScrollbars()
+    if (lines.length < terminal.rows) output += `\x1b[${lines.length + 1};1H\x1b[J`
+    output += drawScrollbars()
+    if (output) terminal.write(`\x1b[?2026h${output}\x1b[?2026l`)
 
     previousFrame = lines
   }
@@ -1639,8 +1774,38 @@ export function createRenderer(
     return null
   }
 
+  function dismissNotice(): void {
+    if (noticeTimer !== null) clearTimeout(noticeTimer)
+    noticeTimer = null
+    notice = null
+  }
+
+  function showNotice(text: string, area: 'tree' | 'input' | 'status' | number): void {
+    dismissNotice()
+    const clean = stripAnsi(text).replace(/\p{Cc}/gu, ' ')
+    if (mode !== 'fullscreen') {
+      terminal.write(`${clean}\n`)
+      return
+    }
+    notice = { text: clean, area }
+    noticeTimer = setTimeout(() => {
+      dismissNotice()
+      if (lastState && mode === 'fullscreen') renderFull(lastState)
+    }, 1500)
+    if (lastState) renderFull(lastState)
+  }
+
   return {
+    scrollLimit() {
+      return maxWheelScroll
+    },
+
     render(state) {
+      if (lastState && (lastState.scroll !== state.scroll || lastState.transcriptScroll !== state.transcriptScroll ||
+        lastState.transcript !== state.transcript || lastState.mode !== state.mode)) {
+        selection = null
+        dismissNotice()
+      }
       if (lastState !== null && lastState.scroll !== state.scroll) {
         lastScrollAt = Date.now()
         if (scrollbarTimer !== null) clearTimeout(scrollbarTimer)
@@ -1657,12 +1822,13 @@ export function createRenderer(
         state.modal !== null
 
       if (wantsFullscreen) {
+        let prefix = ''
         if (mode !== 'fullscreen') {
-          terminal.write(ENTER_FULLSCREEN)
+          prefix = ENTER_FULLSCREEN
           inlineCursorHidden = true
-          terminal.write(WRAP_OFF)
+          prefix += WRAP_OFF
           if (layout.mouse) {
-            terminal.write(MOUSE_ON)
+            prefix += MOUSE_ON
             mouseOn = true
           }
           previousFrame = []
@@ -1671,7 +1837,7 @@ export function createRenderer(
           hoverKey = null
           mode = 'fullscreen'
         }
-        renderFull(state)
+        renderFull(state, prefix)
         return
       }
 
@@ -1694,7 +1860,6 @@ export function createRenderer(
     },
 
     redraw() {
-      terminal.write('\x1b[2J\x1b[H')
       previousFrame = []
 
       if (lastState === null) return
@@ -1705,10 +1870,11 @@ export function createRenderer(
         lastState.transcript ||
         lastState.modal !== null
       ) {
-        renderFull(lastState)
+        renderFull(lastState, '\x1b[2J\x1b[H')
         return
       }
 
+      terminal.write('\x1b[2J\x1b[H')
       printed.clear()
       ended.clear()
       promptVisible = false
@@ -1727,6 +1893,8 @@ export function createRenderer(
     },
 
     update(options) {
+      timeline = null
+      transcriptCache = null
       if (options.colors !== undefined) theme = createTheme(theme.enabled, options.colors)
       if (options.layout !== undefined) {
         layout = { ...layout, ...options.layout }
@@ -1741,6 +1909,61 @@ export function createRenderer(
       if (lastState !== null) {
         this.render(lastState)
       }
+    },
+
+    beginSelection(column, row) {
+      this.clearSelection()
+      if (mode !== 'fullscreen' || !lastState || lastState.modal || lastState.setup || lastState.ask) return false
+      if (row === inputRow && inputRow > 0) {
+        selection = new TextSelection([' '.repeat(inputInset) + inputText], [inputInset], row, column, row)
+        return true
+      }
+      if (row === statusHits.row && row > 0) {
+        selection = new TextSelection([baseFrame[row - 1] ?? ''], [], row, column, row)
+        return true
+      }
+      const body = scrollbarSpans.find(span => span.target === 'content')
+      const top = lastState.transcript ? 3 : body?.row ?? 0
+      const height = lastState.transcript ? terminal.rows - 3 : body?.height ?? 0
+      if (column < 1 || column > terminal.columns || row < top || row >= top + height) return false
+      selection = new TextSelection(baseFrame.slice(top - 1, top - 1 + height), selectionInsets, top, column, row)
+      return true
+    },
+
+    dragSelection(column, row) {
+      if (!selection?.dragging) return
+      selection.move(column, row)
+      presentFrame()
+    },
+
+    endSelection(column, row) {
+      if (!selection?.dragging) return 'none'
+      this.dragSelection(column, row)
+      selection.dragging = false
+      if (selection.text) return 'selected'
+      const result = selection.moved ? 'none' : 'click'
+      this.clearSelection()
+      return result
+    },
+
+    selectedText() {
+      return selection?.text ?? ''
+    },
+
+    notify(text, area) {
+      showNotice(text, area)
+    },
+
+    selectionCopied() {
+      const row = selection?.anchor.row ?? notice?.area ?? 'tree'
+      selection = null
+      showNotice(copyFor(layout.language).selectionCopied, row)
+    },
+
+    clearSelection() {
+      if (!selection) return
+      selection = null
+      presentFrame()
     },
 
     hover(x, y) {
@@ -1881,6 +2104,9 @@ export function createRenderer(
     },
 
     close() {
+      timeline = null
+      transcriptCache = null
+      dismissNotice()
       if (scrollbarTimer !== null) clearTimeout(scrollbarTimer)
       if (mouseOn) terminal.write(MOUSE_OFF)
       if (mode === 'fullscreen') terminal.write(`${WRAP_ON}${LEAVE_FULLSCREEN}`)

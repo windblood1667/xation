@@ -9,6 +9,7 @@ export interface HistoryRecord {
   readonly toolCallId?: string
   readonly toolName?: string
   readonly worked?: SessionRecord['worked']
+  readonly usage?: SessionRecord['usage']
 }
 
 function askQuestions(records: readonly HistoryRecord[]): Map<string, string> {
@@ -43,8 +44,11 @@ export function buildHistoryMessages(
   const copy = terminalCopy(language)
   const questions = askQuestions(records)
   const messages: ViewMessage[] = []
+  let turnTokens = 0
 
   records.forEach((record, index) => {
+    if (record.role === 'user') turnTokens = 0
+    if (record.usage) turnTokens += record.usage.inputTokens + record.usage.outputTokens
     if (record.role === 'assistant') {
       if (record.content.trim().length > 0) {
         messages.push({
@@ -58,9 +62,10 @@ export function buildHistoryMessages(
         messages.push({
           id: `worked-${index}`,
           role: 'worked',
-          text: formatWorked(record.worked),
+          text: formatWorked({ ...record.worked, tokens: turnTokens || record.worked.tokens }),
           done: true,
         })
+        turnTokens = 0
       }
       return
     }

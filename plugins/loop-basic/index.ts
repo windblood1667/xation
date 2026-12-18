@@ -43,9 +43,9 @@ const runtime = await serve({
         typeof input.storage === 'string' ? { storage: input.storage } : {},
       )
     },
-    compact: () => {
+    compact: (_payload, context) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
-      return loop.compact()
+      return loop.compact(context.signal)
     },
     history: () => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')

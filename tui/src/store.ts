@@ -69,7 +69,7 @@ export interface ViewModal {
   }[]
 }
 
-export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed'
+export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed' | 'review'
 
 export interface ViewSetupPreset {
   readonly id: string
@@ -84,6 +84,7 @@ export interface ViewSetupField {
 }
 
 export interface ViewSetup {
+  readonly editingProvider?: string
   readonly phase: ViewSetupPhase
   readonly presets: readonly ViewSetupPreset[]
   readonly presetIndex: number
@@ -117,6 +118,12 @@ export interface ViewState {
   readonly completionIndex: number
   readonly animationFrame: number
   readonly ask: ViewAsk | null
+  readonly compaction: ViewCompaction | null
+}
+
+export interface ViewCompaction {
+  readonly phase: 'running' | 'done' | 'failed' | 'interrupted'
+  readonly text?: string
 }
 
 export type ViewEvent =
@@ -154,6 +161,7 @@ export type ViewEvent =
   | { readonly type: 'scroll'; readonly scroll: number }
   | { readonly type: 'unread'; readonly unread: number }
   | { readonly type: 'busy'; readonly busy: boolean }
+  | { readonly type: 'compaction'; readonly compaction: ViewCompaction | null }
   | { readonly type: 'modal'; readonly modal: ViewModal | null }
   | { readonly type: 'plugins'; readonly plugins: readonly string[] }
   | { readonly type: 'cwd'; readonly text: string }
@@ -203,6 +211,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     completionIndex: 0,
     animationFrame: 0,
     ask: null,
+    compaction: null,
   }
 }
 
@@ -377,6 +386,8 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, unread: Math.max(0, event.unread) }
     case 'busy':
       return { ...state, busy: event.busy }
+    case 'compaction':
+      return { ...state, compaction: event.compaction }
     case 'modal':
       return { ...state, modal: event.modal }
     case 'plugins':

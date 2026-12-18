@@ -2,6 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import type { Client } from '../../sdk/src/index.ts'
+import { xationHome } from '../../sdk/src/index.ts'
+import { loadGoal, saveGoal, type Goal } from './goal.ts'
+import { judgeGoal } from './goal-judge.ts'
 import type {
   ChatMessage,
   EffortLevel,
@@ -236,6 +239,7 @@ export function createTurn(
   const pendingAsks = new Map<string, (value: string) => void>()
   const agentRecords = new Map<string, AgentRecord>()
   let sessionId: string | null = null
+  let runningGoal: AbortController | null = null
   let resumed = false
   let sessionTokens = 0
   let lastInputTokens = 0
@@ -303,6 +307,7 @@ export function createTurn(
   }
 
   function adoptSession(data: SessionRecords): void {
+    runningGoal?.abort()
     transcript.length = 0
     transcript.push(...data.records)
     sessionId = data.id
@@ -951,6 +956,7 @@ export function createTurn(
 
     transcript.length = 0
     transcript.push(...kept)
+    runningGoal?.abort()
     sessionId = newId
     resumed = false
     const persisted = persistedUsage(kept)
@@ -1004,12 +1010,14 @@ export function createTurn(
     if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
       throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
     }
+    runningGoal?.abort()
     process.chdir(target)
     process.env['XATION_WORKSPACE'] = target
     return { workspace: target }
   }
 
   async function clear(input: { readonly storage?: string } = {}): Promise<{ readonly id: string }> {
+    runningGoal?.abort()
     transcript.length = 0
     sessionId = await newSession(input.storage ?? preferredStorage())
     resumed = false
@@ -1019,17 +1027,20 @@ export function createTurn(
     return { id: sessionId }
   }
 
-  async function compact(): Promise<{
+  async function compact(signal?: AbortSignal): Promise<{
     readonly dropped: number
     readonly messages: number
     readonly summarized: boolean
   }> {
+    signal?.throwIfAborted()
     const plan = splitForCompaction(transcript, compactionOptions().keepMessages)
     if (plan.dropped.length === 0) {
       return { dropped: 0, messages: transcript.length, summarized: false }
     }
 
-    const summary = await summarize(plan.dropped)
+    const summary = await summarize(plan.dropped, signal)
+    // 取消不能进入摘要失败时的丢弃分支。
+    signal?.throwIfAborted()
     const messages =
       summary === null
         ? compactToKeep(transcript, compactionOptions().keepMessages).messages
@@ -1118,11 +1129,103 @@ export function createTurn(
     return data
   }
 
-  const turn = async function* turnInternal(
+  async function* turn(payload: TurnPayload, context: TurnContext): AsyncGenerator<unknown> {
+    const command = /^\/goal(?:\s+([\s\S]*))?$/.exec(payload.text.trim())
+    const copy = loopCopy(payload.language ?? 'en')
+    const notice = (text: string) => ({ type: 'text', text: `\n${text}\n` })
+    if (!command) {
+      if (runningGoal !== null) yield notice(copy.goalBusy)
+      else yield* singleTurn(payload, context)
+      return
+    }
+
+    const arg = (command[1] ?? '').trim()
+    const scope = [xationHome(), await ensureSession(), workspaceDir()] as const
+    if (context.signal.aborted) return
+    const save = (goal: Goal | null) => {
+      try {
+        saveGoal(...scope, goal)
+      } catch (cause) {
+        throw new TypeError(copy.goalStorage, { cause })
+      }
+    }
+    if (arg === 'clear') {
+      runningGoal?.abort()
+      save(null)
+      yield notice(copy.goalCleared)
+      return
+    }
+
+    let goal: Goal | null
+    if (!arg || arg === 'resume') {
+      try {
+        goal = loadGoal(...scope)
+      } catch (cause) {
+        throw new TypeError(copy.goalStorage, { cause })
+      }
+      if (!goal) {
+        yield notice(copy.goalNone)
+        return
+      }
+      if (goal.done || !arg) {
+        yield notice(goal.done ? `${goal.text}\n${copy.goalMet(goal.reason)}` :
+          [copy.goalStatus(goal.text, goal.rounds, runningGoal !== null), goal.reason].filter(Boolean).join('\n'))
+        return
+      }
+    } else {
+      goal = { text: arg, done: false, rounds: 0, reason: '' }
+    }
+    if (runningGoal !== null) {
+      yield notice(copy.goalBusy)
+      return
+    }
+    save(goal)
+    const controller = new AbortController()
+    runningGoal = controller
+    const signal = AbortSignal.any([controller.signal, context.signal])
+    const { images, ...options } = payload
+    let text = arg === 'resume' ? copy.goalPrompt(goal.text) : goal.text
+    let attachments = images
+    try {
+      while (!signal.aborted) {
+        const complete = yield* singleTurn({
+          ...options, text, ...(attachments === undefined ? {} : { images: attachments }),
+        }, { signal })
+        if (signal.aborted) return
+        const check: Awaited<ReturnType<typeof judgeGoal>> = complete
+          ? await judgeGoal(model, goal.text, transcriptText(transcript.slice(-16)), copy.language, signal)
+          : { verdict: null, usage: null }
+        const { verdict, usage } = check
+        if (signal.aborted) return
+        if (usage) {
+          sessionTokens += usage.inputTokens + usage.outputTokens
+          yield { ...usage, type: 'usage', sessionTokens }
+        }
+        if (signal.aborted) return
+        goal = {
+          text: goal.text, rounds: goal.rounds + 1, done: verdict?.decision === 'met',
+          reason: verdict?.reason ?? (complete ? copy.goalFailed : copy.goalInterrupted),
+        }
+        save(goal)
+        if (verdict?.decision !== 'continue') {
+          yield notice(goal.done ? copy.goalMet(goal.reason) : copy.goalPaused(goal.reason))
+          return
+        }
+        yield notice(copy.goalContinue)
+        text = copy.goalPrompt(goal.text)
+        attachments = undefined
+      }
+    } finally {
+      runningGoal = null
+    }
+  }
+
+  async function* singleTurn(
     payload: TurnPayload,
     context: TurnContext,
-  ): AsyncGenerator<unknown> {
+  ): AsyncGenerator<unknown, boolean | void> {
     const copy = loopCopy(payload.language ?? 'en')
+    let blocked = false
     const turnStartedAt = Date.now()
     let turnOutputTokens = 0
     const interrupt = (): {
@@ -1139,8 +1242,7 @@ export function createTurn(
     const skills = loadSkills()
     const agentDefinitions = loadAgents()
     const hooks = loadHooks()
-    let compactNotified = false
-    let userText = expandCommand(payload.text, loadCommands())
+    let userText = runningGoal ? payload.text : expandCommand(payload.text, loadCommands())
     const promptHook = runHooks(hooks, {
       event: 'UserPromptSubmit',
       prompt: userText,
@@ -1231,6 +1333,7 @@ export function createTurn(
       const calls: ToolCall[] = []
       let answer = ''
       let callUsage: SessionUsage | null = null
+      let stopped = false
       const autocompact = autocompactFrom(payload.autocompact)
       const metric = {
         tokens: lastInputTokens > 0 ? lastInputTokens : estimateMessageTokens(transcript),
@@ -1257,8 +1360,10 @@ export function createTurn(
       if (shouldAutocompact(metric, autocompact)) {
         const plan = splitForCompaction(transcript, autocompact.keepMessages)
         if (plan.dropped.length > 0) {
+          yield { type: 'compaction', phase: 'start' }
           const summary = await summarize(plan.dropped, context.signal)
           if (context.signal.aborted) {
+            yield { type: 'compaction', phase: 'interrupted' }
             yield interrupt()
             return
           }
@@ -1285,18 +1390,15 @@ export function createTurn(
         }
       }
 
-      if (compacted.dropped > 0 && !compactNotified) {
-        compactNotified = true
+      if (compacted.dropped > 0) {
         const source =
           metric.source === 'usage'
             ? copy.compactSourceUsage
             : copy.compactSourceEstimate
-        yield {
-          type: 'text',
-          text: summarized
-            ? copy.compactSummarized(source, compacted.dropped)
-            : copy.compactDropped(source, compacted.dropped),
-        }
+        const text = summarized
+          ? copy.compactSummarized(source, compacted.dropped)
+          : copy.compactDropped(source, compacted.dropped)
+        yield { type: 'compaction', phase: summarized ? 'done' : 'failed', text }
       }
 
       const modelMessages = compacted.messages.map(modelMessage)
@@ -1372,6 +1474,7 @@ export function createTurn(
           continue
         }
 
+        stopped = chunk.type === 'done' && chunk.reason === 'stop'
         break
       }
 
@@ -1397,7 +1500,7 @@ export function createTurn(
           yield { type: 'text', text: `\n[hook] ${stopHook.output}` }
         }
         yield { type: 'worked', durationMs: worked.durationMs, tokens: worked.tokens }
-        return
+        return stopped && !blocked && !stopHook.blocked && answer.trim().length > 0
       }
 
       const assistantMessage: TimedMessage = {
@@ -1440,6 +1543,7 @@ export function createTurn(
         let output = ''
         let askQuestion: string | undefined
         if (preHook.blocked) {
+          blocked = true
           output = copy.toolHookBlocked(call.name, preHook.output)
         } else if (isAgent) {
           output = yield* runAgentGroup(call.args, context.signal, {
@@ -1509,6 +1613,7 @@ export function createTurn(
 
           let allowed = verdict.decision === 'allow'
           if (verdict.decision === 'deny') {
+            blocked = true
             output = copy.denied(verdict.reason)
           } else if (verdict.decision === 'ask') {
             const approvalId = `approval-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
@@ -1538,6 +1643,7 @@ export function createTurn(
               }
               allowed = true
             } else {
+              blocked = true
               output = copy.deniedByUser(call.name)
             }
           }
@@ -1564,6 +1670,7 @@ export function createTurn(
             args: JSON.stringify(call.args),
             cwd: process.cwd(),
           })
+          if (postHook.blocked) blocked = true
           if (postHook.output.length > 0) output += `\n[hook] ${postHook.output}`
         }
 

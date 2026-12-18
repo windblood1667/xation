@@ -109,6 +109,49 @@ test('compact: 手动压缩后返回丢弃数量并保留最近消息', async ()
   assert.equal(result.summarized, true)
 })
 
+test('compact: 手动压缩进行中取消不触发丢弃，也不替换原记录', async () => {
+  const controller = new AbortController()
+  const base = model()
+  const loop = createTurn({ ...base, stream(method, payload, options) {
+    if ((payload as ModelRequest).tools?.length === 0) {
+      controller.abort()
+      assert.ok(options?.signal?.aborted)
+    }
+    return base.stream(method, payload, options)
+  } }, tools(), policy(), session(), events())
+  for (let index = 0; index < 8; index++) await runTurn(loop, `task ${index}`)
+  const before = loop.history()
+  await assert.rejects(loop.compact(controller.signal), { name: 'AbortError' })
+  assert.deepEqual(loop.history(), before)
+})
+
+for (const outcome of ['done', 'failed', 'interrupted'] as const) {
+  test(`compact: 自动压缩在模型调用前发出开始，${outcome} 后单次收尾，不混入回答`, async () => {
+    const controller = new AbortController()
+    const base = model()
+    const trace: string[] = []
+    const loop = createTurn({ ...base, stream(method, payload, options) {
+      if ((payload as ModelRequest).tools?.length === 0) {
+        trace.push('model')
+        if (outcome === 'failed') throw new Error('summary unavailable')
+        if (outcome === 'interrupted') controller.abort()
+      }
+      return base.stream(method, payload, options)
+    } }, tools(), policy(), session(), events())
+    for (let index = 0; index < 8; index++) await runTurn(loop, `task ${index}`)
+    const before = loop.history()
+    const payload = { text: 'continue', autocompact: { mode: 'tokens', tokens: '1' } }
+    for await (const item of loop.turn(payload, { signal: controller.signal })) {
+      const event = item as { type: string; phase?: string; text?: string }
+      if (event.type === 'compaction') trace.push(String(event.phase))
+      if (event.type === 'text') assert.doesNotMatch(event.text ?? '', /\[compact\]/)
+    }
+    assert.deepEqual(trace, ['start', 'model', outcome])
+    if (outcome === 'interrupted') assert.deepEqual(loop.history().slice(0, before.length), before)
+    assert.ok(loop.history().every(record => !record.content.includes('[compact]')))
+  })
+}
+
 test('recap: 返回模型生成的会话回顾', async () => {
   const loop = createTurn(model(), tools(), policy(), session(), events())
   await runTurn(loop, '回顾一下')
