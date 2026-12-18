@@ -129,7 +129,7 @@ func runBoot(runtime, console, root string) {
 		console = defaultConsole(plugins)
 	}
 
-	supervisor := kernel.NewSupervisor(kernel.DefaultLauncher(runtime), 5*time.Second, os.Stderr)
+	supervisor := kernel.NewSupervisor(kernel.DefaultLauncher(runtime), 10*time.Second, os.Stderr)
 	supervisor.SetConsole(console)
 	supervisor.SetPluginsRoot(root)
 	supervisor.SetLoader(loadPluginDirectory)

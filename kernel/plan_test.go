@@ -189,3 +189,30 @@ func TestPlanOrderMalformedVersions(t *testing.T) {
 		mustContain(t, err, "版本")
 	}
 }
+
+func TestBootWavesKeepDependenciesOrderedAndGroupIndependentPlugins(t *testing.T) {
+	provider := plugin("provider", map[string]string{"a": "1.0.0"}, nil)
+	optional := plugin("optional", map[string]string{"b": "1.0.0"}, nil)
+	consumer := pluginWithOptional(
+		"consumer",
+		nil,
+		map[string]string{"a": "^1.0.0"},
+		map[string]string{"b": "^1.0.0"},
+	)
+	independent := plugin("independent", nil, nil)
+	order, err := PlanOrder([]*Plugin{consumer, independent, optional, provider}, nil)
+	if err != nil {
+		t.Fatalf("plan plugins: %v", err)
+	}
+
+	got := bootWaves(order)
+	if len(got) != 2 {
+		t.Fatalf("boot wave count = %d, want 2: %v", len(got), got)
+	}
+	if want := []string{"independent", "optional", "provider"}; !reflect.DeepEqual(names(got[0]), want) {
+		t.Fatalf("first boot wave = %v, want %v", names(got[0]), want)
+	}
+	if want := []string{"consumer"}; !reflect.DeepEqual(names(got[1]), want) {
+		t.Fatalf("second boot wave = %v, want %v", names(got[1]), want)
+	}
+}

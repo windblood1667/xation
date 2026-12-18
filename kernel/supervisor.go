@@ -82,13 +82,64 @@ func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 	if err != nil {
 		return err
 	}
-	for _, p := range order {
-		if _, err = s.activate(p, nil); err != nil {
-			return err
+	for _, wave := range bootWaves(order) {
+		waveErrors := make([]error, len(wave))
+		var started sync.WaitGroup
+		started.Add(len(wave))
+		for index, p := range wave {
+			go func(index int, plugin *Plugin) {
+				defer started.Done()
+				_, waveErrors[index] = s.activate(plugin, nil)
+			}(index, p)
+		}
+		started.Wait()
+		for _, waveErr := range waveErrors {
+			if waveErr != nil {
+				return waveErr
+			}
 		}
 	}
 	return nil
 }
+
+func bootWaves(order []*Plugin) [][]*Plugin {
+	if len(order) == 0 {
+		return nil
+	}
+
+	providers := make(map[string]*Plugin, len(order))
+	for _, plugin := range order {
+		for capability := range plugin.Manifest.Provides {
+			providers[capability] = plugin
+		}
+	}
+
+	levels := make(map[string]int, len(order))
+	waves := make([][]*Plugin, 0, len(order))
+	for _, plugin := range order {
+		level := 0
+		for _, dependencies := range []map[string]string{
+			plugin.Manifest.Requires,
+			plugin.Manifest.OptionalRequires,
+		} {
+			for capability := range dependencies {
+				if provider := providers[capability]; provider != nil {
+					providerLevel := levels[provider.Manifest.Name] + 1
+					if providerLevel > level {
+						level = providerLevel
+					}
+				}
+			}
+		}
+		levels[plugin.Manifest.Name] = level
+		for len(waves) <= level {
+			waves = append(waves, nil)
+		}
+		waves[level] = append(waves[level], plugin)
+	}
+	return waves
+}
+
 func (s *Supervisor) activate(plugin *Plugin, old *runningProcess) (PluginStatus, error) {
 	if err := s.ctx.Err(); err != nil {
 		return PluginStatus{}, err

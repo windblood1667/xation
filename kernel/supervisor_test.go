@@ -2,11 +2,13 @@ package kernel
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -282,5 +284,37 @@ func TestBindingsIncludePresentOptionalProviders(t *testing.T) {
 	}
 	if _, found := bindings["b"]; found {
 		t.Fatalf("missing optional provider should not be bound: %+v", bindings)
+	}
+}
+
+func TestBootStartsIndependentPluginsConcurrently(t *testing.T) {
+	arrivals := make(chan string, 2)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+
+	launcher := func(plugin *Plugin) (*exec.Cmd, error) {
+		arrivals <- plugin.Manifest.Name
+		select {
+		case <-release:
+		case <-time.After(2 * time.Second):
+			return nil, fmt.Errorf("independent plugin launch did not overlap")
+		}
+		return helperLauncher("normal")(plugin)
+	}
+	supervisor := NewSupervisor(launcher, 3*time.Second, io.Discard)
+	defer supervisor.Shutdown()
+
+	plugins := []*Plugin{
+		plugin("first", nil, nil),
+		plugin("second", nil, nil),
+	}
+	go func() {
+		<-arrivals
+		<-arrivals
+		releaseOnce.Do(func() { close(release) })
+	}()
+
+	if err := supervisor.Boot(plugins); err != nil {
+		t.Fatalf("boot independent plugins concurrently: %v", err)
 	}
 }
