@@ -27,3 +27,12 @@ printf '续接后模型看到了之前的对话\n'
 OUT3=$(printf '/session\n' | XATION_SESSION_DIR="$DIR" XATION_RESUME=latest "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
 printf '%s' "$OUT3" | grep -q 'resumed'
 printf '/session 显示已续接\n'
+
+GOAL1=$(printf '/goal offline-check\n' | XATION_HOME="$DIR" XATION_SESSION_DIR="$DIR" "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
+printf '%s' "$GOAL1" | grep -q '你说的是：offline-check。'
+printf '%s' "$GOAL1" | grep -q 'Goal paused:'
+GOAL2=$(printf '/goal\n/goal clear\n/goal\n' | XATION_HOME="$DIR" XATION_SESSION_DIR="$DIR" XATION_RESUME=latest "$BIN" boot --runtime node --console channel-terminal "$ROOT/plugins" 2>&1)
+printf '%s' "$GOAL2" | grep -q 'Goal: offline-check'
+printf '%s' "$GOAL2" | grep -q 'Goal cleared'
+printf '%s' "$GOAL2" | grep -q 'No goal'
+printf '/goal 判断失败暂停、重启后查看与清除通过\n'

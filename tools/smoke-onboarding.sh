@@ -44,8 +44,7 @@ JS
 
 node "$WORK/fake.mjs" > "$WORK/port.txt" 2>&1 &
 SERVER_PID=$!
-sleep 1
-PORT=$(head -1 "$WORK/port.txt")
+PORT=$(node "$ROOT/tools/wait-fixture-port.mjs" "$WORK/port.txt")
 
 SETTINGS="$WORK/settings.json"
 SESSIONS="$WORK/sessions"

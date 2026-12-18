@@ -76,9 +76,8 @@ node "$WORK/fake-openai.mjs" > "$WORK/openai.port" 2>&1 &
 SERVER_PID=$!
 node "$WORK/fake-anthropic.mjs" > "$WORK/anthropic.port" 2>&1 &
 SERVER2_PID=$!
-sleep 1
-OPENAI_PORT=$(head -1 "$WORK/openai.port")
-ANTHROPIC_PORT=$(head -1 "$WORK/anthropic.port")
+OPENAI_PORT=$(node "$ROOT/tools/wait-fixture-port.mjs" "$WORK/openai.port")
+ANTHROPIC_PORT=$(node "$ROOT/tools/wait-fixture-port.mjs" "$WORK/anthropic.port")
 
 OUT_B=$(printf '你好\n' | XATION_BASE_URL="http://127.0.0.1:${OPENAI_PORT}/v1" XATION_API_KEY=test XATION_MODEL=test XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$WORK/b" 2>&1)
 printf '%s' "$OUT_B" | grep -q '你好，来自 OpenAI 兼容插件。'

@@ -44,11 +44,7 @@ JS
 
 node "$WORK/mcp-server.mjs" > "$WORK/port" 2>&1 &
 SERVER_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [ -s "$WORK/port" ] && break
-  sleep 0.2
-done
-PORT=$(head -1 "$WORK/port")
+PORT=$(node "$ROOT/tools/wait-fixture-port.mjs" "$WORK/port")
 printf '{"servers":{"fake":{"url":"http://127.0.0.1:%s/mcp"}}}\n' "$PORT" > "$WORK/mcp.json"
 
 mkdir -p "$ASSEMBLY/model-tool"

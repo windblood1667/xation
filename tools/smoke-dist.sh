@@ -34,8 +34,7 @@ JS
 
 node "$FAKE/server.mjs" > "$FAKE/port" 2>&1 &
 SERVER_PID=$!
-sleep 1
-PORT=$(head -1 "$FAKE/port")
+PORT=$(node "$ROOT/tools/wait-fixture-port.mjs" "$FAKE/port")
 
 set +e
 OUTPUT=$(printf '/ls\n/read package.json\n/plugins\n你好\n' | \
