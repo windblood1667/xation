@@ -77,6 +77,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - 自动回顾默认开启：一轮回答结束、用户 5 分钟没有发消息后，模型生成回顾并作为灰色系统消息保存；`XATION_RECAP_IDLE_MS` 可改等待时间，`/settings` 可关闭
 - 回顾模型：`/settings` 的“回顾模型”可选 `current`（跟随当前模型）或 `endpoint`（任意 OpenAI 兼容端点，填地址、模型名、密钥）。本地端点可以把回顾成本降到零，不影响主模型
 - `/doctor` —— 体检插件、模型、信任、hooks、MCP、会话目录和运行时，并给出下一步
+- 插件日志 —— 交互终端下内核与非控制台插件的输出写入 `~/.xation/logs/kernel.log`，不会盖住 `/tui classic` 或全屏界面；排查插件启动或崩溃问题时查看此文件
 - `/autocompact off|80%|120000` —— 设置自动压缩：关闭、按上下文百分比或按绝对 token 数
 - `/mode <模式>` —— 交给策略插件；`manual` 写文件或执行命令前弹审批，可选允许本次或本会话允许相同调用
 - `/plugins` —— 当前插件与状态（来自内核的只读 `host` 能力）

@@ -27,7 +27,7 @@ const stages: readonly Stage[] = [
   { name: 'test:contracts', command: 'node tools/test-contracts.ts' },
   {
     name: 'test:plugins',
-    command: 'node --test tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
+    command: 'node --test sdk/test/*.test.ts tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
   },
   { name: 'test:fault', command: 'sh tools/go.sh -C kernel test -count=1 -run TestFault -v ./...' },
   {
@@ -40,6 +40,7 @@ const stages: readonly Stage[] = [
   { name: 'test:session-storage', command: 'sh tools/smoke-session-storage.sh' },
   { name: 'test:onboarding', command: 'sh tools/smoke-onboarding.sh' },
   { name: 'test:events', command: 'sh tools/smoke-events.sh' },
+  { name: 'test:ui', command: 'sh tools/smoke-ui.sh' },
   { name: 'test:tool', command: 'sh tools/smoke-tool.sh' },
   { name: 'test:tool-mcp', command: 'sh tools/smoke-tool-mcp.sh' },
   { name: 'test:channel', command: 'sh tools/smoke-channel.sh' },
@@ -100,7 +101,9 @@ for (const stage of stages) {
 }
 
 console.log(`已实现 ${stages.length} 阶段（本 MVP）`)
-console.log('24 个阶段已全部接线（15 条发布门禁 + check:policy + check:dist + session/storage/onboarding/events/tool/tool-mcp/channel 端到端）')
+console.log(
+  `${stages.length} 个阶段已全部接线（15 条发布门禁 + check:policy + check:dist + session/storage/onboarding/events/ui/tool/tool-mcp/channel 端到端）`,
+)
 
 if (failed) {
   process.exitCode = 1

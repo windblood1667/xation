@@ -1,6 +1,6 @@
 import { serve } from '../../sdk/src/index.ts'
+import { consumeEvents } from './consumer.ts'
 import { createRecorder } from './recorder.ts'
-import type { Event } from '../events/bus.ts'
 
 const recorder = createRecorder()
 
@@ -19,9 +19,8 @@ const runtime = await serve({
   },
 })
 
-void (async () => {
-  const events = runtime.client('events')
-  for await (const event of events.stream('subscribe', { topics: ['tool.*', 'rpc.lifecycle'] })) {
-    recorder.record(event as Event)
-  }
-})()
+const events = runtime.client('events')
+void consumeEvents(
+  events.stream('subscribe', { topics: ['tool.*', 'rpc.lifecycle'] }),
+  recorder,
+)

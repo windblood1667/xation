@@ -11,6 +11,8 @@ import {
 } from './store.ts'
 import { UsageCalendarError } from './store.ts'
 import type { ToolEvent, UsageEvent } from './store.ts'
+import type { UiActionRequest } from './contracts/ui/types.ts'
+import { consumeUsageEvents } from './watch.ts'
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -96,21 +98,67 @@ const runtime = await serve({
 })
 
 const events = runtime.client('events')
+const ui = runtime.has('ui') ? runtime.client('ui') : null
+const UI_OWNER = 'usage-calendar'
+const UI_COMPONENT = 'usage-calendar.month'
 
-void (async () => {
-  for await (const event of events.stream('subscribe', { topics: ['usage', 'tool.after'] })) {
-    const record = (event ?? {}) as { topic?: unknown; payload?: unknown }
-    const topic = String(record.topic ?? '')
-    const payload = (record.payload ?? {}) as Record<string, unknown>
+function reportUiError(error: unknown): void {
+  process.stderr.write(`usage-calendar UI: ${messageOf(error)}\n`)
+}
+
+async function publishUi(): Promise<void> {
+  if (ui === null) return
+  const now = new Date()
+  const days = Object.keys(loadMonth(xationHome(), now.getFullYear(), now.getMonth() + 1).days).length
+  await ui.call('registerComponent', {
+    owner: UI_OWNER,
+    component: {
+      id: UI_COMPONENT,
+      title: 'Usage this month',
+      body: `${days} active ${days === 1 ? 'day' : 'days'}`,
+      actions: [{ id: 'refresh', label: 'Refresh' }],
+    },
+  })
+  await ui.call('registerVariable', {
+    owner: UI_OWNER,
+    variable: { id: 'usage-calendar.activeDays', value: String(days) },
+  })
+}
+
+if (ui !== null) {
+  void publishUi().catch(reportUiError)
+  void (async () => {
     try {
-      if (topic === 'usage') {
-        recordUsage(xationHome(), payload as UsageEvent)
-      } else if (topic === 'tool.after') {
-        recordTool(xationHome(), payload as ToolEvent)
+      for await (const value of ui.stream(
+        'watchOwner',
+        { owner: UI_OWNER },
+        { timeoutMs: 2_000_000_000 },
+      )) {
+        const request = value as UiActionRequest
+        if (request.componentId === UI_COMPONENT && request.actionId === 'refresh') {
+          await publishUi()
+        }
       }
-      lastError = null
     } catch (error) {
-      lastError = messageOf(error)
+      if (error instanceof Error && error.name === 'AbortError') return
+      reportUiError(error)
     }
-  }
-})()
+  })()
+}
+
+void consumeUsageEvents(
+  events.stream('subscribe', { topics: ['usage', 'tool.after'] }),
+  (record) => {
+    if (record.topic === 'usage') {
+      recordUsage(xationHome(), record.payload as UsageEvent)
+      void publishUi().catch(reportUiError)
+    } else {
+      recordTool(xationHome(), record.payload as ToolEvent)
+      void publishUi().catch(reportUiError)
+    }
+    lastError = null
+  },
+  (error) => {
+    lastError = messageOf(error)
+  },
+)

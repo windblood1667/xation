@@ -39,8 +39,11 @@ export function createClient(
     const controller = new AbortController()
     const signal = controller.signal
     const cancel = () => controller.abort(new DOMException('已取消', 'AbortError'))
-    const timeout = options.timeoutMs ?? (stream ? 900_000 : 135_000)
-    const timer = setTimeout(() => controller.abort(failure('TimeoutError', `请求超时（${timeout} 毫秒）`)), timeout)
+    // 普通调用默认 135 秒；流是长期订阅（例如事件订阅），只受调用方取消和连接断开约束。
+    const timeout = options.timeoutMs ?? (stream ? 0 : 135_000)
+    const timer = timeout > 0
+      ? setTimeout(() => controller.abort(failure('TimeoutError', `请求超时（${timeout} 毫秒）`)), timeout)
+      : null
     let socket: Socket | undefined
     let bindingToken = ''
     let sent = false
@@ -102,7 +105,7 @@ export function createClient(
       }
       throw cause
     } finally {
-      clearTimeout(timer)
+      if (timer !== null) clearTimeout(timer)
       running.delete(controller)
       options.signal?.removeEventListener('abort', cancel)
       signal.removeEventListener('abort', stop)
