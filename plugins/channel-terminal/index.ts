@@ -69,6 +69,7 @@ import { terminalCopy } from './copy.ts'
 import type { TerminalCopy } from './copy.ts'
 import { testConnection } from './connectivity.ts'
 import { startUiContributions } from './ui-contributions.ts'
+import { installTerminalGuard } from './terminal-guard.ts'
 import { appendHistory, loadHistory, searchHistory } from './history.ts'
 import { isTrusted, trustDirectory, trustPath } from './trust.ts'
 import {
@@ -2113,6 +2114,24 @@ function runInteractive(): void {
     },
   })
 
+  let terminalRestored = false
+  const restoreTerminal = (): void => {
+    if (terminalRestored) return
+    terminalRestored = true
+    if (process.stdin.isTTY) process.stdin.setRawMode(false)
+    renderer.close()
+  }
+  const failTerminal = (reason: unknown): void => {
+    const error = reason instanceof Error ? reason : new Error(String(reason))
+    process.stderr.write(`${error.stack ?? error.message}\n`)
+    const message = error.message.replace(/\p{Cc}/gu, ' ')
+    process.stdout.write(
+      `${copy().common.crashNotice(message, path.join(xationHome(), 'logs', 'kernel.log'))}\n`,
+    )
+    process.exit(1)
+  }
+  installTerminalGuard(process, restoreTerminal, failTerminal)
+
   const uiHub = runtime.has('ui')
     ? startUiContributions(runtime.client('ui'), renderer, (message) => {
         process.stderr.write(`UI contributions unavailable: ${message}\n`)
@@ -2210,7 +2229,7 @@ function runInteractive(): void {
     cancelIdleRecap()
     if (keyFlushTimer !== null) clearTimeout(keyFlushTimer)
     if (compactionTimer !== null) clearTimeout(compactionTimer)
-    renderer.close()
+    restoreTerminal()
     runtime.close()
     process.exit(0)
   }

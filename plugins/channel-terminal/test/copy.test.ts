@@ -78,3 +78,12 @@ test('终端词表包含提供商与模型动作菜单及删除提示', () => {
   assert.match(zh.picker.deleteProviderSummary('DeepSeek', 'https://api.example/v1', 2, 'a, b'), /旗下 2 个模型：a, b/)
   assert.match(zh.picker.deleteModelFailed('DeepSeek / chat', 'read only'), /没有改动任何配置/)
 })
+
+test('终端崩溃提示包含错误与日志路径', () => {
+  const en = terminalCopy('en')
+  assert.match(en.common.crashNotice('boom', 'C:/log/kernel.log'), /boom/)
+  assert.match(en.common.crashNotice('boom', 'C:/log/kernel.log'), /C:\/log\/kernel\.log/)
+  const zh = terminalCopy('zh-CN')
+  assert.match(zh.common.crashNotice('boom', 'C:/log/kernel.log'), /终端因错误停止/)
+  assert.match(zh.common.crashNotice('boom', 'C:/log/kernel.log'), /C:\/log\/kernel\.log/)
+})

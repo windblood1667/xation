@@ -19,6 +19,8 @@ const EN = {
       `${reason}: Press y to allow and remember for this session; any other key cancels`,
     dangerConfirm: (remaining: number, action: string) =>
       `Press Enter ${remaining} more times to confirm ${action} · Esc Cancel`,
+    crashNotice: (error: string, log: string) =>
+      `Terminal stopped after an error: ${error}. Next step: check the plugin log at ${log}`,
   },
   clipboard: {
     exitCode: (command: string, status: string) => `${command} exited with code ${status}`,
@@ -724,6 +726,8 @@ const ZH_CN: typeof EN = {
     pressY: (reason) => `${reason}：按 y 允许并记住本次会话，其它键取消`,
     dangerConfirm: (remaining, action) =>
       `再按 ${remaining} 次 Enter 确认 ${action} · Esc 取消`,
+    crashNotice: (error, log) =>
+      `终端因错误停止：${error}。下一步：查看插件日志 ${log}`,
   },
   clipboard: {
     exitCode: (command, status) => `${command} 退出码 ${status}`,
