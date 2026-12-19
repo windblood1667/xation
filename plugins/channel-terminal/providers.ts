@@ -1,6 +1,7 @@
 import { createModelProfile, DEFAULT_MODEL_PROTOCOL, groupModelProviders, normalizeModelProtocol, MODEL_PROFILES_KEY, modelProfileSettings, serializeModelProfiles } from './model-profiles.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import type { ModelProfile, ModelProtocol, ProviderGroup } from './model-profiles.ts'
+import { clearModelOverrideSettings } from './model-override.ts'
 
 export const PROVIDERS_KEY = 'model.providers'
 
@@ -193,15 +194,11 @@ export function reviseProvider(
   }
 }
 
-export async function persistRevision(
-  settings: Pick<Client, 'call'>, revision: NonNullable<ReturnType<typeof reviseProvider>>,
-  active: ModelProfile, signal: AbortSignal,
+async function persistChanges(
+  settings: Pick<Client, 'call'>,
+  changes: ReadonlyArray<{ key: string; value: string }>,
+  signal: AbortSignal,
 ): Promise<void> {
-  const changes = [
-    { key: PROVIDERS_KEY, value: JSON.stringify(revision.providers) },
-    { key: MODEL_PROFILES_KEY, value: serializeModelProfiles(revision.profiles) },
-    ...(active !== revision.active ? modelProfileSettings(revision.active) : []),
-  ]
   const previous = await settings.call('all', {}, { signal })
   if (!previous || typeof previous !== 'object') throw new TypeError('Cannot read settings. Check the settings plugin.')
   const undo: Array<{ key: string; value: string }> = []
@@ -224,6 +221,30 @@ export async function persistRevision(
     if (failures.length) throw new AggregateError(failures, 'Provider rollback failed. Check settings before switching.', { cause })
     throw cause
   }
+}
+
+export async function persistRevision(
+  settings: Pick<Client, 'call'>, revision: NonNullable<ReturnType<typeof reviseProvider>>,
+  active: ModelProfile, signal: AbortSignal,
+): Promise<void> {
+  await persistChanges(settings, [
+    { key: PROVIDERS_KEY, value: JSON.stringify(revision.providers) },
+    { key: MODEL_PROFILES_KEY, value: serializeModelProfiles(revision.profiles) },
+    ...(active !== revision.active ? modelProfileSettings(revision.active) : []),
+  ], signal)
+}
+
+export async function persistDeletion(
+  settings: Pick<Client, 'call'>,
+  revision: DeletionRevision,
+  signal: AbortSignal,
+): Promise<void> {
+  await persistChanges(settings, [
+    { key: PROVIDERS_KEY, value: JSON.stringify(revision.providers) },
+    { key: MODEL_PROFILES_KEY, value: serializeModelProfiles(revision.profiles) },
+    ...modelProfileSettings(revision.base),
+    ...(revision.clearOverride ? clearModelOverrideSettings() : []),
+  ], signal)
 }
 
 export function providerGroups(profiles: readonly ModelProfile[], saved: readonly Provider[]): ProviderGroup[] {

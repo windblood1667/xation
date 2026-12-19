@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { catalogIds, deleteModelRevision, deleteProviderRevision, discoverModels, providerGroups, readProviders, sameModelProfile, saveProvider } from '../providers.ts'
+import { catalogIds, deleteModelRevision, deleteProviderRevision, discoverModels, persistDeletion, providerGroups, readProviders, sameModelProfile, saveProvider } from '../providers.ts'
 import { persistRevision, reviseProvider } from '../providers.ts'
 import type { DeletionContext } from '../providers.ts'
+import { MODEL_OVERRIDE_KEYS, modelOverrideSettings } from '../model-override.ts'
+import { MODEL_PROFILES_KEY, modelProfileSettings, serializeModelProfiles } from '../model-profiles.ts'
 
 const provider = { name: 'demo', baseUrl: 'https://example.test/v1', apiKey: 'fake', models: [] }
 
@@ -226,4 +228,63 @@ test('删除当前模型会停用；删除后台活动模型只清后台选择',
   assert.equal(overrideDelete.clearOverride, true)
   assert.equal(overrideDelete.active.baseUrl, '')
   assert.equal(overrideDelete.base.baseUrl, '')
+})
+
+test('删除写入：写入提供商、模型与清空后的活动设置和临时切换', async () => {
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true } as const
+  const b = { ...a, model: 'b' }
+  const revision = deleteModelRevision({
+    providers: [{ ...provider, models: ['a', 'b'] }],
+    profiles: [a, b],
+    active: b,
+    base: a,
+    sessionOverride: b,
+  }, b)
+  const data = new Map<string, string>([
+    ['model.providers', JSON.stringify([{ ...provider, models: ['a', 'b'] }])],
+    [MODEL_PROFILES_KEY, serializeModelProfiles([a, b])],
+    ...modelProfileSettings(a).map(item => [item.key, item.value] as const),
+    ...modelOverrideSettings(b).map(item => [item.key, item.value] as const),
+    ['theme', 'dark'],
+  ])
+  const settings = { async call(method: string, payload: unknown) {
+    if (method === 'all') return Object.fromEntries(data)
+    const item = payload as { key: string; value: string }
+    data.set(item.key, item.value)
+    return true
+  } }
+  await persistDeletion(settings, revision, new AbortController().signal)
+  assert.equal(data.get('model.providers'), JSON.stringify(revision.providers))
+  assert.equal(data.get(MODEL_PROFILES_KEY), serializeModelProfiles(revision.profiles))
+  for (const item of modelProfileSettings(revision.base)) assert.equal(data.get(item.key), item.value)
+  for (const key of MODEL_OVERRIDE_KEYS) assert.equal(data.get(key), '')
+  assert.equal(data.get('theme'), 'dark')
+})
+
+test('删除写入：中途失败时整体恢复提供商、模型、活动设置和临时切换', async () => {
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true } as const
+  const b = { ...a, model: 'b' }
+  const revision = deleteProviderRevision({
+    providers: [{ ...provider, models: ['a', 'b'] }],
+    profiles: [a, b],
+    active: b,
+    base: a,
+    sessionOverride: b,
+  }, provider)
+  const before = Object.fromEntries([
+    ['model.providers', JSON.stringify([{ ...provider, models: ['a', 'b'] }])],
+    [MODEL_PROFILES_KEY, serializeModelProfiles([a, b])],
+    ...modelProfileSettings(a).map(item => [item.key, item.value] as const),
+    ...modelOverrideSettings(b).map(item => [item.key, item.value] as const),
+    ['theme', 'dark'],
+  ])
+  const data = new Map(Object.entries(before))
+  await assert.rejects(persistDeletion({ async call(method: string, payload: unknown) {
+    if (method === 'all') return Object.fromEntries(data)
+    const item = payload as { key: string; value: string }
+    if (item.key === 'model.override.model') throw new Error('read only')
+    data.set(item.key, item.value)
+    return true
+  } }, revision, new AbortController().signal), /read only/)
+  assert.deepEqual(Object.fromEntries(data), before)
 })
