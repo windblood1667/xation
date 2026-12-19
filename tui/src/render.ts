@@ -2,6 +2,9 @@ import type { ViewMessage, ViewState } from './store.ts'
 import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
+import type { LayoutBox, LayoutNode, LayoutResult, LayoutTheme } from './layout.ts'
+import { computeLayout, layoutNaturalHeight, renderLayoutTemplate } from './layout.ts'
+import { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 import { formatDuration, formatTokens, paintMetricText } from './format.ts'
 import { renderMarkdown } from './markdown.ts'
 import { commandSuggestions, isKnownCommand } from './commands.ts'
@@ -39,7 +42,10 @@ export type ScrollbarHit =
 export interface Renderer {
   render(state: ViewState): void
   redraw(): void
-  update(options: Pick<RendererOptions, 'colors' | 'layout'>): void
+  scrollToBottom(): void
+  update(options: Pick<RendererOptions, 'colors' | 'layout' | 'themeLayout'>): void
+  setVariables(variables: Readonly<Record<string, string>>): void
+  setComponents(components: readonly UiComponentView[]): void
   hover(x: number, y: number): void
   clearHover(): void
   beginSelection(column: number, row: number): boolean
@@ -58,13 +64,31 @@ export interface Renderer {
   hitSearch(x: number, y: number): boolean
   hitAction(x: number, y: number): boolean
   hitScrollbar(x: number, y: number): ScrollbarHit | null
+  hitComponent(x: number, y: number): UiComponentHit | null
   dragScrollbar(target: ScrollbarTarget, y: number, grabOffset: number): number | null
   scrollLimit(): number
   close(): void
 }
 
+export interface UiComponentView {
+  readonly id: string
+  readonly title: string
+  readonly body: string
+  readonly height?: number
+  readonly actions?: readonly {
+    readonly id: string
+    readonly label: string
+  }[]
+}
+
+export interface UiComponentHit {
+  readonly componentId: string
+  readonly actionId: string
+}
+
 interface ScrollbarSpan {
   readonly target: ScrollbarTarget
+  readonly column?: number
   readonly row: number
   readonly height: number
   readonly total: number
@@ -200,18 +224,29 @@ function linksInLine(line: string, row: number): LinkHit[] {
   return hits
 }
 
+export const MIN_USABLE_ROWS = 10
+export const MIN_TRANSCRIPT_ROWS = 1
+
 export function createRenderer(
   terminal: Terminal,
   options: RendererOptions = {},
 ): Renderer {
   let theme = createTheme(options.color ?? true, options.colors)
   let layout: LayoutOptions = { ...DEFAULT_LAYOUT, ...options.layout }
+  let themeLayout: LayoutTheme = options.themeLayout ?? DEFAULT_THEME_LAYOUT
+  let contributionVariables: Readonly<Record<string, string>> = {}
+  let contributionComponents: ReadonlyMap<string, UiComponentView> = new Map()
+  let componentHits: Array<{
+    readonly row: number
+    readonly start: number
+    readonly end: number
+    readonly componentId: string
+    readonly actionId: string
+  }> = []
   const fullRepaint = options.fullRepaint ?? process.platform === 'win32'
 
   let mode: ViewState['mode'] | null = null
   let lastState: ViewState | null = null
-  const printed = new Map<string, number>()
-  const ended = new Set<string>()
   let previousFrame: string[] = []
   let maxWheelScroll = 0
   let transcriptCache: { messages: readonly ViewMessage[]; width: number; body: string[]; insets: number[] } | null = null
@@ -231,20 +266,37 @@ export function createRenderer(
   let baseFrame: string[] = []
   let selection: TextSelection | null = null
   let selectionInsets: number[] = []
+  let contentColumns: { readonly left: number; readonly right: number } | null = null
   let noticeTimer: ReturnType<typeof setTimeout> | null = null
   let notice: { text: string; area: 'tree' | 'input' | 'status' | number } | null = null
+  let noticePlaced = false
   let inputRow = 0
   let inputInset = 0
   let inputText = ''
   let frameWidth = 0
   let frameHeight = 0
-  let promptVisible = false
-  let atLineStart = true
-  let lastModalKey = ''
-  let inlineAskLines = 0
-  let inlineAskKey = ''
-  let inlineCursorHidden = false
+  let cursorHidden = false
   let mouseOn = false
+  let classicLiveHeight = 0
+  let classicShownHistory: string[] = []
+  let classicCovered: string[][] = []
+  let classicLedger: string[] = []
+  let classicCommittedCount = 0
+  let classicCommittedIds: string[] = []
+  let classicCommittedLines: string[] = []
+  let classicLastLive: string[] = []
+  let classicPrelude: string[] = []
+  let classicPreludeLocked = false
+  let classicPreludeStale = false
+  let classicHadMessages = false
+  let classicNeedsClear = false
+  let classicFullReset = false
+  let classicScrollRequested = false
+  let classicColumns = 0
+  let classicRows = 0
+  let classicChromeSource: LayoutTheme | null = null
+  let classicChromeWidth = 0
+  let classicChromeCache: LayoutTheme | null = null
   let statusHits: {
     readonly row: number
     readonly mode: { start: number; end: number }
@@ -302,85 +354,6 @@ export function createRenderer(
     return faultBright
   }
 
-  function setInlineCursor(hidden: boolean): void {
-    if (hidden === inlineCursorHidden) return
-    inlineCursorHidden = hidden
-    terminal.write(hidden ? '\x1b[?25l' : '\x1b[?25h')
-  }
-
-  function clearPrompt(): void {
-    if (!promptVisible) return
-    terminal.write('\r\x1b[K')
-    promptVisible = false
-    atLineStart = true
-  }
-
-  function clearInlineAsk(): void {
-    if (inlineAskLines === 0) return
-    terminal.write(`\r\x1b[${inlineAskLines}A`)
-    for (let index = 0; index < inlineAskLines; index += 1) {
-      terminal.write('\x1b[2K\n')
-    }
-    terminal.write(`\x1b[${inlineAskLines}A`)
-    inlineAskLines = 0
-    inlineAskKey = ''
-    promptVisible = false
-    atLineStart = true
-  }
-
-  function printInlineAsk(state: ViewState, ask: NonNullable<ViewState['ask']>): void {
-    const rows = selectRows(
-      {
-        options: ask.options.map((label) => ({ label })),
-        index: ask.index,
-        ...(ask.allowInput
-          ? {
-              input: {
-                value: ask.secret ? '*'.repeat(ask.value.length) : ask.value,
-                cursor: ask.cursor,
-                placeholder: copyFor(layout.language).placeholders.answer,
-              },
-            }
-          : {}),
-        height: Math.max(1, terminal.rows - 8),
-        width: Math.max(1, terminal.columns - 2),
-      },
-      theme,
-    )
-
-    if (!atLineStart) terminal.write('\n')
-    const question = ask.question.split('\n')
-    for (const line of question) terminal.write(`  ${theme.bold(line)}\n`)
-    for (const row of rows) terminal.write(`  ${row.text}\n`)
-    inlineAskLines = question.length + rows.length
-    inlineAskKey = JSON.stringify(ask)
-    if (ask.keepInput === true && !state.busy) {
-      terminal.write(inlinePrompt(state, terminal.columns))
-      promptVisible = true
-      atLineStart = false
-      return
-    }
-    promptVisible = false
-    atLineStart = true
-  }
-
-  function reprintAll(state: ViewState): void {
-    printed.clear()
-    ended.clear()
-    for (const message of state.messages) {
-      if (message.text.length === 0) continue
-      const text =
-        message.role === 'system' &&
-        (message.tone ?? 'info') === 'info' &&
-        !message.text.includes('\x1b')
-          ? paintMetricText(message.text, theme)
-          : message.text
-      terminal.write(`${rolePrefix(message, theme)}${text}\n`)
-      printed.set(message.id, message.text.length)
-      ended.add(message.id)
-    }
-  }
-
   function hoverIndex(area: string): number | undefined {
     if (hoverKey === null || !hoverKey.startsWith(`${area}:`)) return undefined
     const value = Number(hoverKey.slice(area.length + 1))
@@ -416,95 +389,6 @@ export function createRenderer(
       case 'failed': return theme.yellow(`⚠ ${truncate(message || labels.compactionFailed, room)}`)
       case 'interrupted': return theme.muted(`■ ${truncate(message || labels.compactionInterrupted, room)}`)
     }
-  }
-
-  function renderInline(state: ViewState): void {
-    clearPrompt()
-    // 行内模式下，询问框自己持有光标；主输入行不再保留硬件光标。
-    setInlineCursor(state.ask !== null)
-
-    for (const message of state.messages) {
-      const already = printed.get(message.id) ?? 0
-      const rest = message.text.slice(already)
-
-      if (rest.length > 0) {
-        if (already === 0) terminal.write(rolePrefix(message, theme))
-        const text =
-          message.role === 'system' &&
-          (message.tone ?? 'info') === 'info' &&
-          !rest.includes('\x1b')
-            ? paintMetricText(rest, theme)
-            : rest
-        terminal.write(text)
-        printed.set(message.id, message.text.length)
-        atLineStart = rest.endsWith('\n')
-      }
-
-      if (message.done && !ended.has(message.id) && message.text.length > 0) {
-        terminal.write('\n')
-        ended.add(message.id)
-        atLineStart = true
-      }
-    }
-
-    if (state.compaction && !state.modal && !state.ask) {
-      if (!atLineStart) terminal.write('\n')
-      terminal.write(compactionLine(state, terminal.columns - 1))
-      promptVisible = true
-      atLineStart = false
-      return
-    }
-
-    const modalKey = state.modal === null ? '' : JSON.stringify(state.modal)
-    if (state.modal !== null && modalKey !== lastModalKey) {
-      if (!atLineStart) terminal.write('\n')
-      terminal.write(`${theme.accent(`— ${state.modal.title} —`)}\n`)
-      state.modal.lines.forEach((line, index) => {
-        terminal.write(
-          `${paintModalLine(state.modal as NonNullable<typeof state.modal>, line, index, theme, terminal.columns)}\n`,
-        )
-      })
-      lastModalKey = modalKey
-      atLineStart = true
-    }
-    if (state.modal === null) lastModalKey = ''
-
-    const ask = state.ask
-    if (ask !== null) {
-      const askKey = JSON.stringify(ask)
-      if (askKey !== inlineAskKey) {
-        clearInlineAsk()
-        printInlineAsk(state, ask)
-      }
-      if (ask.keepInput === true && !state.busy && !promptVisible) {
-        terminal.write(inlinePrompt(state, terminal.columns))
-        promptVisible = true
-        atLineStart = false
-      }
-      return
-    }
-    if (inlineAskLines > 0) clearInlineAsk()
-
-    const streaming = state.messages.some((message) => !message.done)
-
-    if (!state.busy && !streaming) {
-      if (!atLineStart) terminal.write('\n')
-      terminal.write(inlinePrompt(state, terminal.columns))
-      promptVisible = true
-      atLineStart = false
-    }
-  }
-
-  function inlinePrompt(state: ViewState, columns: number): string {
-    const width = Math.max(4, columns - 1)
-    const prompt = layout.prompt
-    let window = state.input
-
-    while (window.length > 0 && textWidth(prompt + window) > width) {
-      window = window.slice(1)
-    }
-
-    return `${theme.accent(prompt)}${tintCommand(theme, window)}`
   }
 
   function inputLine(state: ViewState, width: number, cursorVisible = true, promptOverride?: string): string {
@@ -916,52 +800,58 @@ export function createRenderer(
     return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
   }
 
-  function frameLines(state: ViewState): string[] {
-    // 滚动条画在最右列；正文预留一列，避免覆盖该行最后一个字符。
-    const width = Math.max(
-      1,
-      terminal.columns - (layout.scrollbar === 'hidden' ? 0 : 1),
-    )
-    const height = terminal.rows
-    cardHits = []
-    listHits = []
-    modalSelectSpans = []
-    cellHits = []
-    tabHits = []
-    searchRow = 0
-    actionRow = 0
-    inputRow = 0
-    scrollbarSpans = []
-    bottomRow = 0
-    statusHits = { row: 0, mode: { start: 0, end: 0 }, model: null, effort: null }
-    const tabSpans: Array<{
-      readonly index: number
-      readonly start: number
-      readonly begin: number
-      readonly end: number
-    }> = []
-    if (state.setup !== null) return setupLines(state, width, height)
-    if (state.transcript) return transcriptLines(state, width, height)
-    const editorial = theme.editorial && width >= 36 && height >= 12
-    const copy = copyFor(layout.language)
-    const inset = width >= 64 ? 3 : 1
-    const space = ' '.repeat(inset)
-    const measure = width - 2 * inset
-    const lines: string[] = ['']
-    const bodyRow = lines.length + 1
+  function componentWidth(box: LayoutBox): number {
+    return Math.max(1, box.width - (layout.scrollbar === 'hidden' ? 0 : 1))
+  }
 
-    const bodyGap = state.messages.length > 0 ? 1 : 0
-    const capacity = Math.max(0, height - 9)
+  function prepareSuggestions(
+    state: ViewState,
+    width: number,
+  ): {
+    readonly rows: ReturnType<typeof selectRows>
+    readonly visible: number
+  } {
+    const capacity = Math.max(0, terminal.rows - 9)
     const suggestionLimit = Math.min(layout.suggestionLimit, capacity)
     const suggestions =
       state.modal === null && state.ask === null && suggestionLimit > 0
         ? commandSuggestions(state.input, Number.POSITIVE_INFINITY, layout.language)
         : []
-    const visibleSuggestions = Math.min(suggestions.length, suggestionLimit)
+    const visible = Math.min(suggestions.length, suggestionLimit)
+    const rows = selectRows(
+      {
+        options: suggestions.map((command) => ({
+          label: command.name,
+          description: truncate(command.description, layout.suggestionWidth),
+        })),
+        index: state.completionIndex,
+        height: suggestionLimit,
+        width: Math.max(1, width - 2),
+        ...(hoverIndex('suggestion') === undefined
+          ? {}
+          : { hoverIndex: hoverIndex('suggestion') }),
+      },
+      theme,
+    )
+    return { rows, visible }
+  }
+
+  function prepareAsk(
+    state: ViewState,
+    width: number,
+  ): {
+    readonly questionLines: readonly string[]
+    readonly rows: ReturnType<typeof selectRows>
+    readonly keepInput: boolean
+    readonly gapAfterQuestion: number
+    readonly gapBeforeFooter: number
+    readonly height: number
+  } {
     const ask = state.ask
-    const askQuestionLines = ask === null ? [] : ask.question.split('\n')
+    const copy = copyFor(layout.language)
+    const questionLines = ask === null ? [] : ask.question.split('\n')
     const askHover = hoverIndex('ask')
-    const askRows =
+    const rows =
       ask === null
         ? []
         : selectRows(
@@ -977,24 +867,60 @@ export function createRenderer(
                     },
                   }
                 : {}),
-              height: Math.max(1, height - 8),
+              height: Math.max(1, terminal.rows - 8),
               width: Math.max(1, width - 2),
               ...(askHover === undefined ? {} : { hoverIndex: askHover }),
             },
             theme,
           )
-    const keepInput = ask?.keepInput === true
-    const askGapAfterQuestion =
-      ask !== null && askQuestionLines.length > 0 && askRows.length > 0 ? 1 : 0
-    const askGapBeforeFooter = ask === null ? 0 : 1
-    const askSpacers = askGapAfterQuestion + askGapBeforeFooter
-    const bottomHeight =
-      ask === null
-        ? 3
-        : askQuestionLines.length + askRows.length + (keepInput ? 3 : 0) + askSpacers
+    const gapAfterQuestion =
+      ask !== null && questionLines.length > 0 && rows.length > 0 ? 1 : 0
+    const gapBeforeFooter = ask === null ? 0 : 1
+    return {
+      questionLines,
+      rows,
+      keepInput: ask?.keepInput === true,
+      gapAfterQuestion,
+      gapBeforeFooter,
+      height: questionLines.length + gapAfterQuestion + rows.length,
+    }
+  }
+
+  function composerHeight(state: ViewState): number {
+    if (state.ask === null) return 3
+    return (state.ask.keepInput === true ? 3 : 0) + 1
+  }
+
+  function preparePanel(
+    state: ViewState,
+    width: number,
+  ): {
+    readonly lines: string[]
+    readonly pinned: number
+    readonly reserve: number
+    readonly bodyHeight: number
+    readonly height: number
+    readonly tabs: Array<{
+      readonly index: number
+      readonly start: number
+      readonly begin: number
+      readonly end: number
+    }>
+    readonly selectSpans: Array<{ readonly index: number; readonly start: number; readonly end: number }>
+    readonly searchRow: number
+  } {
     const modal = state.modal
-    const panelLines: string[] = []
+    const lines: string[] = []
+    const tabs: Array<{
+      readonly index: number
+      readonly start: number
+      readonly begin: number
+      readonly end: number
+    }> = []
+    const selectSpans: Array<{ readonly index: number; readonly start: number; readonly end: number }> = []
+    let searchRow = 0
     if (modal !== null) {
+      const copy = copyFor(layout.language)
       const marker =
         modal.tabFocus === 'content' &&
         modal.searchActive !== true &&
@@ -1003,14 +929,14 @@ export function createRenderer(
           : ''
       const titleText = `${marker}— ${modal.title} —`
       const titlePadding = ' '.repeat(Math.max(0, width - textWidth(titleText)))
-      panelLines.push(theme.surface(`${theme.accent(titleText)}${titlePadding}`))
-      const tabs = modal.tabs
-      if (tabs !== undefined && tabs.length > 0) {
-        const active = Math.max(0, Math.min(modal.tabIndex ?? 0, tabs.length - 1))
-        const start = panelLines.length
+      lines.push(theme.surface(`${theme.accent(titleText)}${titlePadding}`))
+      const tabLabels = modal.tabs
+      if (tabLabels !== undefined && tabLabels.length > 0) {
+        const active = Math.max(0, Math.min(modal.tabIndex ?? 0, tabLabels.length - 1))
+        const start = lines.length
         let cursor = 1
         const parts: string[] = []
-        tabs.forEach((label, index) => {
+        tabLabels.forEach((label, index) => {
           const tabWidth = textWidth(label) + 2
           const focusedTabs = modal.tabFocus === 'tabs'
           const hovered = hoverKey === `tab:${index}`
@@ -1025,10 +951,10 @@ export function createRenderer(
                   : theme.muted(` ${label} `)
                 : theme.muted(` ${label} `),
           )
-          tabSpans.push({ index, start, begin: cursor, end: cursor + tabWidth })
+          tabs.push({ index, start, begin: cursor, end: cursor + tabWidth })
           cursor += tabWidth + 1
         })
-        panelLines.push(` ${parts.join(' ')}`)
+        lines.push(` ${parts.join(' ')}`)
       }
       const selectCount = modal.selectCount ?? 0
       const modalHover = hoverIndex('modal')
@@ -1041,8 +967,8 @@ export function createRenderer(
             ? `${modal.search}${theme.reversed(' ')}`
             : `${theme.reversed(' ')}${theme.dim(placeholder)}`
           : theme.dim(hasText ? modal.search : placeholder)
-        panelLines.push(`  ${theme.accent('/')} ${body}`)
-        searchRow = panelLines.length - 1
+        lines.push(`  ${theme.accent('/')} ${body}`)
+        searchRow = lines.length - 1
       }
       modal.lines.forEach((line, index) => {
         const mapped = modal.selectIndices?.[index] ?? index
@@ -1050,8 +976,8 @@ export function createRenderer(
           modal.dismissible === true &&
           (modal.reserve ?? 0) > 0 &&
           index === modal.lines.length - 1
-        const start = panelLines.length
-        panelLines.push(
+        const start = lines.length
+        lines.push(
           paintModalLine(
             modal,
             line,
@@ -1063,48 +989,339 @@ export function createRenderer(
           ),
         )
         if (index < selectCount) {
-          modalSelectSpans.push({ index: mapped, start, end: panelLines.length })
+          selectSpans.push({ index: mapped, start, end: lines.length })
         }
       })
     }
+
+    const ask = prepareAsk(state, width)
+    const suggestions = prepareSuggestions(state, width)
+    const bodyGap = state.messages.length > 0 ? 1 : 0
+    const bottomHeight =
+      ask.questionLines.length +
+      ask.rows.length +
+      (ask.keepInput ? 3 : 0) +
+      ask.gapAfterQuestion +
+      ask.gapBeforeFooter
+    // Reserve the top rule, message gap, composer (3), status/shortcuts (2),
+    // plus a minimum transcript area so small windows never squeeze input away.
+    const fixedOutsidePanel = 1 + bodyGap + bottomHeight + suggestions.visible + 3 + 1 + 1
     const maxPanel = Math.max(
       1,
-      height - 3 - bottomHeight - visibleSuggestions - bodyGap - 1,
+      terminal.rows - fixedOutsidePanel - MIN_TRANSCRIPT_ROWS,
     )
     let pinned = 0
     let reserve = 0
-    let panelBodyHeight = 0
+    let bodyHeight = 0
     if (modal !== null) {
       const chrome =
         1 +
         (modal.tabs !== undefined && modal.tabs.length > 0 ? 1 : 0) +
         (modal.search !== undefined ? 1 : 0)
-      pinned = Math.max(0, Math.min(modal.pinned ?? chrome, panelLines.length))
-      reserve = Math.max(0, Math.min(modal.reserve ?? 0, panelLines.length - pinned))
+      pinned = Math.max(0, Math.min(modal.pinned ?? chrome, lines.length))
+      reserve = Math.max(0, Math.min(modal.reserve ?? 0, lines.length - pinned))
       if (pinned + reserve + 1 > maxPanel) {
         reserve = Math.max(0, Math.min(reserve, maxPanel - pinned - 1))
         if (pinned + reserve + 1 > maxPanel) pinned = Math.max(0, maxPanel - reserve - 1)
       }
-      panelBodyHeight = Math.max(
+      bodyHeight = Math.max(
         1,
         Math.min(Math.max(1, layout.panelHeight), maxPanel - pinned - reserve),
       )
     }
-    const panelHeight = pinned + panelBodyHeight + reserve
-    const baseHeight = Math.max(
-      1,
-      height -
-        3 -
-        lines.length +
-        1 -
-        bottomHeight -
-        panelHeight -
-        visibleSuggestions -
-        bodyGap,
+    return {
+      lines,
+      pinned,
+      reserve,
+      bodyHeight,
+      height: pinned + bodyHeight + reserve,
+      tabs,
+      selectSpans,
+      searchRow,
+    }
+  }
+
+  function layoutValues(state: ViewState): Record<string, string> {
+    const copy = copyFor(layout.language)
+    const clean = (value: string): string =>
+      stripAnsi(value).replace(/\p{Cc}/gu, ' ').slice(0, 512)
+    const custom = Object.fromEntries(
+      Object.entries(contributionVariables).map(([key, value]) => [key, clean(value)]),
     )
-    const empty = state.messages.every(item => item.role === 'system')
+    return {
+      ...custom,
+      session: clean(state.sessionName.length > 0 ? state.sessionName : state.cwd),
+      cwd: clean(state.cwd),
+      model: clean(state.status.model),
+      mode: clean(state.status.mode),
+      effort: clean(state.effort ?? 'off'),
+      tokens: state.sessionTokens > 0 ? `${formatTokens(state.sessionTokens)} tok` : '',
+      context: state.contextPct === null ? '' : `ctx ${state.contextPct}%`,
+      working: clean(state.busy
+        ? fillFormat(layout.workingFormat, {
+            time: formatDuration(state.status.elapsedMs),
+            tokens: formatTokens(state.status.tokens),
+          })
+        : state.compaction?.phase === 'running'
+          ? copy.timeline.compacting
+          : ''),
+      notification: notice === null ? '' : clean(`✓ ${notice.text}`),
+      fill: '',
+    }
+  }
+
+  function styleLine(text: string, style: LayoutBox['style']): string {
+    switch (style) {
+      case 'accent':
+        return theme.accent(text)
+      case 'muted':
+        return theme.muted(text)
+      case 'faint':
+        return theme.faint(text)
+      case 'surface':
+        return theme.surface(text)
+      case 'green':
+        return theme.green(text)
+      case 'red':
+        return theme.red(text)
+      default:
+        return text
+    }
+  }
+
+  interface ComponentDefinition {
+    readonly measure: (state: ViewState, width: number) => number
+    readonly render: (state: ViewState, box: LayoutBox) => string[]
+  }
+
+  const componentDefinitions = new Map<string, ComponentDefinition>()
+
+  function registerComponent(id: string, definition: ComponentDefinition): void {
+    componentDefinitions.set(id, definition)
+  }
+
+  registerComponent('transcript', {
+    measure: () => 1,
+    render: (state, box) => renderTranscriptComponent(state, box),
+  })
+  registerComponent('message-gap', {
+    measure: (state) => (state.messages.length > 0 ? 1 : 0),
+    render: () => [''],
+  })
+  registerComponent('panel', {
+    measure: (state, width) => preparePanel(state, width).height,
+    render: (state, box) => renderPanelComponent(state, box),
+  })
+  registerComponent('back-to-bottom', {
+    measure: (state) => (state.scroll > 0 && state.modal === null && state.ask === null ? 1 : 0),
+    render: (state, box) => {
+      const copy = copyFor(layout.language)
+      const text = state.unread > 0
+        ? fillFormat(copy.backToBottomUnread, { count: String(state.unread) })
+        : copy.backToBottom
+      const label = ` ${text} `
+      bottomRow = box.y + 1
+      return [`  ${hoverKey === 'bottom' ? theme.selection(theme.bold(label)) : theme.hover(label)}`]
+    },
+  })
+  registerComponent('suggestions', {
+    measure: (state, width) => prepareSuggestions(state, width).visible,
+    render: (state, box) => {
+      const width = componentWidth(box)
+      const prepared = prepareSuggestions(state, width)
+      return prepared.rows.map((row, index) => {
+        listHits.push({ area: 'suggestion', index: row.index, row: box.y + index + 1 })
+        return `  ${row.text}`
+      })
+    },
+  })
+  registerComponent('ask', {
+    measure: (state, width) => prepareAsk(state, width).height,
+    render: (state, box) => {
+      const prepared = prepareAsk(state, componentWidth(box))
+      const out: string[] = []
+      for (const line of prepared.questionLines) out.push(`  ${theme.bold(line)}`)
+      if (prepared.gapAfterQuestion > 0) out.push('')
+      prepared.rows.forEach((row, index) => {
+        out.push(`  ${row.text}`)
+        listHits.push({ area: 'ask', index: row.index, row: box.y + out.length })
+      })
+      return out
+    },
+  })
+  registerComponent('composer', {
+    measure: (state) => composerHeight(state),
+    render: (state, box) => renderComposerComponent(state, box),
+  })
+  registerComponent('statusline', {
+    measure: () => 1,
+    render: (state, box) => {
+      const width = componentWidth(box)
+      const status = buildStatus(state, width)
+      statusHits = {
+        row: box.y + 1,
+        mode: { start: status.mode.start + box.x, end: status.mode.end + box.x },
+        model: status.model === null
+          ? null
+          : { start: status.model.start + box.x, end: status.model.end + box.x },
+        effort: status.effort === null
+          ? null
+          : { start: status.effort.start + box.x, end: status.effort.end + box.x },
+      }
+      return [status.line]
+    },
+  })
+  registerComponent('shortcuts', {
+    measure: () => 1,
+    render: (state, box) => {
+      if (state.ask !== null) actionRow = box.y + 1
+      return [shortcutLine(state, componentWidth(box))]
+    },
+  })
+  registerComponent('session', {
+    measure: () => 1,
+    render: (state, box) => {
+      const width = componentWidth(box)
+      const label = state.sessionName.length > 0 ? state.sessionName : state.cwd
+      return [theme.accent(truncate(label, width))]
+    },
+  })
+  registerComponent('notification', {
+    measure: () => (notice === null ? 0 : 1),
+    render: (_state, box) => {
+      if (notice === null) return []
+      noticePlaced = true
+      return [theme.green(truncate(`✓ ${notice.text}`, componentWidth(box)))]
+    },
+  })
+
+  function renderPanelComponent(state: ViewState, box: LayoutBox): string[] {
+    const direction = box.direction ?? 'forward'
+    void direction
+    const width = componentWidth(box)
+    const prepared = preparePanel(state, width)
+    const modal = state.modal
+    if (modal === null) return []
+    const body = prepared.lines.slice(prepared.pinned, prepared.lines.length - prepared.reserve)
+    const bodyMaxScroll = Math.max(0, body.length - prepared.bodyHeight)
+    let bodyOffset = Math.min(state.scroll, bodyMaxScroll)
+    if (modal.ensureVisible !== undefined) {
+      const span = prepared.selectSpans.find((item) => item.index === modal.ensureVisible)
+      if (span !== undefined) {
+        const start = span.start - prepared.pinned
+        const end = span.end - prepared.pinned
+        if (start < bodyOffset) bodyOffset = start
+        else if (end > bodyOffset + prepared.bodyHeight) bodyOffset = end - prepared.bodyHeight
+        bodyOffset = Math.max(0, Math.min(bodyOffset, bodyMaxScroll))
+      }
+    }
+    const out: string[] = []
+    for (const line of prepared.lines.slice(0, prepared.pinned)) out.push(line)
+    for (let index = 0; index < prepared.bodyHeight; index += 1) {
+      out.push(body[bodyOffset + index] ?? '')
+    }
+    for (const line of prepared.lines.slice(prepared.lines.length - prepared.reserve)) out.push(line)
+    if (modal.dismissible === true && prepared.reserve > 0) {
+      actionRow = box.y + prepared.height
+    }
+
+    const panelStartRow = box.y + 1
+    const bodyStartRow = panelStartRow + prepared.pinned
+    scrollbarSpans.push({
+      target: 'modal',
+      column: box.x + box.width,
+      row: bodyStartRow,
+      height: prepared.bodyHeight,
+      total: body.length,
+      offset: bodyOffset,
+    })
+    for (const tab of prepared.tabs) {
+      if (tab.start < 0 || tab.start >= prepared.pinned) continue
+      tabHits.push({
+        index: tab.index,
+        start: tab.begin + box.x,
+        end: tab.end + box.x,
+        row: panelStartRow + tab.start,
+      })
+    }
+    for (const span of prepared.selectSpans) {
+      const local = span.start - prepared.pinned - bodyOffset
+      if (local < 0 || local >= prepared.bodyHeight) continue
+      listHits.push({ area: 'modal', index: span.index, row: bodyStartRow + local })
+    }
+    for (const cell of modal.cells ?? []) {
+      const local = cell.row - bodyOffset
+      if (local < 0 || local >= prepared.bodyHeight) continue
+      cellHits.push({
+        index: cell.index,
+        start: cell.start + box.x,
+        end: cell.end + box.x,
+        row: bodyStartRow + local,
+      })
+    }
+    if (prepared.searchRow > 0) {
+      searchRow = prepared.searchRow < prepared.pinned ? panelStartRow + prepared.searchRow : 0
+    }
+    return out
+  }
+
+  function renderComposerComponent(state: ViewState, box: LayoutBox): string[] {
+    const width = componentWidth(box)
+    const editorial = theme.editorial && width >= 36 && terminal.rows >= 12
+    const inset = width >= 64 ? 3 : 1
+    const space = ' '.repeat(inset)
+    const measure = width - 2 * inset
+    const modal = state.modal
+    const ask = state.ask
+    const keepInput = ask?.keepInput === true
+    const lines: string[] = []
+    if (ask === null || keepInput) {
+      inputRow = box.y + 2
+      const active = !modal && !ask && state.focusCard < 0
+      const innerWidth = Math.max(0, width - 2)
+      if (editorial) {
+        const saved = layout.prompt
+        const prompt = saved === '> ' || saved === 'Enter >' ? '' : saved
+        inputInset = box.x + inset + textWidth(prompt)
+        const inputRule = space + theme.accent('─'.repeat(measure))
+        lines.push(inputRule)
+        lines.push(space + inputLine(state, measure, active, prompt))
+        lines.push(inputRule)
+      } else {
+        inputInset = box.x + 1 + textWidth(layout.prompt)
+        lines.push(theme.muted(`╭${'─'.repeat(innerWidth)}╮`))
+        lines.push(`${theme.muted('│')}${inputLine(state, innerWidth, active, layout.prompt)}${theme.muted('│')}`)
+        lines.push(theme.muted(`╰${'─'.repeat(innerWidth)}╯`))
+      }
+    }
+    if (ask !== null) lines.push('')
+    return lines
+  }
+
+  interface TimelineBody {
+    readonly body: string[]
+    readonly insets: number[]
+    readonly spans: Array<{ id: string; start: number; end: number }>
+    readonly ends: Array<{ lines: number; spans: number; treeOpen: boolean }>
+  }
+
+  function buildTimelineBody(
+    state: ViewState,
+    width: number,
+    editorial: boolean,
+    reverse: boolean,
+    baseHeight: number,
+    bodyGap: number,
+    useCache = true,
+  ): TimelineBody {
+    const copy = copyFor(layout.language)
+    const inset = width >= 64 ? 3 : 1
+    const space = ' '.repeat(inset)
+    const measure = width - 2 * inset
+    const modal = state.modal
+    const empty = state.messages.every((item) => item.role === 'system')
     const cardHover = hoverKey?.startsWith('card:') ? hoverKey : null
-    const cached = !empty && timeline && timeline.width === width && timeline.editorial === editorial &&
+    const cached = useCache && !reverse && !empty && timeline && timeline.width === width && timeline.editorial === editorial &&
       timeline.focus === state.focusCard && timeline.hover === cardHover &&
       timeline.expand === state.expandTools && timeline.expanded === state.expandedCards ? timeline : null
     let unchanged = 0
@@ -1115,58 +1332,48 @@ export function createRenderer(
     const ends = cached?.ends ?? []
     ends.length = unchanged
     const last = ends.at(-1)
-    let body = cached?.body ?? []
+    const body = cached?.body ?? []
     const insets = cached?.insets ?? []
     const spans = cached?.spans ?? []
     body.length = last?.lines ?? 0
     insets.length = body.length
     spans.length = last?.spans ?? 0
-    function appendBody(line: string, inset: number): void {
-      insets[body.length] = inset
+    function appendBody(line: string, insetValue: number): void {
+      insets[body.length] = insetValue
       body.push(line)
     }
     let treeOpen = last?.treeOpen ?? false
     const agentOpener = (margin: number): string =>
       editorial
-        ? space +
-          theme.accent(padToWidth(copy.timeline.agent, margin - inset)) +
-          theme.accent('◆ ')
-        : theme.accent(padToWidth(copy.timeline.agent, margin)) +
-          theme.accent('◆ ')
-
+        ? space + theme.accent(padToWidth(copy.timeline.agent, margin - inset)) + theme.accent('◆ ')
+        : theme.accent(padToWidth(copy.timeline.agent, margin)) + theme.accent('◆ ')
     if (editorial && layout.banner && empty && !modal) {
-      const entry = (label: string, value: string): string => space + theme.accent(padToWidth(label, 11)) + truncate(value, Math.max(1, measure - 11))
+      const entry = (label: string, value: string): string =>
+        space + theme.accent(padToWidth(label, 11)) + truncate(value, Math.max(1, measure - 11))
       body.push('', entry(copy.empty.project, state.cwd || '.'),
         entry(copy.empty.model, state.status.model || copy.empty.notConfigured),
         entry(copy.empty.plugins, String(state.plugins.length)), '')
-      if (baseHeight + bodyGap >= 12) body.push(entry(copy.empty.start, copy.empty.startHint),
-        entry(copy.empty.appearance, copy.empty.appearanceHint),
-        entry(copy.empty.sessions, copy.empty.sessionsHint), '')
+      if (baseHeight + bodyGap >= 12) {
+        body.push(entry(copy.empty.start, copy.empty.startHint),
+          entry(copy.empty.appearance, copy.empty.appearanceHint),
+          entry(copy.empty.sessions, copy.empty.sessionsHint), '')
+      }
     }
     if (!editorial && state.messages.length === 0 && layout.banner) {
-      body = welcome(state, width)
+      body.splice(0, body.length, ...welcome(state, width))
     } else {
       const renderMessage = (message: ViewMessage, index: number): void => {
         if (message.role === 'user') treeOpen = false
-
         if (message.role === 'worked') {
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
-          const available = Math.max(
-            4,
-            width - margin - 4 - (editorial ? inset : 0),
-          )
+          const available = Math.max(4, width - margin - 4 - (editorial ? inset : 0))
           const wrapped = wrap(message.text, available)
-          const paint = (line: string): string =>
-            paintMetricText(line, theme, theme.faint)
-
+          const paint = (line: string): string => paintMetricText(line, theme, theme.faint)
           appendBody(`${gutter}${theme.faint('│')}`, Infinity)
           wrapped.forEach((line, lineIndex) => {
             if (lineIndex === 0) {
-              appendBody(
-                `${gutter}${theme.faint('└ ')}${theme.accent('◆ ')}${paint(line)}`,
-                margin + 4,
-              )
+              appendBody(`${gutter}${theme.faint('└ ')}${theme.accent('◆ ')}${paint(line)}`, margin + 4)
               return
             }
             appendBody(`${' '.repeat(margin + 4)}${paint(line)}`, margin + 4)
@@ -1174,17 +1381,12 @@ export function createRenderer(
           treeOpen = false
           return
         }
-
         if (message.role === 'interrupted') {
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
-          const available = Math.max(
-            4,
-            width - margin - 4 - (editorial ? inset : 0),
-          )
+          const available = Math.max(4, width - margin - 4 - (editorial ? inset : 0))
           const wrapped = wrap(message.text, available)
-          const paint = (line: string): string =>
-            paintMetricText(line, theme, theme.faint)
+          const paint = (line: string): string => paintMetricText(line, theme, theme.faint)
           if (!treeOpen && margin > 0) {
             if (index > 0 && layout.spacing === 1) body.push('')
             appendBody(agentOpener(margin), Infinity)
@@ -1192,10 +1394,7 @@ export function createRenderer(
           appendBody(`${gutter}${theme.faint('│')}`, Infinity)
           wrapped.forEach((line, lineIndex) => {
             if (lineIndex === 0) {
-              appendBody(
-                `${gutter}${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}${paint(line)}`,
-                margin + 4,
-              )
+              appendBody(`${gutter}${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}${paint(line)}`, margin + 4)
               return
             }
             appendBody(`${' '.repeat(margin + 4)}${paint(line)}`, margin + 4)
@@ -1203,7 +1402,6 @@ export function createRenderer(
           treeOpen = false
           return
         }
-
         if (message.role === 'system' && treeOpen) {
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
@@ -1216,25 +1414,34 @@ export function createRenderer(
                 ? theme.green('▪ ')
                 : theme.gray('▪ ')
           const prefix = `${gutter}${marker}`
-          const available = Math.max(
-            4,
-            width - margin - PREFIX_WIDTH - (editorial ? inset : 0),
-          )
-          const paint = (line: string): string =>
-            line.includes('\x1b') ? line : theme.faint(line)
-          const wrapped = wrap(message.text, available)
-          wrapped.forEach((line, lineIndex) => {
-            appendBody(
-              lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`,
-              margin + PREFIX_WIDTH,
-            )
+          const available = Math.max(4, width - margin - PREFIX_WIDTH - (editorial ? inset : 0))
+          const paint = (line: string): string => line.includes('\x1b') ? line : theme.faint(line)
+          wrap(message.text, available).forEach((line, lineIndex) => {
+            appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`, margin + PREFIX_WIDTH)
           })
           return
         }
-
-        const node = message.role !== 'user' && message.role !== 'system'
+        if (message.role === 'system') {
+          if (index > 0 && layout.spacing === 1) appendBody('', Infinity)
+          const margin = width >= 64 ? 9 : 0
+          const indent = editorial && margin > 0 ? space : ''
+          const rail = `${indent}  `
+          const marker = rolePrefix(message, theme)
+          const prefix = `${indent}${marker}`
+          const firstInset = textWidth(stripAnsi(prefix))
+          const available = Math.max(2, width - firstInset - (editorial ? inset : 0))
+          const paint =
+            (message.tone ?? 'info') === 'info'
+              ? (line: string) => line.includes('\x1b') ? line : paintMetricText(line, theme, theme.faint)
+              : (line: string) => line
+          wrap(message.text, available).forEach((line, lineIndex) => {
+            appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`, firstInset)
+          })
+          return
+        }
+        const node = message.role !== 'user'
         const chain = node && treeOpen
-        const margin = message.role !== 'system' && width >= 64 ? 9 : 0
+        const margin = width >= 64 ? 9 : 0
         const gutter = ' '.repeat(margin)
         const rail = gutter + (node ? theme.faint('│ ') : '  ')
         const opensAgent = node && !chain && margin > 0
@@ -1263,7 +1470,6 @@ export function createRenderer(
         const firstInset = textWidth(stripAnsi(prefix))
         const railInset = margin + PREFIX_WIDTH
         const available = Math.max(2, width - Math.max(firstInset, railInset) - (editorial ? inset : 0))
-
         function cardHeader(title: string, hint: string, focused: boolean): void {
           let first = true
           const cleanTitle = stripAnsi(title).replace(/[\r\n\t]/g, ' ')
@@ -1277,88 +1483,123 @@ export function createRenderer(
             first = false
           }
         }
-
         function cardDetail(detail: string): void {
           for (const line of wrapCells(stripAnsi(detail).replace(/\r/g, ''), available)) {
             appendBody(`${rail}${theme.dim(line)}`, railInset)
           }
         }
-
         if (message.role === 'assistant') {
-          const rendered = renderMarkdown(message.text, available, theme)
-          rendered.forEach((line, lineIndex) => {
+          renderMarkdown(message.text, available, theme).forEach((line, lineIndex) => {
             appendBody(lineIndex === 0 ? `${prefix}${line}` : `${rail}${line}`, lineIndex === 0 ? firstInset : railInset)
           })
           return
         }
-
         if (message.role === 'thinking') {
           const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools !== state.expandedCards.includes(message.id)
           const detail = message.text.length === 0 ? copy.timeline.thinkingEmpty : message.text
-          const lines = message.text.length === 0 ? 0 : message.text.split('\n').length
+          const lineCount = message.text.length === 0 ? 0 : message.text.split('\n').length
           const start = body.length
           cardHeader('', expanded ? copy.timeline.thinkingExpanded :
-            fillFormat(copy.timeline.thinkingCollapsed, { count: String(lines) }), focused)
+            fillFormat(copy.timeline.thinkingCollapsed, { count: String(lineCount) }), focused)
           if (expanded) cardDetail(detail)
           spans.push({ id: message.id, start, end: body.length })
           return
         }
-
         if (message.role === 'tool') {
           const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools !== state.expandedCards.includes(message.id)
           const title = message.title ?? copy.timeline.toolFallback
-          const detail = message.text
           const start = body.length
-          cardHeader(title, expanded ? copy.timeline.toolExpanded :
-            fillFormat(copy.timeline.toolCollapsed, { count: String(detail.split('\n').length) }), focused)
-          if (expanded) cardDetail(detail)
+          cardHeader(title, expanded ? copy.timeline.toolExpanded : copy.timeline.toolCollapsed, focused)
+          if (expanded) cardDetail(message.text)
           spans.push({ id: message.id, start, end: body.length })
           return
         }
-
         if (message.role === 'agent') {
           const status = message.agentStatus ?? (message.done ? 'done' : 'running')
           const statusLabel =
-            status === 'cancelled'
-              ? copy.timeline.agentCancelled
-              : status === 'failed'
-                ? copy.timeline.agentFailed
-                : status === 'done'
-                  ? copy.timeline.agentDone
-                  : copy.timeline.agentRunning
+            status === 'cancelled' ? copy.timeline.agentCancelled :
+              status === 'failed' ? copy.timeline.agentFailed :
+                status === 'done' ? copy.timeline.agentDone : copy.timeline.agentRunning
           const title = message.title ?? copy.timeline.agentFallback
-          const lines = message.text.split('\n').filter((line) => line.length > 0)
-          const visible = state.expandTools ? lines : lines.slice(-4)
+          const messageLines = message.text.split('\n').filter((line) => line.length > 0)
+          const visibleLines = state.expandTools ? messageLines : messageLines.slice(-4)
           cardHeader(title, ` ${statusLabel}`, false)
-          for (const line of visible) cardDetail(line)
+          for (const line of visibleLines) cardDetail(line)
           return
         }
-
-        const paint =
-          message.role === 'system' && (message.tone ?? 'info') === 'info'
-            ? (line: string) =>
-                line.includes('\x1b') ? line : paintMetricText(line, theme, theme.faint)
-            : (line: string) => line
-        const wrapped = wrap(message.text, available)
-        wrapped.forEach((line, lineIndex) => {
-          appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`, lineIndex === 0 ? firstInset : railInset)
+        wrap(message.text, available).forEach((line, lineIndex) => {
+          appendBody(lineIndex === 0 ? `${prefix}${line}` : `${rail}${line}`, lineIndex === 0 ? firstInset : railInset)
         })
       }
+      const groupStarts: number[] = reverse ? [0] : []
       for (let index = unchanged; index < state.messages.length; index++) {
         const message = state.messages[index]
         if (message === undefined) continue
+        if (reverse && message.role === 'user' && body.length > 0) {
+          groupStarts.push(body.length)
+        }
         renderMessage(message, index)
         ends.push({ lines: body.length, spans: spans.length, treeOpen })
       }
+      if (reverse && groupStarts.length > 0) {
+        const boundaries = [...new Set(groupStarts), body.length]
+        const nextBody: string[] = []
+        const nextInsets: number[] = []
+        const lineMap = new Map<number, number>()
+        for (let group = boundaries.length - 2; group >= 0; group -= 1) {
+          const from = boundaries[group] ?? 0
+          const to = boundaries[group + 1] ?? body.length
+          for (let line = from; line < to; line += 1) {
+            lineMap.set(line, nextBody.length)
+            nextBody.push(body[line] ?? '')
+            nextInsets.push(insets[line] ?? 0)
+          }
+        }
+        body.length = 0
+        body.push(...nextBody)
+        insets.length = 0
+        insets.push(...nextInsets)
+        const remapped = spans.map((span) => {
+          const mapped = Array.from({ length: span.end - span.start }, (_, offset) => {
+            return lineMap.get(span.start + offset) ?? span.start + offset
+          })
+          return {
+            ...span,
+            start: mapped.length === 0 ? span.start : Math.min(...mapped),
+            end: mapped.length === 0 ? span.end : Math.max(...mapped) + 1,
+          }
+        })
+        spans.splice(0, spans.length, ...remapped)
+      }
     }
-
-    timeline = empty ? null : {
-      messages: state.messages, width, editorial, focus: state.focusCard, hover: cardHover,
-      expand: state.expandTools, expanded: state.expandedCards, body, insets, spans, ends,
+    if (useCache) {
+      timeline = empty || reverse ? null : {
+        messages: state.messages, width, editorial, focus: state.focusCard, hover: cardHover,
+        expand: state.expandTools, expanded: state.expandedCards, body, insets, spans, ends,
+      }
     }
+    return { body, insets, spans, ends }
+  }
 
+  function renderTranscriptComponent(state: ViewState, box: LayoutBox): string[] {
+    const reverse = box.direction === 'reverse'
+    const width = componentWidth(box)
+    const height = terminal.rows
+    const editorial = theme.editorial && width >= 36 && height >= 12
+    const modal = state.modal
+    const ask = state.ask
+    const bodyGap = state.messages.length > 0 ? 1 : 0
+    const backHeight = state.scroll > 0 && modal === null && ask === null ? 1 : 0
+    const baseHeight = box.height + backHeight
+    const { body, insets, spans } = buildTimelineBody(
+      state, width, editorial, reverse, baseHeight, bodyGap,
+    )
+    const appendBody = (line: string, insetValue: number): void => {
+      insets[body.length] = insetValue
+      body.push(line)
+    }
     if (state.compaction !== null) {
       const margin = width >= 64 ? 9 : 0
       const gutter = ' '.repeat(margin)
@@ -1383,7 +1624,6 @@ export function createRenderer(
       appendBody(`${gutter}${theme.faint('│')}`, Infinity)
       appendBody(`${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`, margin + 4)
     }
-
     if (notice?.area === 'tree' && !modal && !ask && !state.scroll) {
       const margin = width >= 64 ? 9 : 0
       appendBody(' '.repeat(margin) + theme.faint('└ ') + theme.accent(truncate(notice.text, Math.max(1, width - margin - 2))), Infinity)
@@ -1397,174 +1637,565 @@ export function createRenderer(
     const startIndex = Math.max(0, body.length - offset - bodyHeight)
     const end = body.length - offset
     const visible = body.slice(startIndex, end)
-    selectionInsets = insets.slice(startIndex, end)
     while (visible.length < bodyHeight) visible.push('')
-    lines.push(...visible)
+    selectionInsets = insets.slice(startIndex, end)
     if (modal === null) {
       scrollbarSpans.push({
         target: 'content',
-        row: lines.length - bodyHeight + 1,
+        column: box.x + box.width,
+        row: box.y + 1,
         height: bodyHeight,
         total: body.length,
         offset: startIndex,
       })
+      contentColumns = { left: box.x + 1, right: box.x + box.width }
     }
-    if (bodyGap > 0) lines.push('')
-
-    if (modal !== null) {
-      const headerLines = panelLines.slice(0, pinned)
-      const footerLines = panelLines.slice(panelLines.length - reserve)
-      const bodyLines = panelLines.slice(pinned, panelLines.length - reserve)
-      const bodyMaxScroll = Math.max(0, bodyLines.length - panelBodyHeight)
-      let bodyOffset = Math.min(state.scroll, bodyMaxScroll)
-      if (modal.ensureVisible !== undefined) {
-        const span = modalSelectSpans.find((item) => item.index === modal.ensureVisible)
-        if (span !== undefined) {
-          const start = span.start - pinned
-          const end = span.end - pinned
-          if (start < bodyOffset) bodyOffset = start
-          else if (end > bodyOffset + panelBodyHeight) bodyOffset = end - panelBodyHeight
-          bodyOffset = Math.max(0, Math.min(bodyOffset, bodyMaxScroll))
-        }
-      }
-
-      const panelStartRow = lines.length + 1
-      for (const line of headerLines) lines.push(line)
-      const bodyStartRow = lines.length + 1
-      for (let index = 0; index < panelBodyHeight; index += 1) {
-        lines.push(bodyLines[bodyOffset + index] ?? '')
-      }
-      for (const line of footerLines) lines.push(line)
-      if (modal.dismissible === true && reserve > 0) actionRow = lines.length
-
-      scrollbarSpans.push({
-        target: 'modal',
-        row: bodyStartRow,
-        height: panelBodyHeight,
-        total: bodyLines.length,
-        offset: bodyOffset,
-      })
-
-      for (const tab of tabSpans) {
-        if (tab.start < 0 || tab.start >= pinned) continue
-        tabHits.push({
-          index: tab.index,
-          start: tab.begin,
-          end: tab.end,
-          row: panelStartRow + tab.start,
-        })
-      }
-      for (const span of modalSelectSpans) {
-        const local = span.start - pinned - bodyOffset
-        if (local < 0 || local >= panelBodyHeight) continue
-        listHits.push({ area: 'modal', index: span.index, row: bodyStartRow + local })
-      }
-      for (const cell of modal.cells ?? []) {
-        const local = cell.row - bodyOffset
-        if (local < 0 || local >= panelBodyHeight) continue
-        cellHits.push({
-          index: cell.index,
-          start: cell.start,
-          end: cell.end,
-          row: bodyStartRow + local,
-        })
-      }
-      if (searchRow > 0) {
-        searchRow = searchRow < pinned ? panelStartRow + searchRow : 0
-      }
-    }
-
-    cardHits = modal || state.ask ? [] : spans.flatMap(({ id, start, end: spanEnd }) => {
-      const from = Math.max(start, startIndex)
-      const to = Math.min(spanEnd, startIndex + bodyHeight)
-      if (to <= from) return []
-      return [
-        {
+    if (!modal && !ask) {
+      cardHits = spans.flatMap(({ id, start, end: spanEnd }) => {
+        const from = Math.max(start, startIndex)
+        const to = Math.min(spanEnd, startIndex + bodyHeight)
+        if (to <= from) return []
+        return [{
           id,
-          start: bodyRow + (from - startIndex),
-          end: bodyRow + (to - startIndex) - 1,
-        },
+          start: box.y + 1 + (from - startIndex),
+          end: box.y + (to - startIndex),
+        }]
+      })
+    }
+    return visible.slice(0, box.height)
+  }
+
+  function placeSegment(canvas: string[], box: LayoutBox, lines: readonly string[]): void {
+    for (let index = 0; index < box.height; index += 1) {
+      const row = box.y + index
+      if (row < 0 || row >= canvas.length) continue
+      const segment = lines[index] ?? ''
+      const visible = textWidth(stripAnsi(segment))
+      const fitted = visible > box.width
+        ? segment
+        : `${segment}${' '.repeat(Math.max(0, box.width - visible))}`
+      const existing = canvas[row] ?? ''
+      const existingWidth = textWidth(stripAnsi(existing))
+      const gap = Math.max(0, box.x - existingWidth)
+      canvas[row] = `${existing}${' '.repeat(gap)}${fitted}`
+    }
+  }
+
+  function layoutFrameLines(state: ViewState): string[] {
+    const scrollReserve = layout.scrollbar === 'hidden' ? 0 : 1
+    const screenWidth = Math.max(1, terminal.columns)
+    const screenHeight = terminal.rows
+    const width = Math.max(1, screenWidth - scrollReserve)
+    if (screenHeight < MIN_USABLE_ROWS && state.modal !== null) {
+      const copy = copyFor(layout.language)
+      const message = truncate(copy.terminalTooSmall(MIN_USABLE_ROWS), screenWidth)
+      return [
+        theme.bold(message),
+        ...Array.from({ length: Math.max(0, screenHeight - 1) }, () => ''),
       ]
-    })
-
-    if (scrolled) {
-      const text = state.unread > 0
-        ? fillFormat(copy.backToBottomUnread, { count: String(state.unread) })
-        : copy.backToBottom
-      const label = ` ${text} `
-      lines.push(`  ${hoverKey === 'bottom' ? theme.selection(theme.bold(label)) : theme.hover(label)}`)
-      bottomRow = lines.length
     }
+    noticePlaced = false
+    cardHits = []
+    componentHits = []
+    listHits = []
+    modalSelectSpans = []
+    cellHits = []
+    tabHits = []
+    searchRow = 0
+    actionRow = 0
+    inputRow = 0
+    scrollbarSpans = []
+    bottomRow = 0
+    statusHits = { row: 0, mode: { start: 0, end: 0 }, model: null, effort: null }
+    if (state.setup !== null) return setupLines(state, width, screenHeight)
+    if (state.transcript) return transcriptLines(state, width, screenHeight)
+    contentColumns = null
 
-    const suggestionRows = selectRows(
-      {
-        options: suggestions.map((command) => ({
-          label: command.name,
-          description: truncate(command.description, layout.suggestionWidth),
-        })),
-        index: state.completionIndex,
-        height: suggestionLimit,
-        width: Math.max(1, width - 2),
-        ...(hoverIndex('suggestion') === undefined
-          ? {}
-          : { hoverIndex: hoverIndex('suggestion') }),
-      },
-      theme,
-    )
-    for (const row of suggestionRows) {
-      lines.push(`  ${row.text}`)
-      listHits.push({ area: 'suggestion', index: row.index, row: lines.length })
-    }
-
-    if (ask !== null) {
-      for (const line of askQuestionLines) lines.push(`  ${theme.bold(line)}`)
-      if (askGapAfterQuestion > 0) lines.push('')
-      for (const row of askRows) {
-        lines.push(`  ${row.text}`)
-        listHits.push({ area: 'ask', index: row.index, row: lines.length })
+    const measure = (component: string, availableWidth: number): { width: number; height: number } => {
+      const definition = componentDefinitions.get(component)
+      const contentWidth = Math.max(1, availableWidth - scrollReserve)
+      if (definition !== undefined) {
+        return { width: 1, height: definition.measure(state, contentWidth) }
+      }
+      const contributed = contributionComponents.get(component)
+      if (contributed === undefined) return { width: 0, height: 0 }
+      const lines = contributed.body.split('\n').length +
+        1 +
+        (contributed.actions !== undefined && contributed.actions.length > 0 ? 1 : 0)
+      return {
+        width: Math.max(1, contentWidth),
+        height: Math.min(200, contributed.height ?? lines),
       }
     }
-    if (ask === null || keepInput) {
-      inputRow = lines.length + 2
-      // 补全只标记候选项，文本插入点仍属于输入栏。
-      const active = !modal && !ask && state.focusCard < 0
-      const innerWidth = Math.max(0, width - 2)
-      if (editorial) {
-        const saved = layout.prompt
-        const prompt = saved === '> ' || saved === 'Enter >' ? '' : saved
-        inputInset = inset + textWidth(prompt)
-        const inputRule = space + theme.accent('─'.repeat(measure))
-        lines.push(inputRule)
-        lines.push(space + inputLine(state, measure, active, prompt))
-        lines.push(inputRule)
+    const result: LayoutResult = computeLayout(themeLayout, screenWidth, screenHeight, measure)
+    const canvas = Array.from({ length: screenHeight }, () => '')
+    const values = layoutValues(state)
+    for (const box of result.boxes) {
+      if (box.type === 'line') {
+        if (notice !== null && (box.template ?? '').includes('{notification}')) {
+          noticePlaced = true
+        }
+        const text = renderLayoutTemplate(box.template ?? '', box.width, values)
+        const styled = styleLine(text, box.style)
+        placeSegment(canvas, box, [styled])
+        continue
+      }
+      const component = box.component ?? ''
+      const definition = componentDefinitions.get(component)
+      let lines: string[]
+      if (definition === undefined) {
+        const contributed = contributionComponents.get(component)
+        if (contributed === undefined) {
+          lines = []
+        } else {
+          const width = componentWidth(box)
+          const clean = (value: string): string =>
+            stripAnsi(value).replace(/\p{Cc}/gu, ' ')
+          lines = [theme.accent(truncate(clean(contributed.title), width))]
+          for (const bodyLine of contributed.body.split('\n')) {
+            for (const wrapped of wrap(clean(bodyLine), width)) {
+              lines.push(theme.muted(truncate(wrapped, width)))
+            }
+          }
+          if (contributed.actions !== undefined && contributed.actions.length > 0) {
+            let cursor = box.x
+            const labels: string[] = []
+            for (const action of contributed.actions) {
+              const label = `[${clean(action.label)}]`
+              const labelWidth = textWidth(label)
+              if (cursor - box.x + labelWidth > width) break
+              const end = cursor + labelWidth
+              componentHits.push({
+                row: box.y + lines.length + 1,
+                start: cursor,
+                end,
+                componentId: component,
+                actionId: action.id,
+              })
+              labels.push(
+                hoverKey === `component:${component}:${action.id}`
+                  ? theme.selection(theme.bold(label))
+                  : theme.accent(label),
+              )
+              cursor = end + 1
+            }
+            if (labels.length > 0) lines.push(labels.join(' '))
+          }
+        }
       } else {
-      inputInset = 1 + textWidth(layout.prompt)
-      lines.push(theme.muted(`╭${'─'.repeat(innerWidth)}╮`))
-      // 弹窗、询问或卡片浏览拥有焦点时，输入框只保留静态文本，
-      // 避免主输入光标与另一个光标同时出现。
-      lines.push(
-        `${theme.muted('│')}${inputLine(
-          state,
-          innerWidth,
-          active,
-        )}${theme.muted('│')}`,
-      )
-      lines.push(theme.muted(`╰${'─'.repeat(innerWidth)}╯`))
+        lines = definition.render(state, box)
+      }
+      placeSegment(canvas, box, lines)
+    }
+    const final = canvas.slice(0, screenHeight)
+    return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
+  }
+
+  function frameLines(state: ViewState): string[] {
+    return layoutFrameLines(state)
+  }
+
+  function componentMeasureLines(
+    state: ViewState,
+    component: string,
+    availableWidth: number,
+    scrollReserve: number,
+  ): { width: number; height: number } {
+    const definition = componentDefinitions.get(component)
+    const contentWidth = Math.max(1, availableWidth - scrollReserve)
+    if (definition !== undefined) {
+      return { width: 1, height: definition.measure(state, contentWidth) }
+    }
+    const contributed = contributionComponents.get(component)
+    if (contributed === undefined) return { width: 0, height: 0 }
+    const lines = contributed.body.split('\n').length +
+      1 +
+      (contributed.actions !== undefined && contributed.actions.length > 0 ? 1 : 0)
+    return {
+      width: Math.max(1, contentWidth),
+      height: Math.min(200, contributed.height ?? lines),
+    }
+  }
+
+  function renderComponentBox(state: ViewState, box: LayoutBox): string[] {
+    const component = box.component ?? ''
+    const definition = componentDefinitions.get(component)
+    if (definition !== undefined) return definition.render(state, box)
+    const contributed = contributionComponents.get(component)
+    if (contributed === undefined) return []
+    const width = componentWidth(box)
+    const clean = (value: string): string =>
+      stripAnsi(value).replace(/\p{Cc}/gu, ' ')
+    const lines = [theme.accent(truncate(clean(contributed.title), width))]
+    for (const bodyLine of contributed.body.split('\n')) {
+      for (const wrapped of wrap(clean(bodyLine), width)) {
+        lines.push(theme.muted(truncate(wrapped, width)))
       }
     }
+    if (contributed.actions !== undefined && contributed.actions.length > 0) {
+      let cursor = box.x
+      const labels: string[] = []
+      for (const action of contributed.actions) {
+        const label = `[${clean(action.label)}]`
+        const labelWidth = textWidth(label)
+        if (cursor - box.x + labelWidth > width) break
+        const end = cursor + labelWidth
+        componentHits.push({
+          row: box.y + lines.length + 1,
+          start: cursor,
+          end,
+          componentId: component,
+          actionId: action.id,
+        })
+        labels.push(
+          hoverKey === `component:${component}:${action.id}`
+            ? theme.selection(theme.bold(label))
+            : theme.accent(label),
+        )
+        cursor = end + 1
+      }
+      if (labels.length > 0) lines.push(labels.join(' '))
+    }
+    return lines
+  }
 
-    if (askGapBeforeFooter > 0) lines.push('')
+  const CLASSIC_HIDDEN_COMPONENTS = new Set(['transcript', 'message-gap', 'back-to-bottom'])
 
-    const status = buildStatus(state, width)
-    lines.push(status.line)
-    const statusRow = lines.length
-    statusHits = { row: statusRow, mode: status.mode, model: status.model, effort: status.effort }
+  function classicChromeNode(node: LayoutNode): LayoutNode | null {
+    if (node.type === 'component') {
+      return CLASSIC_HIDDEN_COMPONENTS.has(node.component) ? null : node
+    }
+    if (node.type === 'line') return node
+    if (node.type === 'split') {
+      const selected = terminal.columns >= node.when.minWidth ? node.wide : node.narrow
+      const inner = classicChromeNode(selected)
+      if (inner === null) return null
+      return {
+        ...inner,
+        ...(node.grow === undefined ? {} : { grow: node.grow }),
+        ...(node.width === undefined ? {} : { width: node.width }),
+        ...(node.height === undefined ? {} : { height: node.height }),
+      }
+    }
+    if (node.type === 'column') {
+      const children = node.children
+        .map((child) => classicChromeNode(child))
+        .filter((child): child is LayoutNode => child !== null)
+      if (children.length === 0) return null
+      return { ...node, children }
+    }
+    const children: LayoutNode[] = []
+    let hasContent = false
+    for (const child of node.children) {
+      const transformed = classicChromeNode(child)
+      if (transformed !== null) {
+        hasContent = true
+        children.push(transformed)
+        continue
+      }
+      if ((child.grow ?? 0) > 0) {
+        // Keep the flexible slot so fixed-width siblings stay where they were.
+        children.push({ type: 'line', template: '', grow: child.grow ?? 1 })
+      }
+    }
+    if (!hasContent) return null
+    return { ...node, children }
+  }
 
-    lines.push(editorial && modal ? '' : shortcutLine(state, width))
-    if (ask !== null && lines.length <= height) actionRow = lines.length
+  function classicChromeLines(state: ViewState): string[] {
+    const screenWidth = Math.max(1, terminal.columns)
+    if (classicChromeSource !== themeLayout || classicChromeWidth !== screenWidth) {
+      const root = classicChromeNode(themeLayout.root)
+      classicChromeSource = themeLayout
+      classicChromeWidth = screenWidth
+      classicChromeCache = root === null
+        ? null
+        : { version: 1, name: themeLayout.name, root }
+    }
+    if (classicChromeCache === null) return []
+    const scrollReserve = layout.scrollbar === 'hidden' ? 0 : 1
+    const measure = (component: string, availableWidth: number): { width: number; height: number } =>
+      componentMeasureLines(state, component, availableWidth, scrollReserve)
+    const height = layoutNaturalHeight(classicChromeCache, screenWidth, measure)
+    if (height <= 0) return []
+    noticePlaced = false
+    cardHits = []
+    componentHits = []
+    listHits = []
+    modalSelectSpans = []
+    cellHits = []
+    tabHits = []
+    searchRow = 0
+    actionRow = 0
+    inputRow = 0
+    scrollbarSpans = []
+    bottomRow = 0
+    statusHits = { row: 0, mode: { start: 0, end: 0 }, model: null, effort: null }
+    const result: LayoutResult = computeLayout(classicChromeCache, screenWidth, height, measure)
+    const canvas = Array.from({ length: height }, () => '')
+    const values = layoutValues(state)
+    for (const box of result.boxes) {
+      if (box.type === 'line') {
+        if (notice !== null && (box.template ?? '').includes('{notification}')) {
+          noticePlaced = true
+        }
+        const text = renderLayoutTemplate(box.template ?? '', box.width, values)
+        const styled = styleLine(text, box.style)
+        placeSegment(canvas, box, [styled])
+        continue
+      }
+      const lines = renderComponentBox(state, box)
+      placeSegment(canvas, box, lines)
+    }
+    return canvas.slice(0, height)
+  }
 
-    const final = lines.slice(0, height)
-    return hoverKey?.startsWith('link:') ? final.map(paintHoveredLink) : final
+  function classicTransientLines(state: ViewState, width: number, includeNotice: boolean): string[] {
+    const lines: string[] = []
+    const margin = width >= 64 ? 9 : 0
+    const gutter = ' '.repeat(margin)
+    if (state.compaction !== null) {
+      lines.push(
+        `${gutter}${theme.faint('│')}`,
+        `${gutter}${theme.faint('└ ')}${compactionLine(state, width - margin - 2)}`,
+      )
+    } else if (state.busy) {
+      const frames = ['-', '\\', '|', '/']
+      const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
+      const working = fillFormat(layout.workingFormat, {
+        time: formatDuration(state.status.elapsedMs),
+        tokens: formatTokens(state.status.tokens),
+      })
+      const painted = theme.enabled
+        ? animateScan(working, state.animationFrame, {
+            base: theme.accent,
+            highlight: (value) => theme.bold(theme.highlight(value)),
+            band: 3,
+          })
+        : working
+      lines.push(
+        `${gutter}${theme.faint('│')}`,
+        `${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`,
+      )
+    }
+    if (includeNotice && notice !== null) {
+      lines.push(
+        `${gutter}${theme.green(truncate(`✓ ${notice.text}`, Math.max(1, width - margin - 2)))}`,
+      )
+    }
+    return lines
+  }
+
+  function renderClassic(state: ViewState): void {
+    const columns = Math.max(1, terminal.columns)
+    const rows = Math.max(1, terminal.rows)
+    const resized = classicColumns !== 0 && (classicColumns !== columns || classicRows !== rows)
+    classicColumns = columns
+    classicRows = rows
+    if (resized) {
+      classicNeedsClear = true
+      classicFullReset = true
+    }
+
+    const editorial = theme.editorial && columns >= 36 && rows >= 12
+    let committedDesired: string[] = []
+    let liveTranscript: string[] = []
+    if (state.setup === null && !state.transcript) {
+      const built = buildTimelineBody(
+        state,
+        columns,
+        editorial,
+        false,
+        rows,
+        state.messages.length > 0 ? 1 : 0,
+      )
+      if (state.messages.length === 0) {
+        classicCommittedCount = 0
+        classicCommittedIds = []
+        classicCommittedLines = []
+        if ((!classicPreludeLocked || classicPreludeStale) && state.modal === null) {
+          classicPrelude = [...built.body]
+          classicPreludeLocked = true
+          classicPreludeStale = false
+        }
+        committedDesired = [...classicPrelude]
+        liveTranscript = []
+        if (classicHadMessages) classicPreludeStale = true
+        classicHadMessages = false
+      } else {
+        const firstLive = state.messages.findIndex((message) => !message.done)
+        const doneCount = firstLive === -1 ? state.messages.length : firstLive
+        const doneIds = state.messages.slice(0, doneCount).map((message) => message.id)
+        const oldPrefix = classicCommittedIds.length <= doneIds.length &&
+          classicCommittedIds.every((id, index) => doneIds[index] === id)
+        if (!oldPrefix) {
+          classicCommittedCount = 0
+          classicCommittedIds = []
+          classicCommittedLines = []
+        }
+        const overlay = state.modal !== null || state.ask !== null
+        const previousCount = classicCommittedCount
+        if (!overlay && doneCount > previousCount) {
+          const prefixState: ViewState = {
+            ...state,
+            messages: state.messages.slice(0, previousCount),
+          }
+          const prefixBuilt = buildTimelineBody(
+            prefixState,
+            columns,
+            editorial,
+            false,
+            rows,
+            previousCount > 0 ? 1 : 0,
+            false,
+          )
+          const startLine = previousCount === 0 ? 0 : prefixBuilt.body.length
+          const endLine = built.ends[doneCount - 1]?.lines ?? 0
+          classicCommittedLines = [...classicCommittedLines, ...built.body.slice(startLine, endLine)]
+          classicCommittedCount = doneCount
+          classicCommittedIds = doneIds
+        }
+        const doneLineEnd = doneCount > 0 ? built.ends[doneCount - 1]?.lines ?? 0 : 0
+        liveTranscript = overlay ? [] : built.body.slice(doneLineEnd)
+        committedDesired = [...classicPrelude, ...classicCommittedLines]
+        classicHadMessages = true
+      }
+    } else {
+      committedDesired = [...classicLedger]
+    }
+
+    const prefixMatches = committedDesired.length >= classicLedger.length &&
+      classicLedger.every((line, index) => committedDesired[index] === line)
+    const needsClear = classicNeedsClear
+    classicNeedsClear = false
+    const fullReset = classicFullReset
+    classicFullReset = false
+    let clear = needsClear || !prefixMatches
+    let redrawOnly = false
+    let newLines: string[]
+    if (needsClear && prefixMatches && !fullReset && classicCovered.length === 0 &&
+      committedDesired.length === classicLedger.length) {
+      redrawOnly = true
+      newLines = []
+      classicLedger = committedDesired
+    } else if (clear) {
+      classicLedger = committedDesired
+      newLines = committedDesired
+      classicShownHistory = []
+      classicCovered = []
+      classicLiveHeight = 0
+      classicLastLive = []
+    } else {
+      newLines = committedDesired.slice(classicLedger.length)
+      classicLedger = committedDesired
+    }
+
+    const maxLive = Math.max(1, rows - 1)
+    let liveLines: string[]
+    if (state.setup !== null) {
+      liveLines = setupLines(state, columns, maxLive).slice(0, maxLive)
+    } else if (state.transcript) {
+      liveLines = transcriptLines(state, columns, maxLive).slice(0, maxLive)
+    } else {
+      const chrome = classicChromeLines(state)
+      const chromeLines = chrome.length > maxLive
+        ? chrome.slice(chrome.length - maxLive)
+        : chrome
+      const tail = [
+        ...liveTranscript,
+        ...classicTransientLines(state, columns, !noticePlaced),
+      ]
+      const room = Math.max(0, maxLive - chromeLines.length)
+      const visibleTail = tail.length > room ? tail.slice(tail.length - room) : tail
+      liveLines = [...visibleTail, ...chromeLines]
+    }
+
+    const liveSame = liveLines.length === classicLastLive.length &&
+      liveLines.every((line, index) => line === classicLastLive[index])
+    const requested = classicScrollRequested
+    classicScrollRequested = false
+    const snap = requested || clear ||
+      state.modal !== null || state.ask !== null || state.setup !== null || state.transcript
+    const H_new = liveLines.length
+    const H_old = classicLiveHeight
+    if (!clear && newLines.length === 0 && H_new === H_old && liveSame && !requested) return
+
+    const capacity = Math.max(0, rows - H_new - 1)
+    let output = ''
+    if (clear && redrawOnly) {
+      output += '\x1b[2J\x1b[H'
+      for (const line of classicShownHistory) output += `${line}\r\n`
+      for (const line of liveLines) output += `${line}\r\n`
+      if (H_new > 0) output += `\x1b[${H_new}A`
+    } else if (clear) {
+      output += '\x1b[2J\x1b[H'
+      for (const line of newLines) output += `${line}\r\n`
+      for (const line of liveLines) output += `${line}\r\n`
+      if (H_new > 0) output += `\x1b[${H_new}A`
+      classicShownHistory = capacity > 0 ? newLines.slice(-capacity) : []
+      classicCovered = []
+    } else if (newLines.length > 0) {
+      output += '\x1b[J'
+      const restored = classicCovered.flat()
+      classicCovered = []
+      for (const line of restored) output += `${line}\r\n`
+      for (const line of newLines) output += `${line}\r\n`
+      for (const line of liveLines) output += `${line}\r\n`
+      if (H_new > 0) output += `\x1b[${H_new}A`
+      const combined = [...classicShownHistory, ...restored, ...newLines]
+      classicShownHistory = capacity > 0 ? combined.slice(-capacity) : []
+    } else if (H_new === H_old) {
+      output += '\x1b[J'
+      for (const line of liveLines) output += `${line}\r\n`
+      if (H_new > 0) output += `\x1b[${H_new}A`
+    } else if (H_new > H_old) {
+      // Grow upward over visible history without scrolling native scrollback;
+      // the covered lines go on a stack so a later shrink restores them.
+      const delta = H_new - H_old
+      const k = Math.min(delta, classicShownHistory.length)
+      if (k > 0) {
+        classicCovered.unshift(classicShownHistory.slice(-k))
+        classicShownHistory = classicShownHistory.slice(0, -k)
+        output += `\x1b[${k}A`
+      }
+      output += '\r\x1b[J'
+      for (const line of liveLines) output += `${line}\r\n`
+      if (H_new > 0) output += `\x1b[${H_new}A`
+      if (classicShownHistory.length > capacity) {
+        classicShownHistory = capacity > 0 ? classicShownHistory.slice(-capacity) : []
+      }
+    } else {
+      const delta = H_old - H_new
+      const restored: string[] = []
+      let remaining = delta
+      while (remaining > 0 && classicCovered.length > 0) {
+        const chunk = classicCovered[0]
+        if (chunk === undefined) break
+        const take = Math.min(remaining, chunk.length)
+        restored.push(...chunk.slice(0, take))
+        const rest = chunk.slice(take)
+        if (rest.length === 0) classicCovered.shift()
+        else classicCovered[0] = rest
+        remaining -= take
+      }
+      output += '\x1b[J'
+      for (const line of restored) output += `${line}\r\n`
+      for (const line of liveLines) output += `${line}\r\n`
+      if (H_new > 0) output += `\x1b[${H_new}A`
+      classicShownHistory = [...classicShownHistory, ...restored]
+    }
+    classicLiveHeight = H_new
+    classicLastLive = [...liveLines]
+    // Ask terminals that support xterm mode 80 to follow the live output back
+    // to the bottom; unsupported terminals ignore the private mode.
+    if (snap) output = `\x1b[?80h${output}\x1b[?80l`
+    if (output.length > 0) terminal.write(output)
+  }
+
+  function repaintCurrent(): void {
+    if (lastState === null || mode === null) return
+    if (mode === 'fullscreen') renderFrame(lastState)
+    else renderClassic(lastState)
   }
 
   function scrollbarShown(span: ScrollbarSpan, includeHover = false): boolean {
@@ -1598,8 +2229,9 @@ export function createRenderer(
     readonly local: number
     readonly onThumb: boolean
   } | null {
-    if (mode !== 'fullscreen' || x !== terminal.columns) return null
+    if (mode !== 'fullscreen') return null
     for (const span of scrollbarSpans) {
+      if (x !== (span.column ?? terminal.columns)) continue
       if (y < span.row || y >= span.row + span.height) continue
       if (!scrollbarShown(span, true)) continue
       const metrics = scrollbarMetrics(span)
@@ -1633,7 +2265,6 @@ export function createRenderer(
   function drawScrollbars(): string {
     let output = ''
     const rows: number[] = []
-    const columns = terminal.columns
     const hovered = hoverKey === 'scrollbar'
     const thumbCell = hovered
       ? theme.page(theme.selection(theme.bold('█')))
@@ -1641,29 +2272,32 @@ export function createRenderer(
     const trackCell = hovered
       ? theme.page(theme.faint(theme.hover('│')))
       : theme.page(theme.faint('│'))
-    if (columns > 0) {
-      for (const span of scrollbarSpans) {
-        if (!scrollbarShown(span, true)) continue
-        const metrics = scrollbarMetrics(span)
-        for (let index = 0; index < span.height; index += 1) {
-          const position = span.row + index
-          const isThumb =
-            index >= metrics.thumbStart && index < metrics.thumbStart + metrics.thumb
-          output += `\x1b[${position};${columns}H${isThumb ? thumbCell : trackCell}`
-          rows.push(position)
-        }
+    for (const span of scrollbarSpans) {
+      const column = span.column ?? terminal.columns
+      if (column <= 0 || !scrollbarShown(span, true)) continue
+      const metrics = scrollbarMetrics(span)
+      for (let index = 0; index < span.height; index += 1) {
+        const position = span.row + index
+        const isThumb =
+          index >= metrics.thumbStart && index < metrics.thumbStart + metrics.thumb
+        output += `\x1b[${position};${column}H${isThumb ? thumbCell : trackCell}`
+        rows.push(position)
       }
     }
     for (const row of scrollbarRows) {
-      if (!rows.includes(row) && columns > 0) {
-        output += `\x1b[${row};${columns}H${theme.page(' ')}`
+      for (const span of scrollbarSpans) {
+        const column = span.column ?? terminal.columns
+        if (!rows.includes(row) && column > 0 && row >= span.row && row < span.row + span.height) {
+          output += `\x1b[${row};${column}H${theme.page(' ')}`
+          rows.push(row)
+        }
       }
     }
     scrollbarRows = rows
     return output
   }
 
-  function renderFull(state: ViewState, prefix = ''): void {
+  function renderFrame(state: ViewState, prefix = ''): void {
     if (terminal.columns !== frameWidth || terminal.rows !== frameHeight) {
       selection = null
       prefix += '\x1b[2J\x1b[H'
@@ -1685,7 +2319,7 @@ export function createRenderer(
       const overlay = selection?.overlays.get(index + 1)
       return overlay ? line + overlay : line
     })
-    if (notice && notice.area !== 'tree' && !lastState?.modal && !lastState?.setup && !lastState?.ask) {
+    if (notice && !noticePlaced && notice.area !== 'tree' && !lastState?.modal && !lastState?.setup && !lastState?.ask) {
       const row = notice.area === 'input' ? inputRow : notice.area === 'status' ? statusHits.row : notice.area
       const line = lines[row - 1]
       if (line !== undefined) {
@@ -1746,6 +2380,12 @@ export function createRenderer(
       if (y >= hit.start && y <= hit.end) return `card:${hit.id}`
     }
 
+    for (const hit of componentHits) {
+      if (hit.row === y && x - 1 >= hit.start && x - 1 < hit.end) {
+        return `component:${hit.componentId}:${hit.actionId}`
+      }
+    }
+
     if (bottomRow > 0 && y === bottomRow) return 'bottom'
 
     if (
@@ -1783,16 +2423,16 @@ export function createRenderer(
   function showNotice(text: string, area: 'tree' | 'input' | 'status' | number): void {
     dismissNotice()
     const clean = stripAnsi(text).replace(/\p{Cc}/gu, ' ')
-    if (mode !== 'fullscreen') {
+    if (mode === null) {
       terminal.write(`${clean}\n`)
       return
     }
     notice = { text: clean, area }
     noticeTimer = setTimeout(() => {
       dismissNotice()
-      if (lastState && mode === 'fullscreen') renderFull(lastState)
+      repaintCurrent()
     }, 1500)
-    if (lastState) renderFull(lastState)
+    repaintCurrent()
   }
 
   return {
@@ -1811,23 +2451,31 @@ export function createRenderer(
         if (scrollbarTimer !== null) clearTimeout(scrollbarTimer)
         scrollbarTimer = setTimeout(() => {
           scrollbarTimer = null
-          if (lastState !== null && mode === 'fullscreen') renderFull(lastState)
+          if (lastState !== null && mode === 'fullscreen') renderFrame(lastState)
         }, 5_100)
       }
       lastState = state
-      const wantsFullscreen =
-        state.mode === 'fullscreen' ||
-        state.setup !== null ||
-        state.transcript ||
-        state.modal !== null
-
-      if (wantsFullscreen) {
-        let prefix = ''
-        if (mode !== 'fullscreen') {
+      let prefix = ''
+      if (mode !== state.mode) {
+        if (mode === 'fullscreen') {
+          if (mouseOn) {
+            terminal.write(MOUSE_OFF)
+            mouseOn = false
+          }
+          terminal.write(WRAP_ON)
+          terminal.write(LEAVE_FULLSCREEN)
+        } else if (mode === 'inline') {
+          // Leaving classic: clear the live region before entering the
+          // alternate screen; committed scrollback stays in the main buffer.
+          terminal.write('\x1b[J')
+          classicLiveHeight = 0
+          classicLastLive = []
+        }
+        if (state.mode === 'fullscreen') {
           prefix = ENTER_FULLSCREEN
-          inlineCursorHidden = true
+          cursorHidden = true
           prefix += WRAP_OFF
-          if (layout.mouse) {
+          if (layout.mouse && !mouseOn) {
             prefix += MOUSE_ON
             mouseOn = true
           }
@@ -1835,67 +2483,49 @@ export function createRenderer(
           frameWidth = 0
           frameHeight = 0
           hoverKey = null
-          mode = 'fullscreen'
+          selection = null
+        } else {
+          // Classic stays in the native terminal buffer and keeps mouse
+          // reporting off so terminal selection, copy/paste and scrolling work.
+          prefix = `\x1b[?25l${WRAP_OFF}`
+          cursorHidden = true
         }
-        renderFull(state, prefix)
+        mode = state.mode
+        if (state.mode === 'inline') {
+          terminal.write(prefix)
+          renderClassic(state)
+          return
+        }
+        renderFrame(state, prefix)
         return
       }
-
-      if (mode === 'fullscreen') {
-        if (mouseOn) {
-          terminal.write(MOUSE_OFF)
-          mouseOn = false
-        }
-        terminal.write(WRAP_ON)
-        terminal.write(LEAVE_FULLSCREEN)
-        inlineCursorHidden = false
-        hoverKey = null
-        mode = 'inline'
-        reprintAll(state)
-        return
-      }
-
-      mode = 'inline'
-      renderInline(state)
+      if (mode === 'fullscreen') renderFrame(state)
+      else renderClassic(state)
     },
 
     redraw() {
       previousFrame = []
-
-      if (lastState === null) return
-
-      if (
-        lastState.mode === 'fullscreen' ||
-        lastState.setup !== null ||
-        lastState.transcript ||
-        lastState.modal !== null
-      ) {
-        renderFull(lastState, '\x1b[2J\x1b[H')
+      if (lastState === null || mode === null) return
+      if (mode === 'fullscreen') {
+        renderFrame(lastState, '\x1b[2J\x1b[H')
         return
       }
+      classicNeedsClear = true
+      renderClassic(lastState)
+    },
 
-      terminal.write('\x1b[2J\x1b[H')
-      printed.clear()
-      ended.clear()
-      promptVisible = false
-      atLineStart = true
-      inlineAskLines = 0
-      inlineAskKey = ''
-      reprintAll(lastState)
-
-      if (lastState.ask !== null) {
-        printInlineAsk(lastState, lastState.ask)
-      } else if (!lastState.busy) {
-        terminal.write(inlinePrompt(lastState, terminal.columns))
-        promptVisible = true
-        atLineStart = false
-      }
+    scrollToBottom() {
+      if (mode !== 'inline' || lastState === null) return
+      classicScrollRequested = true
+      classicLastLive = []
+      renderClassic(lastState)
     },
 
     update(options) {
       timeline = null
       transcriptCache = null
       if (options.colors !== undefined) theme = createTheme(theme.enabled, options.colors)
+      if (options.themeLayout !== undefined) themeLayout = options.themeLayout
       if (options.layout !== undefined) {
         layout = { ...layout, ...options.layout }
         const wanted = layout.mouse && mode === 'fullscreen'
@@ -1906,9 +2536,37 @@ export function createRenderer(
       }
 
       previousFrame = []
-      if (lastState !== null) {
-        this.render(lastState)
+      if (lastState !== null) this.render(lastState)
+    },
+
+    setVariables(variables) {
+      const keys = Object.keys(variables)
+      const previous = Object.keys(contributionVariables)
+      if (
+        keys.length === previous.length &&
+        keys.every((key) => contributionVariables[key] === variables[key])
+      ) {
+        return
       }
+      contributionVariables = { ...variables }
+      timeline = null
+      previousFrame = []
+      repaintCurrent()
+    },
+
+    setComponents(components) {
+      const next = new Map<string, UiComponentView>()
+      for (const component of components) next.set(component.id, component)
+      if (
+        JSON.stringify([...contributionComponents.entries()]) ===
+        JSON.stringify([...next.entries()])
+      ) {
+        return
+      }
+      contributionComponents = next
+      timeline = null
+      previousFrame = []
+      repaintCurrent()
     },
 
     beginSelection(column, row) {
@@ -1925,7 +2583,9 @@ export function createRenderer(
       const body = scrollbarSpans.find(span => span.target === 'content')
       const top = lastState.transcript ? 3 : body?.row ?? 0
       const height = lastState.transcript ? terminal.rows - 3 : body?.height ?? 0
-      if (column < 1 || column > terminal.columns || row < top || row >= top + height) return false
+      const left = contentColumns?.left ?? 1
+      const right = contentColumns?.right ?? terminal.columns
+      if (column < left || column > right || row < top || row >= top + height) return false
       selection = new TextSelection(baseFrame.slice(top - 1, top - 1 + height), selectionInsets, top, column, row)
       return true
     },
@@ -1971,13 +2631,13 @@ export function createRenderer(
       const next = hoverTarget(x, y)
       if (next === hoverKey) return
       hoverKey = next
-      if (lastState !== null) renderFull(lastState)
+      if (lastState !== null) renderFrame(lastState)
     },
 
     clearHover() {
       if (hoverKey === null) return
       hoverKey = null
-      if (lastState !== null && mode === 'fullscreen') renderFull(lastState)
+      if (lastState !== null && mode === 'fullscreen') renderFrame(lastState)
     },
 
     hit(x, y) {
@@ -2103,15 +2763,36 @@ export function createRenderer(
       return scrollForThumbStart(span, metrics, thumbStart)
     },
 
+    hitComponent(x, y) {
+      if (mode !== 'fullscreen' || x < 1) return null
+      const column = x - 1
+      for (const hit of componentHits) {
+        if (hit.row !== y) continue
+        if (column < hit.start || column >= hit.end) continue
+        return { componentId: hit.componentId, actionId: hit.actionId }
+      }
+      return null
+    },
+
     close() {
       timeline = null
       transcriptCache = null
       dismissNotice()
       if (scrollbarTimer !== null) clearTimeout(scrollbarTimer)
-      if (mouseOn) terminal.write(MOUSE_OFF)
-      if (mode === 'fullscreen') terminal.write(`${WRAP_ON}${LEAVE_FULLSCREEN}`)
-      if (inlineCursorHidden) terminal.write('\x1b[?25h')
-      inlineCursorHidden = false
+      if (mouseOn) {
+        terminal.write(MOUSE_OFF)
+        mouseOn = false
+      }
+      if (mode === 'fullscreen') {
+        terminal.write(`${WRAP_ON}${LEAVE_FULLSCREEN}`)
+      } else if (mode === 'inline') {
+        // Classic clears only its live region; committed history stays in the
+        // native scrollback and the shell prompt returns at the anchor line.
+        terminal.write(`\x1b[J${WRAP_ON}\x1b[?25h`)
+      } else if (cursorHidden) {
+        terminal.write('\x1b[?25h')
+      }
+      cursorHidden = false
       hoverKey = null
       mode = null
     },

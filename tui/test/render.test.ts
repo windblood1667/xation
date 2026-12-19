@@ -207,7 +207,7 @@ test('输入和状态栏分开复制，提示不进入选区、不破坏点击�
 test('转录拖选：单击不复制、松开位置生效，调整窗口清除选区', () => {
   const terminal = resizableTerminal(48, 14)
   const renderer = createRenderer(terminal, { layout: { language: 'en' } })
-  const state = applyEvent(applyEvent(initialState(), { type: 'user', text: 'hello' }), { type: 'transcript', open: true })
+  const state = applyEvent(applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' }), { type: 'transcript', open: true })
   renderer.render(state)
   assert.equal(renderer.beginSelection(3, 13), true)
   assert.equal(renderer.endSelection(3, 13), 'click')
@@ -228,24 +228,46 @@ test('转录拖选：单击不复制、松开位置生效，调整窗口清除�
   renderer.close()
 })
 
-test('普通视图只追加新增文字，重复渲染不会写两遍', () => {
-  const terminal = fakeTerminal()
-  const renderer = createRenderer(terminal)
-
+test('经典视图原生输出：已完成内容留在主屏幕，交互区只在底部重绘', () => {
+  const terminal = resizableTerminal(60, 16)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
   let state = initialState()
-  state = applyEvent(state, { type: 'user', text: '你好' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '你' })
   renderer.render(state)
+  const first = terminal.output()
   renderer.render(state)
+  assert.equal(terminal.output(), first, '重复渲染不产生多余写入')
 
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '好' })
+  const beforeUser = terminal.output()
+  state = applyEvent(state, { type: 'user', text: 'hello' })
   renderer.render(state)
+  const afterUser = terminal.output().slice(beforeUser.length)
+  assert.ok(stripControl(afterUser).includes('> hello'))
+  assert.match(afterUser, /\x1b\[\d+A/)
+  assert.ok(!terminal.output().includes('\x1b[?1049h'))
+  assert.ok(!terminal.output().includes('\x1b[?1003h'))
+  assert.ok(!terminal.output().includes('\x1b[?1006h'))
 
-  const output = stripControl(terminal.output())
-  const occurrences = output.split('你好').length - 1
-  assert.equal(occurrences, 2)
-  assert.ok(output.includes('> 你好'))
-  assert.ok(output.includes('· 你好'))
+  const committed = terminal.output().length
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'world' })
+  renderer.render(state)
+  const streamed = stripControl(terminal.output().slice(committed))
+  assert.ok(streamed.includes('world'))
+  assert.ok(!streamed.includes('> hello'), '已完成历史不重写')
+  assert.ok(stripControl(terminal.output()).includes('manual'))
+
+  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
+  renderer.render(state)
+  const beforeNext = terminal.output()
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a2', text: 'next' })
+  renderer.render(state)
+  const afterNext = stripControl(terminal.output().slice(beforeNext.length))
+  assert.ok(afterNext.includes('next'))
+  assert.ok(!afterNext.includes('world'), '已完成的回答进入滚动区后不再重写')
+
+  renderer.close()
+  const closed = terminal.output()
+  assert.ok(closed.includes('\x1b[?7h'))
+  assert.ok(closed.includes('\x1b[?25h'))
 })
 
 test('中文按两列宽换行', () => {
@@ -376,7 +398,7 @@ test('全屏视图显示插件状态行', () => {
   assert.ok(visible.includes('2 插件'))
 })
 
-test('普通视图里按键重绘不产生多余换行', () => {
+test('经典视图输入更新只重绘底部交互区', () => {
   const terminal = fakeTerminal()
   const renderer = createRenderer(terminal)
 
@@ -389,8 +411,10 @@ test('普通视图里按键重绘不产生多余换行', () => {
   renderer.render(state)
   const delta = terminal.output().slice(before.length)
 
-  assert.ok(!delta.includes('\n'))
   assert.ok(stripControl(delta).includes('> ab'))
+  assert.match(delta, /\x1b\[\d+A/)
+  assert.ok(!delta.includes('\x1b[2J'))
+  assert.ok(!delta.includes('\x1b[?1049h'))
 })
 
 test('fullscreen: scrolling reveals older lines and hides the newest', () => {
@@ -628,16 +652,110 @@ test('tabs: 状态面板显示标签栏并返回点击热区', () => {
   assert.notEqual(hit, null)
 })
 
-test('modal: 行内打开弹窗也使用全屏面板', () => {
+test('modal: 经典视图的弹窗在底部交互区渲染，不切换全屏也不接管鼠标', () => {
   const terminal = fakeTerminal(60, 16)
-  const renderer = createRenderer(terminal)
-  renderer.render(initialState())
-  let state = applyEvent(initialState(), {
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = applyEvent(initialState(), { type: 'user', text: 'kept in scrollback' })
+  renderer.render(state)
+  assert.ok(stripControl(terminal.output()).includes('kept in scrollback'))
+  const committed = terminal.output().length
+  state = applyEvent(state, {
     type: 'modal',
-    modal: { title: '设置', lines: ['A'] },
+    modal: {
+      title: 'Models',
+      lines: ['> gpt-4', '  claude'],
+      selected: 0,
+      selectCount: 2,
+      pinned: 1,
+      reserve: 1,
+      dismissible: true,
+    },
   })
   renderer.render(state)
-  assert.ok(terminal.output().includes('\x1b[?1049h'))
+  const raw = terminal.output().slice(committed)
+  assert.ok(!terminal.output().includes('\x1b[?1049h'))
+  assert.ok(!terminal.output().includes('\x1b[?1003h'))
+  assert.ok(!terminal.output().includes('\x1b[?1006h'))
+  const visible = stripControl(raw)
+  assert.ok(raw.includes('\x1b[?80h'))
+  assert.ok(visible.includes('Models'))
+  assert.ok(visible.includes('gpt-4'))
+  assert.ok(!visible.includes('kept in scrollback'), '打开弹窗不重写已提交历史')
+  assert.equal(renderer.hitList(3, 10), null)
+})
+
+test('classic: 发送后回到底部触发原生跟随并重绘交互区；全屏下不重复写', () => {
+  const terminal = resizableTerminal(60, 16)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = applyEvent(initialState(), { type: 'status', status: { model: 'echo' } })
+  renderer.render(state)
+  terminal.reset()
+  renderer.scrollToBottom()
+  const delta = terminal.output()
+  assert.ok(delta.includes('\x1b[?80h'))
+  assert.ok(delta.includes('\x1b[?80l'))
+  assert.ok(stripControl(delta).includes('manual'))
+  assert.ok(!delta.includes('\x1b[?1049h'))
+  assert.ok(!delta.includes('\x1b[?1003h'))
+
+  terminal.reset()
+  state = applyEvent(state, { type: 'mode', mode: 'fullscreen' })
+  renderer.render(state)
+  terminal.reset()
+  renderer.scrollToBottom()
+  assert.equal(terminal.output(), '')
+  renderer.close()
+})
+
+test('classic: 原生滚动与选择：不启用应用内命中区、悬停或滚动视口', () => {
+  const terminal = fakeTerminal(80, 26)
+  const renderer = createRenderer(terminal, { color: true })
+  let state = initialState('inline')
+  state = applyEvent(state, { type: 'status', status: { model: 'echo' } })
+  for (let index = 0; index < 40; index += 1) {
+    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+  }
+  renderer.render(state)
+  assert.ok(!terminal.output().includes('\x1b[?1049h'))
+  assert.ok(!terminal.output().includes('\x1b[?1003h'))
+  assert.equal(renderer.hit(2, 20), null)
+  assert.equal(renderer.hitList(3, 20), null)
+  assert.equal(renderer.beginSelection(3, 20), false)
+  assert.equal(renderer.scrollLimit(), 0)
+
+  const before = terminal.output()
+  renderer.hover(2, 20)
+  assert.equal(terminal.output(), before)
+  state = applyEvent(state, { type: 'scroll', scroll: 40 })
+  renderer.render(state)
+  assert.equal(terminal.output(), before, '滚动交给终端原生滚动缓冲区')
+})
+
+test('classic/fullscreen: 弹窗在两个模式间切换时只换屏幕策略，内容保持', () => {
+  const terminal = fakeTerminal(60, 16)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = initialState('inline')
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: { title: 'Models', lines: ['gpt-4'], pinned: 1, reserve: 1, dismissible: true },
+  })
+  renderer.render(state)
+  assert.ok(!terminal.output().includes('\x1b[?1049h'))
+
+  const before = terminal.output().length
+  state = applyEvent(state, { type: 'mode', mode: 'fullscreen' })
+  renderer.render(state)
+  const toFullscreen = terminal.output().slice(before)
+  assert.ok(toFullscreen.includes('\x1b[?1049h'))
+  assert.ok(stripControl(toFullscreen).includes('Models'))
+
+  const beforeBack = terminal.output().length
+  state = applyEvent(state, { type: 'mode', mode: 'inline' })
+  renderer.render(state)
+  const back = terminal.output().slice(beforeBack)
+  assert.ok(back.includes('\x1b[?1049l'))
+  assert.ok(!back.includes('\x1b[?1049h'))
+  assert.ok(stripControl(back).includes('Models'))
 })
 
 test('modal: 长内容从顶部开始显示', () => {
@@ -913,22 +1031,22 @@ test('compaction: 自动压缩替代 Working，无颜色也转动，结束后图
   renderer.close()
 })
 
-test('compaction: 经典视图在同一行刷新，取消后恢复输入提示', () => {
+test('compaction: 经典视图也走统一框架刷新，取消后恢复输入行', () => {
   const terminal = resizableTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
   let state = applyEvent(initialState(), { type: 'compaction', compaction: { phase: 'running' } })
   renderer.render(state)
-  assert.match(terminal.output(), /◌ Compacting context/)
+  assert.match(stripControl(terminal.output()), /◌ Compacting context/)
   terminal.reset()
   state = applyEvent(state, { type: 'animation.frame', frame: 2 })
   renderer.render(state)
-  assert.match(terminal.output(), /\r\x1b\[K◑ Compacting context/)
+  assert.match(stripControl(terminal.output()), /◑ Compacting context/)
   state = applyEvent(state, { type: 'compaction', compaction: { phase: 'interrupted' } })
   renderer.render(state)
-  assert.match(terminal.output(), /■ Compaction interrupted/)
+  assert.match(stripControl(terminal.output()), /■ Compaction interrupted/)
   terminal.reset()
   renderer.render(applyEvent(state, { type: 'compaction', compaction: null }))
-  assert.match(terminal.output(), /> /)
+  assert.match(stripControl(terminal.output()), /> /)
   renderer.close()
 })
 
@@ -1332,7 +1450,7 @@ test('setup: 提供商页显示指针与选项', () => {
   renderer.render(state)
 
   const raw = terminal.output()
-  assert.ok(raw.includes('\x1b[?1049h'))
+  assert.ok(!raw.includes('\x1b[?1049h'))
   const visible = stripControl(raw)
   assert.ok(visible.includes('连接模型'))
   assert.ok(visible.includes('> 自定义'))
@@ -1399,6 +1517,7 @@ test('tool card: 默认折叠，展开后显示完整输出', () => {
   let visible = stripControl(terminal.output())
   assert.ok(visible.includes('read'))
   assert.ok(visible.includes('点击或 Ctrl+E 展开'))
+  assert.ok(!visible.includes('2 行'))
   assert.ok(!visible.includes('第二行'))
 
   const before = terminal.output().length
@@ -1849,7 +1968,7 @@ test('ask: 行内 keepInput 选择器保留输入行', () => {
   assert.ok(visible.includes('> /mode'))
 })
 
-test('ask: 行内询问隐藏主输入硬件光标，关闭后恢复', () => {
+test('ask: 经典视图用统一框架绘制询问与输入光标，退出时恢复硬件光标', () => {
   const terminal = fakeTerminal(60, 12)
   const renderer = createRenderer(terminal)
   let state = initialState()
@@ -1868,10 +1987,17 @@ test('ask: 行内询问隐藏主输入硬件光标，关闭后恢复', () => {
     },
   })
   renderer.render(state)
-  assert.ok(terminal.output().includes('\x1b[?25l'))
+  const raw = terminal.output()
+  assert.ok(raw.includes('\x1b[?25l'))
+  const visible = stripControl(raw)
+  assert.ok(visible.includes('选择模式'))
+  assert.ok(visible.includes('/mode'))
+  assert.ok(!raw.includes('\x1b[?1049h'))
 
   state = applyEvent(state, { type: 'ask', ask: null })
   renderer.render(state)
+  assert.match(stripControl(terminal.output()), /> \/mode/)
+  renderer.close()
   assert.ok(terminal.output().includes('\x1b[?25h'))
 })
 
@@ -2933,7 +3059,7 @@ test('completion keeps the insertion cursor while browsing matches', () => {
   }
 })
 
-test('system notices stay at column one before or after an agent tree', () => {
+test('system notices align with You and Agent margin before or after an agent tree', () => {
   for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
     const terminal = fakeTerminal(100, 32)
     const renderer = createRenderer(terminal, { colors, color: false, layout: { language: 'en' } })
@@ -2947,13 +3073,41 @@ test('system notices stay at column one before or after an agent tree', () => {
     state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
     renderer.render(state)
     const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map(row => row.trimEnd())
-    for (const expected of ['· Startup', '· Notice', '  continued', '✓ Done', '! Failed']) {
+    for (const expected of [
+      '   · Startup',
+      '   · Notice',
+      '     continued',
+      '   ✓ Done',
+      '   ! Failed',
+    ]) {
       assert.ok(rows.includes(expected), expected)
     }
     assert.ok(rows.some(row => row.startsWith('   Agent') && row.includes('◆')))
     assert.ok(rows.some(row => row.includes('◆ Answer')))
     renderer.close()
   }
+})
+
+test('narrow layout removes indentation from You, Agent and system notices together', () => {
+  const terminal = fakeTerminal(60, 24)
+  const renderer = createRenderer(terminal, {
+    colors: MARGIN_DARK_COLORS,
+    color: false,
+    layout: { language: 'en' },
+  })
+  let state = applyEvent(initialState('fullscreen'), { type: 'system', text: 'Startup' })
+  state = applyEvent(state, { type: 'user', text: 'check' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'Answer' })
+  state = applyEvent(state, { type: 'assistant.end', id: 'a' })
+  state = applyEvent(state, { type: 'worked', text: 'Worked for 1s, took 1 tok.' })
+  state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
+  renderer.render(state)
+  const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map(row => row.trimEnd())
+  assert.ok(rows.includes('· Startup'))
+  assert.ok(rows.includes('· Answer'))
+  assert.ok(rows.includes('! Failed'))
+  assert.ok(rows.some(row => row.startsWith('> check')))
+  renderer.close()
 })
 
 test('system notices during an open agent tree stay inside without splitting it', () => {
@@ -3021,4 +3175,42 @@ test('fullscreen: 子代理显示名称、状态和最近进度', () => {
   assert.ok(visible.includes('Done'))
   assert.ok(visible.includes('▸ read'))
   renderer.close()
+})
+
+test('panel: 小窗口保留最小消息区并自动压缩弹窗行数', () => {
+  const terminal = fakeTerminal(80, 12)
+  const renderer = createRenderer(terminal, { color: false, layout: { panelHeight: 8 } })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: '消息' })
+  state = applyEvent(state, {
+    type: 'modal',
+    modal: {
+      title: '设置',
+      lines: Array.from({ length: 20 }, (_, index) => `row-${index}`),
+      tabs: ['通用'],
+      tabFocus: 'content',
+      search: '',
+      pinned: 3,
+      reserve: 1,
+      selectCount: 20,
+      ensureVisible: 0,
+    },
+  })
+  renderer.render(state)
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('消息'))
+  assert.ok(visible.includes('╭'))
+  assert.ok(visible.includes('设置'))
+  assert.ok(!visible.includes('row-8'))
+})
+
+test('terminal: 低于最小可用高度时提示放大窗口', () => {
+  const terminal = fakeTerminal(80, 8)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'modal', modal: { title: '设置', lines: ['row-0'] } })
+  renderer.render(state)
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('Terminal too small'))
+  assert.ok(visible.includes('minimum 10 rows'))
 })
