@@ -1,4 +1,4 @@
-import { createModelProfile, groupModelProviders, normalizeModelProtocol, MODEL_PROFILES_KEY, modelProfileSettings, serializeModelProfiles } from './model-profiles.ts'
+import { createModelProfile, DEFAULT_MODEL_PROTOCOL, groupModelProviders, normalizeModelProtocol, MODEL_PROFILES_KEY, modelProfileSettings, serializeModelProfiles } from './model-profiles.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import type { ModelProfile, ModelProtocol, ProviderGroup } from './model-profiles.ts'
 
@@ -76,6 +76,93 @@ export function readProviders(raw: string | undefined): Provider[] {
 
 export function sameProvider(left: Pick<Provider, 'name' | 'baseUrl'>, right: Pick<Provider, 'name' | 'baseUrl'>): boolean {
   return left.baseUrl === right.baseUrl && left.name.toLowerCase() === right.name.toLowerCase()
+}
+
+export interface DeletionContext {
+  readonly providers: readonly Provider[]
+  readonly profiles: readonly ModelProfile[]
+  readonly active: ModelProfile
+  readonly base: ModelProfile
+  readonly sessionOverride: ModelProfile | null
+}
+
+export interface DeletionRevision {
+  providers: Provider[]
+  profiles: ModelProfile[]
+  active: ModelProfile
+  base: ModelProfile
+  clearOverride: boolean
+  deactivated: boolean
+}
+
+const EMPTY_PROFILE: ModelProfile = {
+  provider: '',
+  baseUrl: '',
+  apiKey: '',
+  model: '',
+  protocol: DEFAULT_MODEL_PROTOCOL,
+  verified: false,
+}
+
+type ModelIdentity = Pick<ModelProfile, 'provider' | 'baseUrl' | 'model'>
+
+export function sameModelProfile(left: ModelIdentity, right: ModelIdentity): boolean {
+  return left.baseUrl === right.baseUrl && left.model === right.model &&
+    left.provider.toLowerCase() === right.provider.toLowerCase()
+}
+
+function configured(profile: ModelProfile): boolean {
+  return profile.baseUrl.length > 0 && profile.model.length > 0
+}
+
+function buildDeletionRevision(
+  context: DeletionContext,
+  providers: Provider[],
+  profiles: ModelProfile[],
+  matches: (profile: ModelProfile) => boolean,
+): DeletionRevision {
+  const activeDeleted = configured(context.active) && matches(context.active)
+  const baseDeleted = configured(context.base) && matches(context.base)
+  return {
+    providers,
+    profiles,
+    active: activeDeleted ? EMPTY_PROFILE : context.active,
+    base: activeDeleted || baseDeleted ? EMPTY_PROFILE : context.base,
+    clearOverride: activeDeleted && context.sessionOverride !== null,
+    deactivated: activeDeleted,
+  }
+}
+
+export function deleteProviderRevision(
+  context: DeletionContext,
+  target: Pick<Provider, 'name' | 'baseUrl'>,
+): DeletionRevision {
+  const matches = (profile: ModelProfile) =>
+    sameProvider({ name: profile.provider, baseUrl: profile.baseUrl }, target)
+  return buildDeletionRevision(
+    context,
+    context.providers.filter(item => !sameProvider(item, target)),
+    context.profiles.filter(profile => !matches(profile)),
+    matches,
+  )
+}
+
+export function deleteModelRevision(
+  context: DeletionContext,
+  target: ModelIdentity,
+): DeletionRevision {
+  const matches = (profile: ModelProfile) => sameModelProfile(profile, target)
+  const providers = context.providers.map(item =>
+    sameProvider(item, { name: target.provider, baseUrl: target.baseUrl })
+      ? { ...item, models: item.models.filter(model => model !== target.model) }
+      : item,
+  )
+  return buildDeletionRevision(
+    context,
+    providers,
+    context.profiles.filter(profile => !matches(profile)),
+    matches,
+  )
 }
 
 export function saveProvider(saved: readonly Provider[], provider: Provider): Provider[] {

@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { catalogIds, discoverModels, providerGroups, readProviders, saveProvider } from '../providers.ts'
+import { catalogIds, deleteModelRevision, deleteProviderRevision, discoverModels, providerGroups, readProviders, sameModelProfile, saveProvider } from '../providers.ts'
 import { persistRevision, reviseProvider } from '../providers.ts'
+import type { DeletionContext } from '../providers.ts'
 
 const provider = { name: 'demo', baseUrl: 'https://example.test/v1', apiKey: 'fake', models: [] }
 
@@ -104,4 +105,125 @@ test('provider: 无效地址不提交密钥，取消后忽略已经返回的目�
   }
   assert.equal(mock.mock.callCount(), 0)
   await assert.rejects(discoverModels(provider.baseUrl, 'fake', controller.signal), { name: 'AbortError' })
+})
+
+const emptyProfile = { provider: '', baseUrl: '', apiKey: '', model: '', protocol: 'auto', verified: false } as const
+
+test('删除提供商：连同模型和密钥一起移除，同名不同地址与其他提供商保留', () => {
+  const otherAddress = { ...provider, baseUrl: 'https://other.test/v1', models: ['x'] }
+  const sameBaseOtherName = { ...provider, name: 'backup', baseUrl: provider.baseUrl, models: ['b'] }
+  const profiles = [
+    { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true },
+    { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: false },
+    { provider: 'demo', baseUrl: otherAddress.baseUrl, apiKey: 'fake', model: 'x', protocol: 'auto', verified: false },
+  ]
+  const context: DeletionContext = {
+    providers: [{ ...provider, models: ['a', 'b'] }, sameBaseOtherName, otherAddress],
+    profiles,
+    active: profiles[0]!,
+    base: profiles[0]!,
+    sessionOverride: null,
+  }
+  const result = deleteProviderRevision(context, provider)
+  assert.equal(result.deactivated, true)
+  assert.equal(result.clearOverride, false)
+  assert.deepEqual(result.providers.map(item => item.name).sort(), ['backup', 'demo'])
+  assert.deepEqual(result.providers.find(item => item.name === 'demo')?.baseUrl, otherAddress.baseUrl)
+  assert.deepEqual(result.profiles.map(item => `${item.provider}/${item.model}`), ['backup/b', 'demo/x'])
+  assert.equal(result.active.model, '')
+  assert.equal(result.base.model, '')
+  assert.equal(providerGroups(result.profiles, result.providers).length, 2)
+  assert.deepEqual(providerGroups(result.profiles, result.providers).flatMap(group => group.profiles.map(item => item.model)).sort(), ['b', 'x'])
+  assert.equal(sameModelProfile({ provider: 'DEMO', baseUrl: provider.baseUrl, model: 'a' }, profiles[0]!), true)
+  assert.equal(sameModelProfile({ provider: 'demo', baseUrl: provider.baseUrl, model: 'A' }, profiles[0]!), false)
+})
+
+test('删除未使用的提供商不改当前模型', () => {
+  const active = { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: true }
+  const context: DeletionContext = {
+    providers: [provider, { ...provider, name: 'backup', models: ['b'] }],
+    profiles: [active, { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: false }],
+    active,
+    base: active,
+    sessionOverride: null,
+  }
+  const result = deleteProviderRevision(context, { name: 'demo', baseUrl: provider.baseUrl })
+  assert.equal(result.deactivated, false)
+  assert.equal(result.active, active)
+  assert.equal(result.base, active)
+  assert.deepEqual(result.profiles.map(item => item.model), ['b'])
+})
+
+test('删除提供商：当前模型来自临时切换时一并清掉临时切换', () => {
+  const base = { provider: 'backup', baseUrl: 'https://backup.test/v1', apiKey: 'k', model: 'c', protocol: 'auto', verified: true }
+  const active = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: false }
+  const result = deleteProviderRevision({
+    providers: [provider],
+    profiles: [base, active],
+    active,
+    base,
+    sessionOverride: active,
+  }, provider)
+  assert.equal(result.deactivated, true)
+  assert.equal(result.clearOverride, true)
+  assert.equal(result.active.baseUrl, '')
+  assert.equal(result.base.baseUrl, '')
+})
+
+test('删除模型：同时移除提供商目录里的模型，保留其他模型与密钥', () => {
+  const saved = { ...provider, apiKey: 'keep-me', models: ['a', 'b'] }
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'old', model: 'a', protocol: 'auto', verified: true }
+  const b = { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: false }
+  const result = deleteModelRevision({
+    providers: [saved],
+    profiles: [a, b],
+    active: b,
+    base: b,
+    sessionOverride: null,
+  }, a)
+  assert.equal(result.deactivated, false)
+  assert.deepEqual(result.providers, [{ ...saved, models: ['b'] }])
+  assert.deepEqual(result.profiles, [b])
+  assert.equal(result.providers[0]?.apiKey, 'keep-me')
+  const grouped = providerGroups(result.profiles, result.providers)
+  assert.deepEqual(grouped.map(group => group.profiles.map(item => item.model).sort()), [['b'], ['b']])
+})
+
+test('删除当前模型会停用；删除后台活动模型只清后台选择', () => {
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true }
+  const b = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: true }
+  const direct = deleteModelRevision({
+    providers: [{ ...provider, models: ['a', 'b'] }],
+    profiles: [a, b],
+    active: a,
+    base: a,
+    sessionOverride: null,
+  }, a)
+  assert.equal(direct.deactivated, true)
+  assert.equal(direct.clearOverride, false)
+  assert.deepEqual(direct.active, emptyProfile)
+
+  const baseDelete = deleteModelRevision({
+    providers: [{ ...provider, models: ['a', 'b'] }],
+    profiles: [a, b],
+    active: b,
+    base: a,
+    sessionOverride: b,
+  }, a)
+  assert.equal(baseDelete.deactivated, false)
+  assert.equal(baseDelete.clearOverride, false)
+  assert.equal(baseDelete.active, b)
+  assert.equal(baseDelete.base.baseUrl, '')
+
+  const overrideDelete = deleteModelRevision({
+    providers: [{ ...provider, models: ['a', 'b'] }],
+    profiles: [a, b],
+    active: b,
+    base: a,
+    sessionOverride: b,
+  }, b)
+  assert.equal(overrideDelete.deactivated, true)
+  assert.equal(overrideDelete.clearOverride, true)
+  assert.equal(overrideDelete.active.baseUrl, '')
+  assert.equal(overrideDelete.base.baseUrl, '')
 })
