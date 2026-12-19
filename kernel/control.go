@@ -63,7 +63,7 @@ func (s *Supervisor) launch(ctx context.Context, plugin *Plugin, old *runningPro
 	if err != nil {
 		return nil, err
 	}
-	p := &runningProcess{manifest: m, dir: plugin.Dir, cmd: cmd, token: newToken(), exited: make(chan struct{}), state: StatePending}
+	p := &runningProcess{manifest: m, dir: plugin.Dir, cmd: cmd, token: newToken(), exited: make(chan struct{}), state: StatePending, log: s.logWriter()}
 	if old != nil {
 		p.token = old.token
 	}

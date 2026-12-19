@@ -25,6 +25,9 @@ func TestHelperProcess(t *testing.T) {
 		time.Sleep(time.Hour)
 	case "exit-early":
 		os.Exit(7)
+	case "stderr-noise":
+		fmt.Fprintln(os.Stderr, "console-noise")
+		os.Exit(0)
 	}
 
 	name := os.Getenv("XATION_HELPER_NAME")
@@ -113,6 +116,21 @@ func helperLauncher(mode string) Launcher {
 
 func testSupervisor(mode string) *Supervisor {
 	return NewSupervisor(helperLauncher(mode), 2*time.Second, io.Discard)
+}
+
+func TestConsoleStderrUsesLogWriter(t *testing.T) {
+	log := &safeBuffer{}
+	target := plugin("console", nil, nil)
+	cmd, err := spawnProcess(target, helperLauncher("stderr-noise"), t.TempDir(), true, log)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if !strings.Contains(log.String(), "console-noise") {
+		t.Fatalf("console stderr = %q, want console-noise in log", log.String())
+	}
 }
 
 func bootFixtures(t *testing.T, supervisor *Supervisor) {

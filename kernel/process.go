@@ -55,6 +55,7 @@ type runningProcess struct {
 	reason    string
 	discovery bool
 	exited    chan struct{}
+	log       io.Writer
 }
 
 func (p *runningProcess) Binding() (string, string, bool) {
@@ -73,17 +74,16 @@ func spawnProcess(plugin *Plugin, launcher Launcher, controlPath string, console
 	cmd.Env = append(cmd.Env, "XATION_CONTROL="+controlPath)
 	cmd.Env = append(cmd.Env, extra...)
 
+	if log == nil {
+		log = os.Stderr
+	}
 	if console {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
 	} else {
 		cmd.Stdout = io.Discard
-		if log == nil {
-			log = os.Stderr
-		}
-		cmd.Stderr = log
 	}
+	cmd.Stderr = log
 
 	cmd.WaitDelay = 250 * time.Millisecond
 	if err := cmd.Start(); err != nil {
@@ -147,6 +147,6 @@ func (p *runningProcess) stop(deadline time.Time) {
 	select {
 	case <-p.exited:
 	case <-time.After(250 * time.Millisecond):
-		fmt.Fprintf(os.Stderr, "插件 %s 未确认退出。下一步：检查进程状态\n", p.manifest.Name)
+		fmt.Fprintf(p.log, "插件 %s 未确认退出。下一步：检查进程状态\n", p.manifest.Name)
 	}
 }
