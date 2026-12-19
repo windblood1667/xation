@@ -46,6 +46,9 @@ test('终端英文词表不包含中文', () => {
 
 test('终端词表按语言返回恢复会话和启动会话文案', () => {
   const english = terminalCopy('en')
+  assert.equal(english.sessions.entry('', 's', 1, ''), 's 1 turn')
+  assert.equal(english.command.sessionEntry(1, '', 's', 2, 'hi'), '1. s  2 turns  hi')
+  assert.equal(terminalCopy('zh-CN').sessions.entry('', 's', 2, ''), 's 2 轮')
   assert.equal(english.sessions.resumed('s-1'), 'Resumed session s-1')
   assert.equal(english.command.resumed('s-1', 3), 'Resumed session s-1 (3 records)')
   assert.equal(english.command.startedSession('s-2', 'tree'), 'Started new session s-2 (tree)')
@@ -54,4 +57,24 @@ test('终端词表按语言返回恢复会话和启动会话文案', () => {
   const chinese = terminalCopy('zh-CN')
   assert.equal(chinese.sessions.resumed('s-1'), '已恢复会话 s-1')
   assert.equal(chinese.command.startedSession('s-2', '树形'), '已开始新会话 s-2（树形）')
+})
+
+test('终端词表包含提供商与模型动作菜单及删除提示', () => {
+  const en = terminalCopy('en')
+  assert.equal(en.picker.actionTitle('DeepSeek'), 'What to do with DeepSeek?')
+  assert.equal(en.picker.actionEdit, 'Edit')
+  assert.equal(en.picker.actionUse, 'Use')
+  assert.equal(en.picker.actionDelete, 'Delete')
+  assert.match(en.picker.deleteProviderSummary('DeepSeek', 'https://api.example/v1', 2, 'a, b'), /2 models: a, b/)
+  assert.match(en.picker.deleteProviderActiveWarning, /deactivated/i)
+  assert.match(en.picker.deleteProviderFailed('DeepSeek', 'read only'), /No changes were made/)
+  assert.match(en.picker.deleteModelDeleted('DeepSeek / chat', true), /\/model/)
+
+  const zh = terminalCopy('zh-CN')
+  assert.equal(zh.picker.actionTitle('DeepSeek'), '要对 DeepSeek 做什么？')
+  assert.equal(zh.picker.actionEdit, '编辑')
+  assert.equal(zh.picker.actionUse, '使用')
+  assert.equal(zh.picker.actionDelete, '删除')
+  assert.match(zh.picker.deleteProviderSummary('DeepSeek', 'https://api.example/v1', 2, 'a, b'), /旗下 2 个模型：a, b/)
+  assert.match(zh.picker.deleteModelFailed('DeepSeek / chat', 'read only'), /没有改动任何配置/)
 })

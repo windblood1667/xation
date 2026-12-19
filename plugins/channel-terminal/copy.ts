@@ -1,5 +1,9 @@
 import type { TuiLanguage } from '../../tui/src/index.ts'
 
+function turnLabel(turns: number | undefined): string {
+  return turns === 1 ? '1 turn' : `${turns ?? '–'} turns`
+}
+
 const EN = {
   common: {
     empty: '(empty)',
@@ -52,8 +56,8 @@ const EN = {
     modelWithContext: (model: string, context: number) =>
       `${model} (context ${context})`,
     sessionNotStarted: 'Session: not started',
-    sessionLine: (id: string, messages: number, storage: string, tokens: number) =>
-      `Session: ${id} (${messages} messages, ${storage}, ${tokens} tok)`,
+    sessionLine: (id: string, turns: number | undefined, storage: string, tokens: number) =>
+      `Session: ${id} (${turnLabel(turns)}, ${storage}, ${tokens} tok)`,
     sessionUnavailable: 'Session: status unavailable',
     versionLine: (kernel: string, active: number, total: number) =>
       `Version: kernel ${kernel}, plugins ${active}/${total} running`,
@@ -75,8 +79,8 @@ const EN = {
     mcpTools: (count: number) => ` (${count} tools)`,
     mcpReadFailed: (error: string) => `Failed to read MCP status: ${error}`,
     noToolEvents: 'No tool events yet',
-    sessionInfo: (id: string, resumed: boolean, messages: number, storage: string) =>
-      `${id} (${resumed ? 'resumed' : 'new session'}, ${messages} records, ${storage})`,
+    sessionInfo: (id: string, resumed: boolean, turns: number | undefined, storage: string) =>
+      `${id} (${resumed ? 'resumed' : 'new session'}, ${turnLabel(turns)}, ${storage})`,
     rewindPipeHint:
       'Use /rewind in interactive mode to choose a rewind point; use /undo in pipe mode for files',
     currentWorkspace: (workspace: string) => `Current workspace: ${workspace}`,
@@ -101,9 +105,9 @@ const EN = {
       index: number,
       storage: string,
       id: string,
-      messages: number,
+      turns: number | undefined,
       preview: string,
-    ) => `${index}. ${storage}${id}  ${messages} messages  ${preview}`,
+    ) => `${index}. ${storage}${id}  ${turnLabel(turns)}  ${preview}`,
     noStoragePlugins:
       'No session storage plugin is installed; install session-jsonl or session-tree',
     storageAvailable: (list: string) => `Available: ${list}`,
@@ -121,10 +125,44 @@ const EN = {
     noSkills: (directory: string) =>
       `No skills available; add SKILL.md under ${directory}`,
     skillsTitle: 'Skills:',
+    skillEnabled: 'enabled',
+    skillDisabled: 'disabled',
+    skillUsage: 'Usage: /skills [show <name> | enable <name> | disable <name>]',
+    skillMissing: (name: string) => `No such skill: ${name}; run /skills to list available skills`,
+    skillUpdated: (name: string, enabled: boolean) =>
+      `Skill ${name} ${enabled ? 'enabled' : 'disabled'}`,
     hooksWarning: (warnings: string) => `Warning: ${warnings}`,
     noHooks: 'No hooks configured',
+    hooksTitle: 'Hooks:',
+    hookEnabled: 'enabled',
+    hookDisabled: 'disabled',
+    hookUsage: 'Usage: /hooks [show <id> | enable <id> | disable <id>]',
+    hookMissing: (id: string) => `No such hook: ${id}; run /hooks to list hooks`,
+    hookUpdated: (id: string, enabled: boolean) =>
+      `Hook ${id} ${enabled ? 'enabled' : 'disabled'}`,
+    hookDetail: (event: string, matcher: string, command: string, enabled: boolean) =>
+      `${event}${matcher.length > 0 ? ` [${matcher}]` : ''} · ${enabled ? 'enabled' : 'disabled'}\n${command}`,
     copyNothing: 'No answer to copy; run a model turn first',
     copied: (chars: number) => `Copied the latest answer (${chars} chars)`,
+    copiedSegment: (index: number, kind: string, chars: number) =>
+      `Copied segment ${index} (${kind}, ${chars} chars)`,
+    copyListTitle: 'Copyable segments:',
+    copyPickTitle: 'Choose what to copy',
+    copyKindAnswer: 'full answer',
+    copyKindCode: 'code block',
+    copyKindQuote: 'quote',
+    copyInvalidUsage: 'Usage: /copy [list | <segment> [file]]',
+    copySegmentMissing: (index: number, count: number) =>
+      `No copy segment ${index}; available segments: 1-${count}`,
+    copyWritten: (index: number, target: string, chars: number) =>
+      `Wrote copy segment ${index} to ${target} (${chars} chars)`,
+    exportPromptTitle: 'Export session',
+    exportToFile: 'Save to file',
+    exportToClipboard: 'Copy to clipboard',
+    exportClipboardCopied: (count: number, chars: number) =>
+      `Copied ${count} exported records to clipboard (${chars} chars)`,
+    exportExists: (target: string) =>
+      `Export target already exists: ${target}. Next step: choose another path or add --force`,
     exported: (count: number, target: string) =>
       `Exported ${count} records to ${target}`,
     gitDiffFailed: (error: string) =>
@@ -295,8 +333,8 @@ const EN = {
   },
   sessions: {
     tool: 'Tool',
-    entry: (storage: string, id: string, messages: number, preview: string) =>
-      `${storage}${id} ${messages} messages${preview}`,
+    entry: (storage: string, id: string, turns: number | undefined, preview: string) =>
+      `${storage}${id} ${turnLabel(turns)}${preview}`,
     filterHint: 'Type to filter · ↓ List · Esc Back',
     selectHint: '↑↓ Select · Enter Resume · / Search · Esc Close',
     title: 'Sessions',
@@ -387,6 +425,32 @@ const EN = {
     connectionFailed: (error: string) => `Connection failed: ${error}`,
     connectionRollbackFailed: (error: string, rollback: string) =>
       `${error}; restoring the previous connection also failed: ${rollback}. Next step: run /connect and save the active connection again`,
+    actionTitle: (target: string) => `What to do with ${target}?`,
+    actionEdit: 'Edit',
+    actionUse: 'Use',
+    actionDelete: 'Delete',
+    actionHint: '↑↓ Select · Enter Choose · Esc Back',
+    deleteProviderTitle: (name: string) => `Delete provider ${name}?`,
+    deleteProviderAction: (name: string) => `delete provider ${name}`,
+    deleteProviderSummary: (name: string, baseUrl: string, models: number, list: string) =>
+      `Deletes provider ${name} (${baseUrl}) together with ${models} ${models === 1 ? 'model' : 'models'}${list.length > 0 ? `: ${list}` : ''}.`,
+    deleteProviderKeyWarning: 'Its saved API key is deleted too.',
+    deleteProviderActiveWarning:
+      'This provider contains the current model. The current model will be deactivated and you must choose a model again with /model.',
+    deleteProviderDeleted: (name: string, models: number, deactivated: boolean) =>
+      `Deleted provider ${name} and ${models} ${models === 1 ? 'model' : 'models'}${deactivated ? '. Current model deactivated; use /model to choose a model.' : ''}`,
+    deleteProviderFailed: (name: string, error: string) =>
+      `Failed to delete provider ${name}: ${error}. No changes were made; check the settings plugin and try again.`,
+    deleteModelTitle: (label: string) => `Delete model ${label}?`,
+    deleteModelSummary: (label: string) =>
+      `Removes ${label} from saved models and its provider's model catalog.`,
+    deleteModelActiveWarning:
+      'This is the current model. It will be deactivated and you must choose a model again with /model.',
+    deleteModelDeleted: (label: string, deactivated: boolean) =>
+      `Deleted model ${label}${deactivated ? '. Current model deactivated; use /model to choose a model.' : ''}`,
+    deleteModelFailed: (label: string, error: string) =>
+      `Failed to delete model ${label}: ${error}. No changes were made; check the settings plugin and try again.`,
+    confirmDeleteHint: 'Enter Confirm · Esc Cancel',
   },
   autocompact: {
     saveFailed: (error: string) => `Failed to save: ${error}`,
@@ -457,6 +521,15 @@ const EN = {
     modelSwitchFailed: (error: string) => `Failed to switch model: ${error}`,
     modelRollbackFailed: (error: string, rollback: string) =>
       `Failed to switch model: ${error}; restoring the previous connection also failed: ${rollback}. Next step: run /connect and save the active connection again`,
+    modelSessionSet: (name: string) => `Model set for this session only: ${name}`,
+    modelSessionCleared: 'Session-only model cleared; restored the saved active model',
+    modelSessionNone: 'No session-only model is active',
+    modelSessionStatus: (name: string) =>
+      `Current model (session only): ${name}; use /model --session off to restore`,
+    modelSessionAmbiguous: (list: string) =>
+      `Multiple models match this session-only switch: ${list}. Next step: use the full provider/model name`,
+    modelSessionUnsupported: (query: string) =>
+      `Cannot switch this session to ${query}: a saved provider connection is required. Next step: use /model --session <provider/model>`,
     effortOff: 'Thinking effort off',
     effortSet: (level: string) => `Thinking effort set to ${level}`,
     currentMode: (mode: string) => `Current mode: ${mode}. Choose a permission mode`,
@@ -685,8 +758,8 @@ const ZH_CN: typeof EN = {
     currentMode: (mode) => `当前模式：${mode}`,
     modelWithContext: (model, context) => `${model}（上下文 ${context}）`,
     sessionNotStarted: '会话：未开始',
-    sessionLine: (id, messages, storage, tokens) =>
-      `会话：${id}（${messages} 条，${storage}，${tokens} tok）`,
+    sessionLine: (id, turns, storage, tokens) =>
+      `会话：${id}（${turns ?? '–'} 轮，${storage}，${tokens} tok）`,
     sessionUnavailable: '会话：状态不可用',
     versionLine: (kernel, active, total) => `版本：内核 ${kernel}，插件 ${active}/${total} 运行`,
     modelLine: (model) => `模型：${model}`,
@@ -705,8 +778,8 @@ const ZH_CN: typeof EN = {
     mcpTools: (count) => `（${count} 个工具）`,
     mcpReadFailed: (error) => `读取 MCP 状态失败：${error}`,
     noToolEvents: '还没有工具事件',
-    sessionInfo: (id, resumed, messages, storage) =>
-      `${id}（${resumed ? '已续接' : '新会话'}，${messages} 条记录，${storage}）`,
+    sessionInfo: (id, resumed, turns, storage) =>
+      `${id}（${resumed ? '已续接' : '新会话'}，${turns ?? '–'} 轮，${storage}）`,
     rewindPipeHint: '交互模式用 /rewind 选择会话回退点；管道模式请用 /undo 回退文件',
     currentWorkspace: (workspace) => `当前工作区：${workspace}`,
     initPipeHint: '交互模式用 /init 生成 XATION.md',
@@ -725,8 +798,8 @@ const ZH_CN: typeof EN = {
     connectPipeHint:
       '交互模式用 /connect 输入地址、密钥和模型；管道模式请设置 XATION_BASE_URL / XATION_API_KEY / XATION_MODEL',
     noSavedSessions: '还没有保存的会话',
-    sessionEntry: (index, storage, id, messages, preview) =>
-      `${index}. ${storage}${id}  ${messages} 条  ${preview}`,
+    sessionEntry: (index, storage, id, turns, preview) =>
+      `${index}. ${storage}${id}  ${turns ?? '–'} 轮  ${preview}`,
     noStoragePlugins: '没有安装会话存储插件；安装 session-jsonl 或 session-tree',
     storageAvailable: (list) => `可用：${list}`,
     storageDefault: (storage) => `默认：${storage}`,
@@ -741,10 +814,37 @@ const ZH_CN: typeof EN = {
     noHistoryMatches: '没有匹配的历史输入',
     noSkills: (directory) => `没有可用技能；把 SKILL.md 放到 ${directory}`,
     skillsTitle: '技能：',
+    skillEnabled: '已启用',
+    skillDisabled: '已禁用',
+    skillUsage: '用法：/skills [show <名字> | enable <名字> | disable <名字>]',
+    skillMissing: (name) => `没有这个技能：${name}；运行 /skills 查看可用技能`,
+    skillUpdated: (name, enabled) => `技能 ${name} ${enabled ? '已启用' : '已禁用'}`,
     hooksWarning: (warnings) => `警告：${warnings}`,
     noHooks: '没有配置 hooks',
+    hooksTitle: 'Hooks：',
+    hookEnabled: '已启用',
+    hookDisabled: '已禁用',
+    hookUsage: '用法：/hooks [show <编号> | enable <编号> | disable <编号>]',
+    hookMissing: (id) => `没有这个 hook：${id}；运行 /hooks 查看列表`,
+    hookUpdated: (id, enabled) => `Hook ${id} ${enabled ? '已启用' : '已禁用'}`,
+    hookDetail: (event, matcher, command, enabled) =>
+      `${event}${matcher.length > 0 ? ` [${matcher}]` : ''} · ${enabled ? '已启用' : '已禁用'}\n${command}`,
     copyNothing: '没有可复制的回答；先让模型回答一轮',
     copied: (chars) => `已复制最近一次回答（${chars} 字）`,
+    copiedSegment: (index, kind, chars) => `已复制第 ${index} 段（${kind}，${chars} 字）`,
+    copyListTitle: '可复制片段：',
+    copyPickTitle: '选择要复制的内容',
+    copyKindAnswer: '完整回答',
+    copyKindCode: '代码块',
+    copyKindQuote: '引用',
+    copyInvalidUsage: '用法：/copy [list | <片段编号> [文件]]',
+    copySegmentMissing: (index, count) => `没有第 ${index} 段；可用片段：1-${count}`,
+    copyWritten: (index, target, chars) => `已把第 ${index} 段写入 ${target}（${chars} 字）`,
+    exportPromptTitle: '导出会话',
+    exportToFile: '保存到文件',
+    exportToClipboard: '复制到剪贴板',
+    exportClipboardCopied: (count, chars) => `已复制 ${count} 条导出记录到剪贴板（${chars} 字）`,
+    exportExists: (target) => `导出目标已存在：${target}。下一步：换一个路径，或加 --force`,
     exported: (count, target) => `已导出 ${count} 条记录到 ${target}`,
     gitDiffFailed: (error) => `无法运行 git diff：${error}；确认这里是一个 git 工作区`,
     currentModel: (model) =>
@@ -906,7 +1006,7 @@ const ZH_CN: typeof EN = {
   },
   sessions: {
     tool: '工具',
-    entry: (storage, id, messages, preview) => `${storage}${id} ${messages} 条${preview}`,
+    entry: (storage, id, turns, preview) => `${storage}${id} ${turns ?? '–'} 轮${preview}`,
     filterHint: '输入筛选 · ↓ 列表 · Esc 返回',
     selectHint: '↑↓ 选择 · Enter 恢复 · / 搜索 · Esc 关闭',
     title: '会话',
@@ -992,6 +1092,29 @@ const ZH_CN: typeof EN = {
     connectionFailed: (error) => `连接失败：${error}`,
     connectionRollbackFailed: (error, rollback) =>
       `${error}；恢复旧连接也失败：${rollback}。下一步：运行 /connect 重新保存当前活动连接`,
+    actionTitle: (target) => `要对 ${target} 做什么？`,
+    actionEdit: '编辑',
+    actionUse: '使用',
+    actionDelete: '删除',
+    actionHint: '↑↓ 选择 · Enter 选择 · Esc 返回',
+    deleteProviderTitle: (name) => `删除提供商 ${name}？`,
+    deleteProviderAction: (name) => `删除提供商 ${name}`,
+    deleteProviderSummary: (name, baseUrl, models, list) =>
+      `将删除提供商 ${name}（${baseUrl}）以及旗下 ${models} 个模型${list.length > 0 ? `：${list}` : ''}。`,
+    deleteProviderKeyWarning: '已保存的 API 密钥也会一并删除。',
+    deleteProviderActiveWarning: '该提供商包含当前模型，当前模型会一并停用，之后需要用 /model 重新选择模型。',
+    deleteProviderDeleted: (name, models, deactivated) =>
+      `已删除提供商 ${name} 及其 ${models} 个模型${deactivated ? '。当前模型已停用，请用 /model 选择模型。' : ''}`,
+    deleteProviderFailed: (name, error) =>
+      `删除提供商 ${name} 失败：${error}。没有改动任何配置；请检查设置插件后重试。`,
+    deleteModelTitle: (label) => `删除模型 ${label}？`,
+    deleteModelSummary: (label) => `将从已保存模型和所属提供商的模型目录中移除 ${label}。`,
+    deleteModelActiveWarning: '这是当前模型，会被停用；之后需要用 /model 重新选择模型。',
+    deleteModelDeleted: (label, deactivated) =>
+      `已删除模型 ${label}${deactivated ? '。当前模型已停用，请用 /model 选择模型。' : ''}`,
+    deleteModelFailed: (label, error) =>
+      `删除模型 ${label} 失败：${error}。没有改动任何配置；请检查设置插件后重试。`,
+    confirmDeleteHint: 'Enter 确认 · Esc 取消',
   },
   autocompact: {
     saveFailed: (error) => `保存失败：${error}`,
@@ -1056,6 +1179,14 @@ const ZH_CN: typeof EN = {
     modelSwitchFailed: (error) => `切换模型失败：${error}`,
     modelRollbackFailed: (error, rollback) =>
       `切换模型失败：${error}；恢复旧连接也失败：${rollback}。下一步：运行 /connect 重新保存当前活动连接`,
+    modelSessionSet: (name) => `已仅为本次会话切换模型：${name}`,
+    modelSessionCleared: '已清除本次会话的模型切换，恢复到已保存的活动模型',
+    modelSessionNone: '当前没有仅本次会话的模型切换',
+    modelSessionStatus: (name) => `当前模型（仅本次会话）：${name}；用 /model --session off 恢复`,
+    modelSessionAmbiguous: (list) =>
+      `本次会话切换匹配到多个模型：${list}。下一步：使用完整的 提供商/模型 名称`,
+    modelSessionUnsupported: (query) =>
+      `无法把本次会话切到 ${query}：需要已保存的提供商连接。下一步：使用 /model --session <提供商/模型>`,
     effortOff: 'effort 已关闭',
     effortSet: (level) => `effort 已设为 ${level}`,
     currentMode: (mode) => `当前模式：${mode}。选择权限模式`,
