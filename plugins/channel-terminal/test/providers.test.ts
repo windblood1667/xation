@@ -25,7 +25,7 @@ test('编辑提供商：改名、换地址及密钥后旧模型和活动连接�
 })
 
 test('编辑旧版仅保存模型的提供商，不改无关活动连接，原地址不再出现', () => {
-  const old = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'old', protocol: 'auto', verified: true } as const
+  const old = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'old', protocol: 'auto' as const, verified: true } as const
   const current = { ...old, provider: 'elsewhere' }
   const result = reviseProvider([], [old], current, provider, { ...provider, name: 'renamed' })
   assert.ok(result)
@@ -35,7 +35,7 @@ test('编辑旧版仅保存模型的提供商，不改无关活动连接，原�
 })
 
 test('编辑提供商：中途写入失败时恢复原目录、已保存模型和活动连接', async () => {
-  const active = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'old', model: 'fast', protocol: 'auto', verified: true } as const
+  const active = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'old', model: 'fast', protocol: 'auto' as const, verified: true } as const
   const revision = reviseProvider([provider], [active], active, provider, { ...provider, name: 'renamed', apiKey: 'new' })
   assert.ok(revision)
   const before = { 'model.providers': 'old catalog', 'model.profiles': 'old profiles', 'model.provider': 'demo', 'model.baseUrl': provider.baseUrl }
@@ -54,7 +54,7 @@ test('provider: 空列表可以保存，重启时合并旧连接但不更改当�
   const saved = readProviders(JSON.stringify(saveProvider([], provider)))
   assert.deepEqual(saved, [provider])
   assert.deepEqual(providerGroups([], saved)[0]?.profiles, [])
-  const original = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'old', model: 'a', protocol: 'auto', verified: true } as const
+  const original = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'old', model: 'a', protocol: 'auto' as const, verified: true } as const
   const groups = providerGroups([original], saveProvider(saved, { ...provider, models: ['a', 'b'] }))
   assert.equal(groups.length, 1)
   assert.deepEqual(groups[0]?.profiles.map(profile => profile.model), ['a', 'b'])
@@ -109,15 +109,15 @@ test('provider: 无效地址不提交密钥，取消后忽略已经返回的目�
   await assert.rejects(discoverModels(provider.baseUrl, 'fake', controller.signal), { name: 'AbortError' })
 })
 
-const emptyProfile = { provider: '', baseUrl: '', apiKey: '', model: '', protocol: 'auto', verified: false } as const
+const emptyProfile = { provider: '', baseUrl: '', apiKey: '', model: '', protocol: 'auto' as const, verified: false } as const
 
 test('删除提供商：连同模型和密钥一起移除，同名不同地址与其他提供商保留', () => {
   const otherAddress = { ...provider, baseUrl: 'https://other.test/v1', models: ['x'] }
   const sameBaseOtherName = { ...provider, name: 'backup', baseUrl: provider.baseUrl, models: ['b'] }
   const profiles = [
-    { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true },
-    { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: false },
-    { provider: 'demo', baseUrl: otherAddress.baseUrl, apiKey: 'fake', model: 'x', protocol: 'auto', verified: false },
+    { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto' as const, verified: true },
+    { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto' as const, verified: false },
+    { provider: 'demo', baseUrl: otherAddress.baseUrl, apiKey: 'fake', model: 'x', protocol: 'auto' as const, verified: false },
   ]
   const context: DeletionContext = {
     providers: [{ ...provider, models: ['a', 'b'] }, sameBaseOtherName, otherAddress],
@@ -141,10 +141,10 @@ test('删除提供商：连同模型和密钥一起移除，同名不同地址�
 })
 
 test('删除未使用的提供商不改当前模型', () => {
-  const active = { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: true }
+  const active = { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto' as const, verified: true }
   const context: DeletionContext = {
     providers: [provider, { ...provider, name: 'backup', models: ['b'] }],
-    profiles: [active, { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: false }],
+    profiles: [active, { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto' as const, verified: false }],
     active,
     base: active,
     sessionOverride: null,
@@ -157,8 +157,8 @@ test('删除未使用的提供商不改当前模型', () => {
 })
 
 test('删除提供商：当前模型来自临时切换时一并清掉临时切换', () => {
-  const base = { provider: 'backup', baseUrl: 'https://backup.test/v1', apiKey: 'k', model: 'c', protocol: 'auto', verified: true }
-  const active = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: false }
+  const base = { provider: 'backup', baseUrl: 'https://backup.test/v1', apiKey: 'k', model: 'c', protocol: 'auto' as const, verified: true }
+  const active = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto' as const, verified: false }
   const result = deleteProviderRevision({
     providers: [provider],
     profiles: [base, active],
@@ -174,8 +174,8 @@ test('删除提供商：当前模型来自临时切换时一并清掉临时切�
 
 test('删除模型：同时移除提供商目录里的模型，保留其他模型与密钥', () => {
   const saved = { ...provider, apiKey: 'keep-me', models: ['a', 'b'] }
-  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'old', model: 'a', protocol: 'auto', verified: true }
-  const b = { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: false }
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'old', model: 'a', protocol: 'auto' as const, verified: true }
+  const b = { provider: 'backup', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto' as const, verified: false }
   const result = deleteModelRevision({
     providers: [saved],
     profiles: [a, b],
@@ -192,8 +192,8 @@ test('删除模型：同时移除提供商目录里的模型，保留其他模�
 })
 
 test('删除当前模型会停用；删除后台活动模型只清后台选择', () => {
-  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true }
-  const b = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto', verified: true }
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto' as const, verified: true }
+  const b = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'b', protocol: 'auto' as const, verified: true }
   const direct = deleteModelRevision({
     providers: [{ ...provider, models: ['a', 'b'] }],
     profiles: [a, b],
@@ -231,7 +231,7 @@ test('删除当前模型会停用；删除后台活动模型只清后台选择',
 })
 
 test('删除写入：写入提供商、模型与清空后的活动设置和临时切换', async () => {
-  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true } as const
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto' as const, verified: true } as const
   const b = { ...a, model: 'b' }
   const revision = deleteModelRevision({
     providers: [{ ...provider, models: ['a', 'b'] }],
@@ -262,7 +262,7 @@ test('删除写入：写入提供商、模型与清空后的活动设置和临�
 })
 
 test('删除写入：中途失败时整体恢复提供商、模型、活动设置和临时切换', async () => {
-  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true } as const
+  const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto' as const, verified: true } as const
   const b = { ...a, model: 'b' }
   const revision = deleteProviderRevision({
     providers: [{ ...provider, models: ['a', 'b'] }],
