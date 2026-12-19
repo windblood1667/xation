@@ -92,6 +92,7 @@ export interface DeletionRevision {
   profiles: ModelProfile[]
   active: ModelProfile
   base: ModelProfile
+  baseChanged: boolean
   clearOverride: boolean
   deactivated: boolean
 }
@@ -129,6 +130,7 @@ function buildDeletionRevision(
     profiles,
     active: activeDeleted ? EMPTY_PROFILE : context.active,
     base: activeDeleted || baseDeleted ? EMPTY_PROFILE : context.base,
+    baseChanged: activeDeleted || baseDeleted,
     clearOverride: activeDeleted && context.sessionOverride !== null,
     deactivated: activeDeleted,
   }
@@ -242,7 +244,7 @@ export async function persistDeletion(
   await persistChanges(settings, [
     { key: PROVIDERS_KEY, value: JSON.stringify(revision.providers) },
     { key: MODEL_PROFILES_KEY, value: serializeModelProfiles(revision.profiles) },
-    ...modelProfileSettings(revision.base),
+    ...(revision.baseChanged ? modelProfileSettings(revision.base) : []),
     ...(revision.clearOverride ? clearModelOverrideSettings() : []),
   ], signal)
 }

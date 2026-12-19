@@ -261,6 +261,38 @@ test('删除写入：写入提供商、模型与清空后的活动设置和临�
   assert.equal(data.get('theme'), 'dark')
 })
 
+test('删除写入：删除未使用项且当前模型由环境固定时，不改写已保存的活动设置', async () => {
+  const envActive = { provider: 'api.example', baseUrl: 'https://api.example/v1', apiKey: 'env-key', model: 'chat', protocol: 'auto', verified: false } as const
+  const saved = { provider: 'Saved', baseUrl: 'https://api.example/v1', apiKey: 'saved-key', model: 'chat', protocol: 'auto', verified: true } as const
+  const other = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto', verified: true } as const
+  const savedProvider = { name: 'Saved', baseUrl: 'https://api.example/v1', apiKey: 'saved-key', models: ['chat'] }
+  const revision = deleteModelRevision({
+    providers: [{ ...provider, models: ['a'] }, savedProvider],
+    profiles: [saved, other],
+    active: envActive,
+    base: envActive,
+    sessionOverride: null,
+  }, other)
+  assert.equal(revision.base, envActive)
+  const before = Object.fromEntries([
+    ['model.providers', JSON.stringify([{ ...provider, models: ['a'] }, savedProvider])],
+    [MODEL_PROFILES_KEY, serializeModelProfiles([saved, other])],
+    ...modelProfileSettings(saved).map(item => [item.key, item.value] as const),
+  ])
+  const data = new Map(Object.entries(before))
+  await persistDeletion({ async call(method: string, payload: unknown) {
+    if (method === 'all') return Object.fromEntries(data)
+    const item = payload as { key: string; value: string }
+    data.set(item.key, item.value)
+    return true
+  } }, revision, new AbortController().signal)
+  assert.equal(data.get('model.providers'), JSON.stringify(revision.providers))
+  assert.equal(data.get(MODEL_PROFILES_KEY), serializeModelProfiles(revision.profiles))
+  for (const key of ['model.provider', 'model.baseUrl', 'model.apiKey', 'model.model', 'model.protocol', 'model.verified', 'model.contextWindow']) {
+    assert.equal(data.get(key), before[key])
+  }
+})
+
 test('删除写入：中途失败时整体恢复提供商、模型、活动设置和临时切换', async () => {
   const a = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'fake', model: 'a', protocol: 'auto' as const, verified: true } as const
   const b = { ...a, model: 'b' }
