@@ -9,10 +9,10 @@
 ## 现状
 
 - 微内核（Go）+ 插件 SDK（TypeScript）
-- 默认插件：对话循环、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略等（另有可选真模型和树形会话）
+- 默认插件：对话循环、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略、设置、引导、诊断、后台任务等（源码默认回声模型，发行组合使用 OpenAI 兼容模型；Anthropic、树形会话、用量日历等可选）
 - 端到端可用：输入一句话，回答流式逐字出现
-- 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）
-- 体检 24 段，全绿
+- 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）与 `plugins-official/model-anthropic`（Anthropic）
+- 体检 25 段，全绿
 
 ## 跑起来
 
@@ -23,7 +23,7 @@ pnpm install      # macOS / Linux
 npm install       # Windows（pnpm 在该文件系统上建符号链接会失败）
 
 pnpm demo         # 离线，回声模型；不联网不花钱
-pnpm selftest     # 24 段体检
+pnpm selftest     # 25 段体检
 ```
 
 Windows 上用 `npm run demo` / `npm run selftest`；`selftest` 会自动找到 Git Bash 的 `sh`，不需要手动改 PATH。
@@ -47,6 +47,12 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/goal` 查看目标、已判断轮数和最近理由，`/goal resume` 继续，`/goal clear` 停止并清除。按 Esc 中断后保留目标。目标保存在数据根的 `goals/`，按工作区和会话隔离，恢复旧会话不会自动开跑。
 
 - `/ls [目录]`、`/read <文件>`、`/write <文件> <内容>`、`/undo [文件]` —— 文件工具；写入前自动留检查点，`/undo` 回退最近一次（或指定文件）的写入
+- `/copy [list | <编号> [文件]]` —— 复制上一条回答；交互模式下直接 `/copy` 会列出完整回答、代码块和引用供选择；`/copy list` 列出片段与编号，`/copy <编号>` 复制片段，`/copy <编号> <文件>` 把片段写入文件
+- `/export [路径] [--force]` —— 导出当前会话为文本；交互模式下直接 `/export` 可选择保存到文件或复制到剪贴板；默认写到数据根 `exports/` 的时间戳文件且不覆盖；显式路径已存在时拒绝，只有加 `--force` 才覆盖
+- `/diff [--stat]` —— 显示当前工作区的 `git status --short`、`git diff --stat` 和完整 patch；`--stat` 只看统计；非 git 目录会给出提示
+- `/skills [show <名字> | enable <名字> | disable <名字>]` —— 列出技能及启用状态、查看正文、启用或禁用；禁用的技能不会出现在模型工具中
+- `/hooks [show <编号> | enable <编号> | disable <编号>]` —— 列出 hooks、查看规则、启用或禁用；禁用的规则不会执行
+- `/tasks` —— 等价于 `/job list`，查看后台任务
 - `/attach <图片路径|clipboard>`、`/detach [序号|all]` —— 为下一条消息附加或移除图片；支持 PNG、JPEG、WebP、GIF，一次最多 4 张、每张最多 5MB
 - `/rewind` —— 选一条用户消息作为回退点；可选“对话 + 文件 / 只回退对话 / 只回退文件 / 对话 + 文件并总结被放弃部分”。总结走压缩摘要，不是 `/recap`
 - `/history [关键词]` —— 最近输入历史；带关键词时做包含匹配
@@ -61,6 +67,8 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/trust` / `/trust add` —— 查看当前目录是否已信任；`/trust add` 信任当前目录，项目 MCP 配置要再 `/cd .` 才会加载
 - `/transcript` 或 `Ctrl+O` —— 全屏浏览完整转录；↑↓ 滚动、PgUp/PgDn 翻页、再按一次返回
 - `/cost` —— 本次进程累计输入/输出 token 与按单价估算的成本
+- `/usage` —— 打开按天聚合的用量日历，查看每天用量色块与当天明细（需要 `usage-calendar` 插件，交互终端可用）
+- `/context` —— 打开上下文明细面板：窗口、已用、剩余、自动压缩阈值；模型未回报真实用量时明确标注“按消息估算”
 - `/init` —— 扫描项目并生成 `XATION.md`；已存在时不覆盖
 - `/cd [目录]` —— 切换工作区，会话不变；工具、策略、后台任务、循环和终端一起切换，LSP 与 MCP 连接按新目录重连；不带参数显示当前工作区。重启后回到启动目录
 - `/clear` —— 开始新会话；装了多个存储后端时先问用哪种，旧会话保留在 `/sessions`
@@ -83,16 +91,17 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - `/storage` —— 查看可用的会话存储后端、默认后端和当前会话用的后端
 - `/convert <jsonl|tree|memory> [会话 id]` —— 在存储格式之间转换会话；不带会话 id 时转当前会话；树转线性只保留当前分支
 - `/resume [id|latest]` —— 直接恢复指定会话或最近一次会话；不带参数打开会话列表
-- `/effort <low|medium|high|off>` —— 思考强度；开启后映射到模型插件的原生参数
-- `/settings` —— 打开行为设置：响铃、自动回顾、回顾模型、审批器及其端点，以及插件注册的配置项；文本项用 ↑↓ 选中后直接输入，Enter 保存、Esc 取消；布尔/选项用 ←→ 切换；主题、外观和自定义文案请直接编辑 `~/.xation/tui.json`
-- `/model` 或 `/models` —— 搜索并切换模型。按提供商进入后可刷新目录或输入新模型名确认添加。`/model 提供商/模型` 可快速定位，`/model protocol auto|chat-completions|responses` 设置协议。
-- `/provider [名称|add [名称]]` —— 选择已有提供商进入编辑，改名或更换地址会同步更新原连接及其模型，保留所选模型。更换地址后请重新输入密钥；名称和地址均与其他连接相同时不覆盖。新增请用 `add`。
+- `/effort <auto|档位|off>` —— 思考强度；`auto` 交给模型默认强度且不发送 effort 参数；显式档位按当前模型声明的能力生成（OpenAI 兼容按模型区分：推理模型 `low/medium/high`，非推理模型无档位；Anthropic 另有 `xhigh/max`），`off` 关闭
+- `/settings` —— 打开行为设置，分标签管理：主题、语言、响铃、选中即复制、发送回底、补全条数、弹窗行数、滚动条、自动回顾、回顾模型、审批器及其端点，以及插件注册的配置项；文本项用 ↑↓ 选中后直接输入，Enter 保存、Esc 取消；布尔/选项用 ←→ 切换；提示符、间距、横幅和状态行模板等直接编辑 `~/.xation/tui.json`
+- `/permissions` —— 查看当前 `allow` / `ask` / `deny` 权限规则和配置警告
+- `/model` 或 `/models` —— 搜索并切换模型。选中已保存的模型按 Enter 打开动作菜单，可选“使用 / 删除”；删除当前模型会将其停用并需要用 `/model` 重新选择，删除其他模型只移除该项及其提供商模型目录记录。按提供商进入后可刷新目录或输入新模型名确认添加。`/model 提供商/模型` 可快速定位，`/model protocol auto|chat-completions|responses` 设置协议。`/model --session <提供商/模型>`（或 `session`）仅本次会话切换且不保存，`/model --session off` 恢复；普通 `/model` 切换、新建/恢复/回退会话或重启时会清除会话级覆盖。
+- `/provider [名称|add [名称]]` —— 选中已保存的提供商按 Enter 打开动作菜单，可选“编辑 / 删除”。编辑可改名或更换地址，并同步更新原连接及其模型、保留所选模型；更换地址后请重新输入密钥，名称和地址均与其他连接相同时不覆盖。删除前会警告，确认后连同旗下模型与已保存密钥一起删除；若包含当前模型则一并停用，需要用 `/model` 重新选择。新增请用 `add`。
 - `/connect [名称]` —— 用 ↑↓ 或鼠标切换名称、API 地址和密钥三行，Enter 尝试拉取模型并预览，再按 Enter 保存，Esc 返回。目录为空、无效或请求失败仍可保存，之后在 `/model` 手动添加。
 - `/setup` —— 重新打开引导。交互终端和 `/connect` 共用连接表单，首次添加后再选择模型。管道模式保留原有逐行输入方式。
 - 拖选正文自动跳过树线；从树节点或树线起笔可带上树形结构。输入框、状态栏也支持单独拖选。临时提示不进入转录，恢复会话不再追加成功提示。
 - 时间线的 Worked 是本轮输入和输出之和，状态栏是整个会话累计。旧记录没有用量明细时沿用原来的收尾计数。
 - `/config` —— 打开设置页，和 `/settings` 相同
-- `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。全屏向上滚动后，输入框上方出现“回到底部”按钮（英文界面为 `Back to bottom`），点击即回到底部；新内容会显示在按钮上。
+- `/tui` —— 打印当前视图；`/tui fullscreen` 或 `/tui classic` 切换（`default` 仍兼容）。`fullscreen` 使用备用屏幕和完整全屏布局，支持应用内滚动、鼠标悬停与点击；`classic` 保持原生终端体验：已完成的对话直接输出到主屏幕滚动区，终端自身的滚动、选择、复制粘贴照常可用，应用不接管鼠标；底部交互区仍保留状态栏、输入框、补全、询问框、转录以及 `/models`、`/config`、`/status` 等面板弹窗，无需切到全屏。全屏向上滚动后，输入框上方出现“回到底部”按钮（英文界面为 `Back to bottom`），点击即回到底部；新内容会显示在按钮上。
 - `Shift+Tab` —— 按 `manual → acceptEdits → plan → auto` 循环权限模式；四种模式按 Pi 配色：manual 灰、plan 青绿、acceptEdits 紫、auto 橙
 - `/help` —— 以系统消息列出全部命令；命令结果也是系统消息，不会显示成工具卡片
 - 输入 `/` 会弹出命令候选：↑↓ 选择、Enter 选中、`Tab` 补全，也可以直接点击；输入框里的有效命令用强调色显示
@@ -101,7 +110,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 状态栏
 
-全屏底部一行按优先级装箱：**上下文百分比 → 完整工作区路径 → 思考强度 → 会话 token → 模型**，各项用 `·` 分隔。窗口变窄时从右往左丢，先丢模型，再丢 token，再丢强度；完整路径放不下时只省略路径，不挤掉思考强度，上下文最后保留。`ctx` 与 token 数正常使用品牌强调色；上下文达到自动压缩阈值或逼近 85% 上限时，整段 `ctx` 在品牌色内以随机速度加亮、变暗，不使用错误红，`/context` 占用条同步加亮。点模式循环权限模式，点模型打开已保存模型选择器。所有标记只用 `> · │ ! ✓ ✗` 这类常见字符，不依赖特殊字体。
+底部一行按优先级装箱，显示顺序为：**完整工作区路径 → 上下文百分比 → 思考强度 → 会话 token → 模型**，各项用 `·` 分隔（fullscreen 与 classic 相同）。窗口变窄时先丢模型，再丢 token，再丢强度；完整路径放不下时只省略路径，不挤掉思考强度，上下文最后保留。`ctx` 与 token 数正常使用品牌强调色；上下文达到自动压缩阈值或逼近 85% 上限时，整段 `ctx` 在品牌色内以随机速度加亮、变暗，不使用错误红，`/context` 占用条同步加亮。点模式循环权限模式，点模型打开已保存模型选择器。所有标记只用 `> · │ ! ✓ ✗` 这类常见字符，不依赖特殊字体。
 
 界面采用统一的极浅底色层级：选中/悬停行、面板标题、卡片标题和状态栏共用一套底色带；`/usage` 日历每格只显示日号，底色四档表示用量，今天用高亮色，选中格底色更强。
 
@@ -109,7 +118,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 - OpenAI 兼容插件支持 Chat Completions（`/chat/completions`）和 Responses（`/responses`）两种协议；默认自动选择，Chat Completions 明确返回不支持时会在首个数据块前回退到 Responses，也能用 `/model protocol responses` 或 `model.protocol` 固定协议。请求 `include_usage` 或 Responses 的用量事件，读取输入 / 输出 token；上下文窗口默认 128000，可用 `XATION_CONTEXT_WINDOW` 覆盖。
 - Anthropic 插件合并 `message_start` 与 `message_delta` 的用量；上下文窗口默认 200000，同样可用 `XATION_CONTEXT_WINDOW` 覆盖。
-- `/effort low|medium|high|off`：OpenAI 兼容映射为 `reasoning_effort`，Anthropic 映射为 thinking 预算（1024 / 2048 / 3072）；默认关闭，不支持的端点不会收到这些参数。
+- `/effort`：显式档位由模型插件按当前模型通过 `describe().efforts` 声明，消费者把通用档位 `auto` 与声明档位一起提供选择。OpenAI 兼容按模型区分：`o1/o3/o4/gpt-5/codex` 等推理模型支持 `low/medium/high` 并映射为 `reasoning_effort`，`gpt-3/gpt-4/chatgpt-4` 系列不提供档位，未知兼容模型保留三档回退；Anthropic 旧 3.x 模型不提供档位，3.7/4.x 提供 `low/medium/high`，Opus 4.6 提供 `low/medium/high/xhigh/max`，分别映射为 thinking 预算（1024 / 2048 / 3072 / 4096 / 8192）。`auto` 表示交给模型默认强度，不发送 effort 参数；`off` 表示关闭。OpenAI 对不支持的 `xhigh/max` 忽略。
 - 回声模型按字符估算输出 token，用来让离线演示也有状态栏数据。
 
 ## 扩展
@@ -150,40 +159,44 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
   "prompt": "> ",
   "workingFormat": "Working… ({time} · {tokens} tok)",
   "workedFormat": "Worked for {duration}, took {tokens} tok.",
-  "suggestionWidth": 36,
-  "suggestionLimit": 8,
   "panelHeight": 8,
   "scrollbar": "overflow",
   "notify": "off",
+  "copyOnSelect": "off",
   "scrollOnSend": "on",
   "themeFile": "",
-  "bindings": {
-    "ctrl-t": "/settings",
-    "ctrl-x": "cancel",
-    "ctrl-g": "interrupt"
-  }
+  "bindings": {}
 }
 ```
 
-- `theme`：`margin-dark` 深色（默认） / `margin-light` 浅色。在 `/settings` → General 切换。旧主题名不再支持。
+- `theme`：主题名。默认从插件自带的 `themes/` 和 `~/.xation/themes/` 查找同名 JSON；`/settings` 会列出当前可用主题。自带主题有 `margin`、`margin-dark`（默认）、`margin-light`、`top-input`、`right-input`、`workspace`。
 - `language`：`en` / `zh-CN`，用于终端主页、时间线、命令说明、命令结果、系统消息、设置/会话/回退/存储/市场/诊断面板、首次引导和用量日历；工具、模型与会话存储插件内部的机器结果和错误仍沿用各自输出。
 - `spacing`：`comfortable` 消息之间空一行 / `compact` 紧排
 - `banner`：空会话是否显示启动横幅
 - `prompt`：输入行提示符
 - `workingFormat` / `workedFormat`：回答中与一轮结束后的文案模板
-- `suggestionWidth`：命令补全描述的最大列数，默认 36；调小可以避免把输入行挤掉
-- `suggestionLimit`：命令补全最多同时显示几条，默认 8；也可以在 `/config` 的“补全条数”里改
+- `suggestionWidth`：命令补全描述的最大列数，默认 36（可选写入）；调小可以避免把输入行挤掉
+- `suggestionLimit`：命令补全最多同时显示几条，默认 8（可选写入）；也可以在 `/config` 的“补全条数”里改
 - `panelHeight`：输入框上方弹窗的固定行数，默认 8；内容不足补空行，超出则滚动
 - `scrollbar`：滚动条策略：`always` 永久、`overflow` 内容超出、`scrolling` 滚动中及后 5 秒、`hidden` 隐藏；滚动条支持悬停高亮、点击轨道定位和拖动滑块，正文与弹窗内容都可操作
 - `notify`：一轮结束是否响铃
-- `scrollOnSend`：发送新消息时是否自动回到底部，默认 `on`；关掉后保留当前滚动位置
-- `themeFile`：自定义主题 JSON 路径；文件里用 `#RRGGBB` 或 ANSI 代码覆盖 `accent` / `dim` / `cyan` 等颜色。背景角色用 `surface` / `surfaceStrong` / `cell1`–`cell4`，十六进制会自动转成底色；旧文件缺键时回退默认值。模式颜色用 `muted`（manual）、`blue`（plan）、`purple`（acceptEdits）、`accent`（auto）；effort 全部使用品牌强调色，`high` / `xhigh` / `max` 额外使用 `splash` 作为流光高亮
+- `copyOnSelect`：拖选文字松开鼠标后是否自动复制，默认 `off`
+- `scrollOnSend`：发送新消息时是否自动回到底部，默认 `on`；关掉后保留当前滚动位置。`fullscreen` 由视图滚回底部；`classic` 会请求终端跟随回到底部，并在打开弹窗、询问框、引导页或转录页时同样带回底部（终端支持 xterm 跟随模式时生效，不支持时忽略该控制序列）
+- `themeFile`：显式主题 JSON 路径；非空时优先于按 `theme` 查找。主题文件可以同时包含 `colors` 与 `root` 布局，也可以只用 `palette` 引用另一份主题的配色。颜色支持 `#RRGGBB` 或 ANSI 代码；旧的颜色覆盖文件继续兼容。
 - `bindings`：按键到动作或命令的映射，例如 `{ "ctrl-t": "/settings", "ctrl-x": "cancel", "ctrl-g": "interrupt" }`；直接编辑 `~/.xation/tui.json` 后重启生效。
   - 按键可写 `escape`（别名 `esc`）、`enter`、`backspace`、`delete`、方向键、`pageup` / `pagedown`、`home` / `end`、`ctrl-home` / `ctrl-end`、`shift-tab`、`tab`（等价 `ctrl-i`）以及 `ctrl-a`–`ctrl-z`（也接受 `Ctrl+X` 写法）。
   - 动作包括 `cancel`（上下文返回/取消，空闲时打断 Agent）、`interrupt`（只打断运行中的 Agent）、`none`（停用该键）、`quit`、`redraw`、`transcript`、`toggle-tools`、`next-card`、`previous-card`、`complete`、`cycle-mode`；其他字符串会作为输入命令提交，通常以 `/` 开头。
   - 未写入的键沿用默认值：`Esc` / `Ctrl+C` = `cancel`，`Ctrl+D` = `quit`，`Ctrl+L` = `redraw`，`Ctrl+O` = `transcript`，`Ctrl+E` = `toggle-tools`，`Ctrl+J/K` = 卡片焦点，`Tab` / `Ctrl+I` = 补全，`Shift+Tab` = 循环模式。
 
-配置写错不会让界面起不来：对应的键回退默认值，并作为系统消息说明原因。token 数目前按流式文本估算；等模型插件回报真实用量后会替换。
+配置写错不会让界面起不来：对应的键回退默认值，并作为系统消息说明原因。会话与状态栏用量优先使用模型插件回报的真实 token；模型没有回报时按消息估算。
+
+全屏终端最小可用高度为 10 行；弹窗打开时会自动压缩弹窗行数，为消息区保留至少 1 行。低于 10 行时界面提示放大窗口。
+
+### 终端主题
+
+Margin 本身是一份布局主题数据：`plugins/channel-terminal/themes/margin*.json`。用户可以把主题放进 `~/.xation/themes/<name>.json`，在 `tui.json` 里把 `theme` 改成 `<name>`。旧的 Margin 仍然保持原先的树节点、分支线、滚动和点击区域；主题引擎只负责把注册组件放到终端行列里。
+
+布局节点包括 `column`、`row`、`split`、`component`、`line`。组件在代码里注册，主题只引用组件标识；组件自己处理点击和业务动作，主题里不写动作名或插件名。消息区支持 `direction: "reverse"`，输入区可以放在顶部或右侧。完整语法和组件注册方式见 [docs/terminal-themes.md](docs/terminal-themes.md)。
 
 ## 首次运行
 
