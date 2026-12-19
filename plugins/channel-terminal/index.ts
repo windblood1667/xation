@@ -15,8 +15,7 @@ import {
   applyEvent,
   applyKey,
   clampSelect,
-  MARGIN_DARK_COLORS,
-  MARGIN_LIGHT_COLORS,
+  CLAUDE_COLORS,
   colorEnabled,
   commandSuggestions,
   commandsFor,
@@ -26,6 +25,7 @@ import {
   createInlineInput,
   createRenderer,
   createTheme,
+  DEFAULT_THEME_LAYOUT,
   estimateTokens,
   formatDuration,
   formatTokens,
@@ -43,6 +43,7 @@ import {
 import type {
   InlineInput,
   Key,
+  LayoutTheme,
   ListHit,
   Renderer,
   ScrollbarTarget,
@@ -55,11 +56,19 @@ import type {
   ViewModal,
   ViewSetup,
 } from '../../tui/src/index.ts'
-import { fillTemplate, loadThemeFile, loadTuiConfig, saveTuiConfig } from './config.ts'
+import {
+  DEFAULT_TUI_CONFIG,
+  fillTemplate,
+  listThemeNames,
+  loadResolvedTheme,
+  loadTuiConfig,
+  saveTuiConfig,
+} from './config.ts'
 import type { TuiConfig } from './config.ts'
 import { terminalCopy } from './copy.ts'
 import type { TerminalCopy } from './copy.ts'
 import { testConnection } from './connectivity.ts'
+import { startUiContributions } from './ui-contributions.ts'
 import { appendHistory, loadHistory, searchHistory } from './history.ts'
 import { isTrusted, trustDirectory, trustPath } from './trust.ts'
 import {
@@ -124,8 +133,20 @@ import {
   upsertModelProfile,
 } from './model-profiles.ts'
 import type { ModelProfile, ProviderGroup } from './model-profiles.ts'
-import { PROVIDERS_KEY, discoverModels, persistRevision, providerGroups, readProviders, reviseProvider, sameProvider, saveProvider, validEndpoint } from './providers.ts'
-import type { Provider } from './providers.ts'
+import { PROVIDERS_KEY, deleteModelRevision, deleteProviderRevision, discoverModels, persistDeletion, persistRevision, providerGroups, readProviders, reviseProvider, sameModelProfile, sameProvider, saveProvider, validEndpoint } from './providers.ts'
+import type { DeletionRevision, Provider } from './providers.ts'
+import { EFFORT_LEVELS, effortChoices, effortHasSplash, isEffortLevel, parseEffort } from './effort-levels.ts'
+import {
+  clearModelOverrideSettings,
+  modelOverridePresent,
+  modelOverrideSettings,
+  parseSessionModelCommand,
+} from './model-override.ts'
+import { extractCopySegments, parseCopyArgs } from './copy-segments.ts'
+import { copyToClipboard as copyText } from './clipboard.ts'
+import type { CopySegment } from './copy-segments.ts'
+import { formatSessionExport, planExport, writeExport } from './export-session.ts'
+import { collectGitDiff } from './git-diff.ts'
 
 type Ask = (reason: string, modal: ViewModal) => Promise<boolean>
 type DangerConfirm = (title: string, lines: readonly string[], action: string) => Promise<boolean>
@@ -162,9 +183,13 @@ type ModelPickerChoice =
   | { readonly kind: 'providers' }
   | { readonly kind: 'connect' }
 
+type PendingActionMenu =
+  | { readonly kind: 'provider'; readonly group: ProviderGroup; readonly index: number }
+  | { readonly kind: 'model'; readonly profile: ModelProfile; readonly index: number }
+
 interface SessionSummary {
   readonly id: string
-  readonly messages: number
+  readonly turns?: number
   readonly at: number
   readonly preview: string
   readonly storage?: string
@@ -213,29 +238,6 @@ interface PluginStatus {
   readonly reason?: string
 }
 
-function copyText(text: string, copy: TerminalCopy): void {
-  const candidates: Array<{ command: string; args: string[] }> =
-    process.platform === 'darwin'
-      ? [{ command: 'pbcopy', args: [] }]
-      : process.platform === 'win32'
-        ? [{ command: 'clip', args: [] }]
-        : [
-            { command: 'wl-copy', args: [] },
-            { command: 'xclip', args: ['-selection', 'clipboard'] },
-          ]
-
-  const failures: string[] = []
-  for (const candidate of candidates) {
-    const result = spawnSync(candidate.command, candidate.args, { input: text, timeout: 3000 })
-    if (result.error === undefined && result.status === 0) return
-    failures.push(
-      result.error?.message ??
-        copy.clipboard.exitCode(candidate.command, String(result.status ?? '?')),
-    )
-  }
-  throw new UserFacingError(copy.clipboard.failed(failures.join(copy.common.clause)))
-}
-
 function storageLabel(storage: string, copy: TerminalCopy): string {
   if (storage === 'jsonl') return copy.storage.jsonl
   if (storage === 'tree') return copy.storage.tree
@@ -281,31 +283,14 @@ function needsConfig(error: string): boolean {
   return /未配置模型|not configured|XATION_BASE_URL|XATION_API_KEY|XATION_MODEL/i.test(error)
 }
 
-const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
-const DEFAULT_EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high']
-
-function isEffortLevel(value: unknown): value is EffortLevel {
-  return typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
-}
-
-function effortHasSplash(value: EffortLevel | null): boolean {
-  return value === 'high' || value === 'xhigh' || value === 'max'
-}
-
-function parseEffort(value: string | undefined): EffortLevel | null {
-  return isEffortLevel(value) ? value : null
-}
+const DEFAULT_EFFORT_LEVELS: readonly EffortLevel[] = effortChoices(undefined)
 
 async function refreshEffortLevels(): Promise<void> {
   try {
     const info = (await model.call('describe', {})) as { efforts?: unknown } | null
-    if (Array.isArray(info?.efforts)) {
-      effortLevels = [...new Set(info.efforts.filter(isEffortLevel))]
-    } else {
-      effortLevels = [...DEFAULT_EFFORT_LEVELS]
-    }
+    effortLevels = effortChoices(info?.efforts)
   } catch {
-    // 旧模型插件没有 describe；按原来的三档处理
+    // 旧模型插件没有 describe；使用默认档位回退
     effortLevels = [...DEFAULT_EFFORT_LEVELS]
   }
   if (effort !== null && !effortLevels.includes(effort)) effort = null
@@ -361,8 +346,91 @@ async function restoreActiveModelSettings(profile: ModelProfile): Promise<string
   return failures
 }
 
+async function writeModelOverrideSettings(profile: ModelProfile): Promise<void> {
+  for (const item of modelOverrideSettings(profile)) {
+    await settings.call('set', { key: item.key, value: item.value })
+  }
+}
+
+async function clearModelOverrideKeys(): Promise<void> {
+  for (const item of clearModelOverrideSettings()) {
+    await settings.call('set', { key: item.key, value: item.value })
+  }
+}
+
+async function applySessionModelProfile(profile: ModelProfile): Promise<void> {
+  await writeModelOverrideSettings(profile)
+  sessionOverride = profile
+  activeProfile = profile
+  modelName = profile.model
+  await refreshEffortLevels()
+}
+
+async function clearSessionModelOverride(): Promise<void> {
+  if (sessionOverride === null) return
+  await clearModelOverrideKeys()
+  sessionOverride = null
+  activeProfile = baseProfile
+  modelName = baseProfile.model
+  await refreshEffortLevels()
+}
+
+async function runSessionModelCommand(
+  rest: string,
+  text: TerminalCopy,
+): Promise<string | null> {
+  const command = parseSessionModelCommand(rest)
+  if (command.kind === 'not-session') return null
+  if (command.kind === 'status') {
+    return sessionOverride === null
+      ? text.command.currentModel(profileLabel(activeProfile) || text.common.unknown)
+      : text.view.modelSessionStatus(profileLabel(sessionOverride))
+  }
+  if (command.kind === 'clear') {
+    if (sessionOverride === null) return text.view.modelSessionNone
+    await clearSessionModelOverride()
+    return text.view.modelSessionCleared
+  }
+  if (hasModelEnvOverride()) throw new UserFacingError(text.view.modelPinned)
+  const resolution = resolveModelQuery(knownModelProfiles(), command.query)
+  if (resolution.kind === 'profile') {
+    await applySessionModelProfile(resolution.profile)
+    return text.view.modelSessionSet(profileLabel(resolution.profile))
+  }
+  if (resolution.kind === 'provider') {
+    throw new UserFacingError(
+      text.view.modelSessionAmbiguous(
+        resolution.group.profiles.map(profileLabel).join(text.common.listSeparator),
+      ),
+    )
+  }
+  if (resolution.kind === 'ambiguous') {
+    throw new UserFacingError(
+      text.view.modelSessionAmbiguous(
+        resolution.profiles.map(profileLabel).join(text.common.listSeparator),
+      ),
+    )
+  }
+  const template = activeProfile
+  if (template.baseUrl.length === 0 || template.provider.length === 0) {
+    throw new UserFacingError(text.command.modelNotConfigured)
+  }
+  const next = createModelProfile({
+    provider: template.provider,
+    baseUrl: template.baseUrl,
+    apiKey: template.apiKey,
+    model: command.query,
+    protocol: template.protocol,
+    verified: false,
+  })
+  if (next === null) throw new UserFacingError(text.view.modelSessionUnsupported(command.query))
+  await applySessionModelProfile(next)
+  return text.view.modelSessionSet(profileLabel(next))
+}
+
 async function activateModelProfile(profile: ModelProfile, text: TerminalCopy): Promise<void> {
-  const previous = activeProfile
+  const previous = baseProfile
+  const previousOverride = sessionOverride
   const sameIdentity =
     previous.provider === profile.provider &&
     previous.baseUrl === profile.baseUrl &&
@@ -384,8 +452,16 @@ async function activateModelProfile(profile: ModelProfile, text: TerminalCopy): 
   }
   try {
     await writeActiveModelSettings(profile)
+    if (previousOverride !== null) await clearModelOverrideKeys()
   } catch (error) {
     const failures = await restoreActiveModelSettings(previous)
+    if (previousOverride !== null) {
+      try {
+        await writeModelOverrideSettings(previousOverride)
+      } catch (overrideError) {
+        failures.push(messageOf(overrideError))
+      }
+    }
     if (failures.length > 0) {
       throw new UserFacingError(
         text.view.modelRollbackFailed(
@@ -396,6 +472,8 @@ async function activateModelProfile(profile: ModelProfile, text: TerminalCopy): 
     }
     throw error
   }
+  sessionOverride = null
+  baseProfile = profile
   activeProfile = profile
   modelName = profile.model
 }
@@ -463,6 +541,8 @@ let activeProfile: ModelProfile = {
   protocol: DEFAULT_MODEL_PROTOCOL,
   verified: false,
 }
+let baseProfile: ModelProfile = activeProfile
+let sessionOverride: ModelProfile | null = null
 const workflow = new WorkflowSession()
 let planModeActive = false
 
@@ -507,11 +587,16 @@ try {
   modes = [mode]
 }
 const storedSettings = (await settings.call('all', {})) as Record<string, string>
+if (modelOverridePresent(storedSettings)) {
+  // “仅本次会话”的切换不跨进程保留；上次异常退出残留的覆盖键在这里清掉
+  await clearModelOverrideKeys()
+}
 effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
 await refreshEffortLevels()
 modelProfiles = parseModelProfiles(storedSettings[MODEL_PROFILES_KEY])
 providers = readProviders(storedSettings[PROVIDERS_KEY])
 activeProfile = activeModelProfile(storedSettings, process.env, modelProfiles)
+baseProfile = activeProfile
 modelName = activeProfile.model
 let prices = pricesFrom(process.env, storedSettings)
 const startPlugins = await pluginLines()
@@ -781,6 +866,22 @@ function describeDependents(
     .join(copy.common.clause)
 }
 
+function currentWorkspacePath(): string {
+  return process.env['XATION_WORKSPACE'] ?? process.cwd()
+}
+
+function copySegmentKindLabel(segment: CopySegment, text: TerminalCopy): string {
+  if (segment.kind === 'answer') return text.command.copyKindAnswer
+  if (segment.kind === 'quote') return text.command.copyKindQuote
+  return segment.language === undefined || segment.language.length === 0
+    ? text.command.copyKindCode
+    : `${text.command.copyKindCode} [${segment.language}]`
+}
+
+function copySegmentSummary(segment: CopySegment, text: TerminalCopy): string {
+  return `${segment.index}. ${copySegmentKindLabel(segment, text)} (${segment.text.length})`
+}
+
 async function executeCommand(
   text: string,
   ask: Ask,
@@ -868,7 +969,7 @@ async function executeCommand(
         const status = (await loop.call('sessionStatus', {})) as {
           exists?: boolean
           id?: unknown
-          messages?: unknown
+          turns?: unknown
           tokens?: unknown
           storage?: unknown
         }
@@ -879,7 +980,7 @@ async function executeCommand(
               : copy.common.unknown
           sessionLine = copy.command.sessionLine(
             status.id,
-            Number(status.messages ?? 0),
+            typeof status.turns === 'number' ? status.turns : undefined,
             storage,
             Number(status.tokens ?? 0),
           )
@@ -1028,7 +1129,7 @@ async function executeCommand(
       const info = (await loop.call('sessionInfo', {})) as {
         id: string
         resumed: boolean
-        messages: number
+        turns?: number
       }
       const current = (await loop.call('sessionStorage', {})) as {
         storage?: string | null
@@ -1037,7 +1138,7 @@ async function executeCommand(
         current.storage === null || current.storage === undefined
           ? copy.common.unknown
           : storageLabel(current.storage, copy)
-      return copy.command.sessionInfo(info.id, info.resumed, info.messages, storage)
+      return copy.command.sessionInfo(info.id, info.resumed, info.turns, storage)
     }
 
     case '/rewind':
@@ -1066,6 +1167,11 @@ async function executeCommand(
         'clear',
         storage.length > 0 ? { storage } : {},
       )) as { id: string }
+      try {
+        await clearSessionModelOverride()
+      } catch (error) {
+        return copy.view.modelSwitchFailed(messageOf(error))
+      }
       return copy.command.startedSession(
         result.id,
         storage.length > 0 ? storageLabel(storage, copy) : null,
@@ -1124,7 +1230,7 @@ async function executeCommand(
                 ? ''
                 : `[${storageLabel(entry.storage, copy)}] `,
               entry.id,
-              entry.messages,
+              entry.turns,
               entry.preview,
             ),
         )
@@ -1209,6 +1315,7 @@ async function executeCommand(
           'resume',
           rest === 'latest' ? { latest: true } : { sessionId: rest },
         )
+        await clearSessionModelOverride()
         return ''
       } catch (error) {
         return messageOf(error)
@@ -1226,46 +1333,112 @@ async function executeCommand(
     }
 
     case '/skills': {
+      const action = rest.split(/\s+/)[0] ?? ''
+      const name = rest.slice(action.length).trim()
       const list = (await loop.call('skills', {})) as Array<{
         name?: unknown
         description?: unknown
+        body?: unknown
+        enabled?: unknown
       }>
-      if (!Array.isArray(list) || list.length === 0) {
-        return copy.command.noSkills(path.join(xationHome(), 'skills'))
+      const entries = Array.isArray(list) ? list : []
+      if (rest.length === 0 || action === 'list') {
+        if (entries.length === 0) {
+          return copy.command.noSkills(path.join(xationHome(), 'skills'))
+        }
+        return [
+          copy.command.skillsTitle,
+          ...entries.map((entry) => {
+            const enabled = entry.enabled !== false
+            return `  ${enabled ? '✓' : '✗'} ${String(entry.name ?? '')}  ${String(entry.description ?? '')}  (${enabled ? copy.command.skillEnabled : copy.command.skillDisabled})`
+          }),
+        ].join('\n')
       }
-      return [
-        copy.command.skillsTitle,
-        ...list.map((entry) => `  ${String(entry.name ?? '')}  ${String(entry.description ?? '')}`),
-      ].join('\n')
+      if (action === 'show') {
+        const entry = entries.find((item) => String(item.name ?? '') === name)
+        if (entry === undefined) return copy.command.skillMissing(name)
+        const enabled = entry.enabled !== false
+        return [
+          `${String(entry.name ?? '')} · ${enabled ? copy.command.skillEnabled : copy.command.skillDisabled}`,
+          String(entry.description ?? ''),
+          '',
+          String(entry.body ?? ''),
+        ].join('\n')
+      }
+      if (action === 'enable' || action === 'disable') {
+        if (!entries.some((item) => String(item.name ?? '') === name)) {
+          return copy.command.skillMissing(name)
+        }
+        const enabled = action === 'enable'
+        const result = (await loop.call('setSkillEnabled', { name, enabled })) as {
+          updated?: unknown
+        }
+        if (result.updated !== true) return copy.command.skillMissing(name)
+        return copy.command.skillUpdated(name, enabled)
+      }
+      return copy.command.skillUsage
     }
 
     case '/hooks': {
+      const action = rest.split(/\s+/)[0] ?? ''
+      const id = rest.slice(action.length).trim()
       const info = (await loop.call('hooks', {})) as {
-        config?: unknown
+        entries?: unknown
         warnings?: unknown
       } | null
-      const config =
-        info !== null && typeof info.config === 'object' && info.config !== null
-          ? (info.config as Record<string, unknown>)
-          : {}
-      const lines: string[] = []
-      for (const [event, rules] of Object.entries(config)) {
-        if (!Array.isArray(rules)) continue
-        lines.push(`${event}：`)
-        for (const rule of rules) {
-          if (rule === null || typeof rule !== 'object') continue
-          const record = rule as { matcher?: unknown; command?: unknown }
-          const matcher = typeof record.matcher === 'string' ? ` [${record.matcher}]` : ''
-          lines.push(`  ${matcher}${String(record.command ?? '')}`)
-        }
-      }
+      const entries = Array.isArray(info?.entries)
+        ? (info.entries as Array<{
+            id?: unknown
+            event?: unknown
+            matcher?: unknown
+            command?: unknown
+            enabled?: unknown
+          }>)
+        : []
       const warnings = Array.isArray(info?.warnings)
         ? info.warnings.filter((value): value is string => typeof value === 'string')
         : []
-      if (warnings.length > 0) {
-        lines.push('', copy.command.hooksWarning(warnings.join(copy.common.clause)))
+      if (rest.length === 0 || action === 'list') {
+        if (entries.length === 0 && warnings.length === 0) return copy.command.noHooks
+        const lines = [
+          copy.command.hooksTitle,
+          ...entries.map((entry) => {
+            const enabled = entry.enabled !== false
+            const matcher =
+              typeof entry.matcher === 'string' && entry.matcher.length > 0
+                ? ` [${entry.matcher}]`
+                : ''
+            return `  ${String(entry.id ?? '')} ${enabled ? '✓' : '✗'} ${String(entry.event ?? '')}${matcher}  ${String(entry.command ?? '')}  (${enabled ? copy.command.hookEnabled : copy.command.hookDisabled})`
+          }),
+        ]
+        if (warnings.length > 0) {
+          lines.push('', copy.command.hooksWarning(warnings.join(copy.common.clause)))
+        }
+        return lines.join('\n')
       }
-      return lines.length > 0 ? ['Hooks:', ...lines].join('\n') : copy.command.noHooks
+      if (action === 'show') {
+        const entry = entries.find((item) => String(item.id ?? '') === id)
+        if (entry === undefined) return copy.command.hookMissing(id)
+        return copy.command.hookDetail(
+          String(entry.event ?? ''),
+          typeof entry.matcher === 'string' ? entry.matcher : '',
+          String(entry.command ?? ''),
+          entry.enabled !== false,
+        )
+      }
+      if (action === 'enable' || action === 'disable') {
+        if (id.length === 0) return copy.command.hookUsage
+        if (!entries.some((item) => String(item.id ?? '') === id)) {
+          return copy.command.hookMissing(id)
+        }
+        const enabled = action === 'enable'
+        const result = (await loop.call('setHookEnabled', { id, enabled })) as {
+          updated?: unknown
+        }
+        if (result.updated !== true) return copy.command.hookMissing(id)
+        return copy.command.hookUpdated(id, enabled)
+      }
+      return copy.command.hookUsage
     }
 
     case '/agents': {
@@ -1324,11 +1497,47 @@ async function executeCommand(
       return executeCommand('/job list', ask, confirmDanger, copy)
 
     case '/copy': {
-      const text = lastAnswer.trim()
-      if (text.length === 0) return copy.command.copyNothing
+      const answer = lastAnswer.trim()
+      if (answer.length === 0) return copy.command.copyNothing
+      const args = parseCopyArgs(rest)
+      if (args.kind === 'invalid') return copy.command.copyInvalidUsage
+      const segments = extractCopySegments(answer)
+      if (args.kind === 'default') {
+        try {
+          copyText(answer, copy)
+          return copy.command.copied(answer.length)
+        } catch (error) {
+          return messageOf(error)
+        }
+      }
+      if (args.kind === 'list') {
+        return [
+          copy.command.copyListTitle,
+          ...segments.map((segment) => `  ${copySegmentSummary(segment, copy)}`),
+        ].join('\n')
+      }
+      const segment = segments[args.index - 1]
+      if (segment === undefined) {
+        return copy.command.copySegmentMissing(args.index, segments.length)
+      }
+      const kind = copySegmentKindLabel(segment, copy)
+      if (args.kind === 'copy') {
+        try {
+          copyText(segment.text, copy)
+          return copy.command.copiedSegment(segment.index, kind, segment.text.length)
+        } catch (error) {
+          return messageOf(error)
+        }
+      }
       try {
-        copyText(text, copy)
-        return copy.command.copied(text.length)
+        const target = path.resolve(currentWorkspacePath(), args.path)
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(
+          target,
+          segment.text.endsWith('\n') ? segment.text : `${segment.text}\n`,
+          'utf8',
+        )
+        return copy.command.copyWritten(segment.index, target, segment.text.length)
       } catch (error) {
         return messageOf(error)
       }
@@ -1336,40 +1545,40 @@ async function executeCommand(
 
     case '/export': {
       const records = (await loop.call('history', {})) as SessionRecord[]
-      const target =
-        rest.length > 0
-          ? path.resolve(rest)
-          : path.join(
-              xationHome(),
-              'exports',
-              `session-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`,
-            )
-      const body = records
-        .map((record) => `[${record.role}]\n${record.content}`)
-        .join('\n\n')
-      fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.writeFileSync(target, `${body}\n`, 'utf8')
-      return copy.command.exported(records.length, target)
+      const exportPlan = planExport(rest, { home: xationHome(), cwd: currentWorkspacePath() })
+      if (exportPlan.explicit && exportPlan.exists && !exportPlan.force) {
+        return copy.command.exportExists(exportPlan.target)
+      }
+      try {
+        writeExport(exportPlan.target, formatSessionExport(records))
+        return copy.command.exported(records.length, exportPlan.target)
+      } catch (error) {
+        return messageOf(error)
+      }
     }
 
     case '/diff': {
-      const status = spawnSync('git', ['status', '--short'], {
-        cwd: process.cwd(),
-        encoding: 'utf8',
-      })
-      if (status.error !== undefined) {
-        return copy.command.gitDiffFailed(status.error.message)
+      try {
+        const output = collectGitDiff(currentWorkspacePath(), {
+          statOnly: rest.trim() === '--stat',
+        })
+        if (!output.hasChanges) return copy.common.noChanges
+        return [output.status, output.stat, output.patch]
+          .filter((part) => part.length > 0)
+          .join('\n\n')
+      } catch (error) {
+        return copy.command.gitDiffFailed(messageOf(error))
       }
-      const stat = spawnSync('git', ['diff', '--stat'], {
-        cwd: process.cwd(),
-        encoding: 'utf8',
-      })
-      const parts = [status.stdout.trim(), stat.stdout.trim()].filter((part) => part.length > 0)
-      return parts.length > 0 ? parts.join('\n\n') : copy.common.noChanges
     }
 
     case '/models':
     case '/model': {
+      try {
+        const sessionOutput = await runSessionModelCommand(rest, copy)
+        if (sessionOutput !== null) return sessionOutput
+      } catch (error) {
+        return messageOf(error)
+      }
       const current =
         activeProfile.baseUrl.length > 0 && activeProfile.model.length > 0
           ? profileLabel(activeProfile)
@@ -1719,18 +1928,25 @@ function runInteractive(): void {
   const cancels = (key: Key, force = false): boolean =>
     force || isCancelKey(tuiConfig.bindings, key)
   let customColors: Partial<ThemeColors> | null = null
+  let themeLayout: LayoutTheme | null = null
   let themeWarning: string | null = null
+  const bundled = loadResolvedTheme(DEFAULT_TUI_CONFIG.theme, '', tuiConfig.language)
+  const baseColors: ThemeColors = {
+    ...CLAUDE_COLORS,
+    ...(bundled.colors ?? {}),
+  }
 
   function colors(): ThemeColors {
     return {
-      ...(tuiConfig.theme === 'margin-light' ? MARGIN_LIGHT_COLORS : MARGIN_DARK_COLORS),
+      ...baseColors,
       ...(customColors ?? {}),
     }
   }
 
   function refreshTheme(): void {
-    const theme = loadThemeFile(tuiConfig.themeFile, tuiConfig.language)
+    const theme = loadResolvedTheme(tuiConfig.theme, tuiConfig.themeFile, tuiConfig.language)
     customColors = theme.colors
+    themeLayout = theme.layout
     themeWarning = theme.warning
   }
 
@@ -1804,6 +2020,11 @@ function runInteractive(): void {
   let modelChoices: ModelProfile[] = []
   let modelScope: ProviderGroup | null = null
   let providerChoices: ProviderChoice[] = []
+  let actionMenu: PendingActionMenu | null = null
+  let actionMenuIndex = 0
+  let confirmingModelDelete: ModelProfile | null = null
+  let providerMessage = ''
+  let deletingSelection = false
   let pickerScroll = 0
   let rewindOpen = false
   let rewindIndex = 0
@@ -1826,7 +2047,6 @@ function runInteractive(): void {
   } | null = null
   let askEditor = createInlineInput()
   let askIndex = 0
-  let askPreviousMode: 'inline' | 'fullscreen' = 'fullscreen'
   let localAskResolve: ((value: string | null) => void) | null = null
   let recapTimer: ReturnType<typeof setTimeout> | null = null
   let dangerApproval: {
@@ -1878,6 +2098,7 @@ function runInteractive(): void {
   const renderer: Renderer = createRenderer(terminal, {
     color: colorEnabled(),
     colors: colors(),
+    themeLayout: themeLayout ?? DEFAULT_THEME_LAYOUT,
     layout: {
       spacing: tuiConfig.spacing === 'comfortable' ? 1 : 0,
       banner: tuiConfig.banner === 'on',
@@ -1892,11 +2113,18 @@ function runInteractive(): void {
     },
   })
 
+  const uiHub = runtime.has('ui')
+    ? startUiContributions(runtime.client('ui'), renderer, (message) => {
+        process.stderr.write(`UI contributions unavailable: ${message}\n`)
+      })
+    : null
+
   function applyTuiConfig(patch: Partial<TuiConfig>): void {
     tuiConfig = saveTuiConfig(patch)
     refreshTheme()
     renderer.update({
       colors: colors(),
+      themeLayout: themeLayout ?? DEFAULT_THEME_LAYOUT,
       layout: {
         spacing: tuiConfig.spacing === 'comfortable' ? 1 : 0,
         banner: tuiConfig.banner === 'on',
@@ -1962,7 +2190,7 @@ function runInteractive(): void {
     if (state.setup !== null) return
     const compacting = state.compaction?.phase === 'running'
     const contextDanger = state.contextPct !== null && state.contextPct >= state.contextDangerAt
-    if (!compacting && (state.mode !== 'fullscreen' || !colorEnabled() ||
+    if (!compacting && (!colorEnabled() ||
       (active === null && !effortHasSplash(effort) && !contextDanger))) return
     animationFrame = (animationFrame + 1) % 100_000
     set({ type: 'animation.frame', frame: animationFrame })
@@ -2034,7 +2262,10 @@ function runInteractive(): void {
         ? `${text}  [${attachmentCount(tuiConfig.language, images.length)}]`
         : displayText
     set({ type: 'user', text: shownText })
-    if (tuiConfig.scrollOnSend === 'on') set({ type: 'scroll', scroll: 0 })
+    if (tuiConfig.scrollOnSend === 'on') {
+      set({ type: 'scroll', scroll: 0 })
+      renderer.scrollToBottom()
+    }
     set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
     set({ type: 'busy', busy: true })
 
@@ -2421,7 +2652,12 @@ function runInteractive(): void {
     const recapProvider = settingsValues['recap.provider'] ?? 'current'
     const provider = settingsValues['approver.provider'] ?? 'current'
     return [
-      { key: 'theme', label: c.theme, kind: 'choice', values: ['margin-dark', 'margin-light'] },
+      {
+        key: 'theme',
+        label: c.theme,
+        kind: 'choice',
+        values: listThemeNames().length > 0 ? listThemeNames() : [tuiConfig.theme],
+      },
       { key: 'language', label: c.language, kind: 'choice', values: ['en', 'zh-CN'] },
       { key: 'notify', label: c.notify, kind: 'boolean' },
       { key: 'copyOnSelect', label: c.copyOnSelect, kind: 'boolean' },
@@ -3226,7 +3462,7 @@ function runInteractive(): void {
       summary.storage === undefined
         ? ''
         : `[${storageLabel(summary.storage, copy())}] `
-    return copy().sessions.entry(storage, summary.id, summary.messages, preview)
+    return copy().sessions.entry(storage, summary.id, summary.turns, preview)
   }
 
   function sessionsModal(): void {
@@ -3367,6 +3603,9 @@ function runInteractive(): void {
 
     try {
       const data = (await loop.call('resume', input)) as SessionRecords
+      await clearSessionModelOverride()
+      set({ type: 'status', status: { model: modelName } })
+      set({ type: 'effort', effort })
       const contextWindow = await modelContextWindow()
       sessionsOpen = false
       lastAnswer = ''
@@ -3604,6 +3843,9 @@ function runInteractive(): void {
           summarized: boolean
           id: string
         }
+        await clearSessionModelOverride()
+        set({ type: 'status', status: { model: modelName } })
+        set({ type: 'effort', effort })
         lastAnswer = ''
         const contextWindow = await modelContextWindow()
         set({ type: 'history', messages: historyMessages(result.records) })
@@ -3640,6 +3882,9 @@ function runInteractive(): void {
         'clear',
         storage === undefined ? {} : { storage },
       )) as { id: string }
+      await clearSessionModelOverride()
+      set({ type: 'status', status: { model: modelName } })
+      set({ type: 'effort', effort })
 
       lastAnswer = ''
       sessionInput = 0
@@ -3912,6 +4157,9 @@ function runInteractive(): void {
     }
     if (!providerOpen) pickerScroll = state.scroll
     catalogMessage = ''
+    actionMenu = null
+    actionMenuIndex = 0
+    confirmingModelDelete = null
     modelScope = scope
     modelFilter = initialFilter
     modelChoices = scope === null ? knownModelProfiles() : [...scope.profiles]
@@ -3928,6 +4176,10 @@ function runInteractive(): void {
     discovery = null
     providerOpen = false
     choosingModel = false
+    actionMenu = null
+    actionMenuIndex = 0
+    confirmingModelDelete = null
+    providerMessage = ''
     modelScope = null
     modelFilter = ''
     set({ type: 'modal', modal: null })
@@ -4029,7 +4281,7 @@ function runInteractive(): void {
     )
     const lines = [
       ...rows.map((row) => row.text),
-      theme.faint(c.selectHint),
+      theme.faint(providerMessage || c.selectHint),
     ]
     set({
       type: 'modal',
@@ -4046,12 +4298,92 @@ function runInteractive(): void {
     providerOpen = true
   }
 
-  async function openProviderPicker(): Promise<void> {
+  function actionMenuTarget(menu: PendingActionMenu): string {
+    return menu.kind === 'provider' ? menu.group.name : profileLabel(menu.profile)
+  }
+
+  function actionMenuModal(): void {
+    if (actionMenu === null) return
+    const c = copy().picker
+    const theme = createTheme(colorEnabled(), colors())
+    const labels =
+      actionMenu.kind === 'provider'
+        ? [c.actionEdit, c.actionDelete]
+        : [c.actionUse, c.actionDelete]
+    const options = labels.map((label) => ({ label }))
+    actionMenuIndex = clampSelect(actionMenuIndex, options.length)
+    const rows = selectRows(
+      {
+        options,
+        index: actionMenuIndex,
+        width: Math.max(1, terminal.columns - 3),
+      },
+      theme,
+    )
+    set({
+      type: 'modal',
+      modal: {
+        title: c.actionTitle(actionMenuTarget(actionMenu)),
+        lines: [...rows.map((row) => row.text), theme.faint(c.actionHint)],
+        selectCount: options.length,
+        pinned: 1,
+        reserve: 1,
+        dismissible: true,
+        ensureVisible: actionMenuIndex,
+      },
+    })
+  }
+
+  function openProviderActionMenu(group: ProviderGroup, index: number): void {
+    actionMenu = { kind: 'provider', group, index }
+    actionMenuIndex = 0
+    providerIndex = index
+    actionMenuModal()
+  }
+
+  function openModelActionMenu(profile: ModelProfile, index: number): void {
+    actionMenu = { kind: 'model', profile, index }
+    actionMenuIndex = 0
+    providerIndex = index
+    actionMenuModal()
+  }
+
+  function modelDeleteConfirmModal(profile: ModelProfile): void {
+    const c = copy().picker
+    const theme = createTheme(colorEnabled(), colors())
+    const label = profileLabel(profile)
+    const current =
+      activeProfile.baseUrl.length > 0 &&
+      activeProfile.model.length > 0 &&
+      sameModelProfile(profile, activeProfile)
+    const lines = [
+      c.deleteModelSummary(label),
+      ...(current ? [c.deleteModelActiveWarning] : []),
+      theme.faint(c.confirmDeleteHint),
+    ]
+    set({
+      type: 'modal',
+      modal: {
+        title: c.deleteModelTitle(label),
+        lines,
+        selectCount: 0,
+        pinned: 1,
+        reserve: 1,
+        dismissible: true,
+      },
+    })
+  }
+
+  async function openProviderPicker(message = ''): Promise<void> {
     if (active !== null) {
       set({ type: 'system', text: copy().view.switchWhileBusy })
       return
     }
     if (!providerOpen) pickerScroll = state.scroll
+    actionMenu = null
+    actionMenuIndex = 0
+    confirmingModelDelete = null
+    providerMessage = message
     choosingModel = false
     modelScope = null
     const groups = knownProviders()
@@ -4237,6 +4569,153 @@ function runInteractive(): void {
     openProviderForm(group.name, group.baseUrl, group.apiKey, protocol, false, group)
   }
 
+  async function applyDeletionState(revision: DeletionRevision): Promise<void> {
+    providers = revision.providers
+    modelProfiles = revision.profiles
+    activeProfile = revision.active
+    baseProfile = revision.base
+    if (revision.clearOverride) sessionOverride = null
+    modelName = activeProfile.model
+    if (revision.deactivated) {
+      set({ type: 'status', status: { model: modelName } })
+      await refreshEffortLevels()
+      set({ type: 'effort', effort })
+    }
+  }
+
+  async function requestDeleteProvider(group: ProviderGroup): Promise<void> {
+    const picker = copy().picker
+    const activeInGroup =
+      activeProfile.baseUrl.length > 0 &&
+      activeProfile.model.length > 0 &&
+      sameProvider({ name: activeProfile.provider, baseUrl: activeProfile.baseUrl }, group)
+    if (activeInGroup && hasModelEnvOverride()) {
+      actionMenu = null
+      providerMessage = copy().view.modelPinned
+      providerModal()
+      return
+    }
+    const lines = [
+      picker.deleteProviderSummary(
+        group.name,
+        group.baseUrl,
+        group.profiles.length,
+        group.profiles.map((profile) => profile.model).join(copy().common.listSeparator),
+      ),
+      picker.deleteProviderKeyWarning,
+      ...(activeInGroup ? [picker.deleteProviderActiveWarning] : []),
+    ]
+    const confirmed = await confirmDanger(
+      picker.deleteProviderTitle(group.name),
+      lines,
+      picker.deleteProviderAction(group.name),
+    )
+    if (!confirmed) {
+      if (providerOpen && !choosingModel) actionMenuModal()
+      return
+    }
+    await deleteProvider(group)
+  }
+
+  async function deleteProvider(group: ProviderGroup): Promise<void> {
+    if (deletingSelection) return
+    deletingSelection = true
+    const picker = copy().picker
+    const modelCount = group.profiles.length
+    const revision = deleteProviderRevision(
+      { providers, profiles: modelProfiles, active: activeProfile, base: baseProfile, sessionOverride },
+      { name: group.name, baseUrl: group.baseUrl },
+    )
+    try {
+      try {
+        await persistDeletion(settings, revision, AbortSignal.timeout(15_000))
+      } catch (error) {
+        actionMenu = null
+        await openProviderPicker(picker.deleteProviderFailed(group.name, messageOf(error)))
+        return
+      }
+      actionMenu = null
+      await applyDeletionState(revision)
+      await openProviderPicker(
+        picker.deleteProviderDeleted(group.name, modelCount, revision.deactivated),
+      )
+    } finally {
+      deletingSelection = false
+    }
+  }
+
+  function requestDeleteModel(profile: ModelProfile): void {
+    const current =
+      activeProfile.baseUrl.length > 0 &&
+      activeProfile.model.length > 0 &&
+      sameModelProfile(profile, activeProfile)
+    if (current && hasModelEnvOverride()) {
+      actionMenu = null
+      catalogMessage = copy().view.modelPinned
+      modelModal()
+      return
+    }
+    confirmingModelDelete = profile
+    modelDeleteConfirmModal(profile)
+  }
+
+  async function deleteModel(profile: ModelProfile): Promise<void> {
+    if (deletingSelection) return
+    deletingSelection = true
+    const picker = copy().picker
+    const revision = deleteModelRevision(
+      { providers, profiles: modelProfiles, active: activeProfile, base: baseProfile, sessionOverride },
+      { provider: profile.provider, baseUrl: profile.baseUrl, model: profile.model },
+    )
+    try {
+      try {
+        await persistDeletion(settings, revision, AbortSignal.timeout(15_000))
+      } catch (error) {
+        actionMenu = null
+        catalogMessage = picker.deleteModelFailed(profileLabel(profile), messageOf(error))
+        modelModal()
+        return
+      }
+      actionMenu = null
+      confirmingModelDelete = null
+      await applyDeletionState(revision)
+      if (modelScope !== null) {
+        const previousScope = modelScope
+        modelScope = knownProviders().find((group) => sameProvider(group, previousScope)) ?? null
+      }
+      modelChoices = modelScope === null ? knownModelProfiles() : [...modelScope.profiles]
+      catalogMessage = picker.deleteModelDeleted(profileLabel(profile), revision.deactivated)
+      modelModal()
+    } finally {
+      deletingSelection = false
+    }
+  }
+
+  function chooseActionMenu(index: number): void {
+    if (actionMenu === null) return
+    const selected = clampSelect(index, 2)
+    const menu = actionMenu
+    if (menu.kind === 'provider') {
+      if (selected === 0) {
+        actionMenu = null
+        actionMenuIndex = 0
+        closePicker()
+        editProvider(menu.group)
+        return
+      }
+      void requestDeleteProvider(menu.group)
+      return
+    }
+    if (selected === 0) {
+      actionMenu = null
+      actionMenuIndex = 0
+      closePicker()
+      void switchToProfile(menu.profile)
+      return
+    }
+    requestDeleteModel(menu.profile)
+  }
+
   async function refreshCatalog(group: ProviderGroup): Promise<void> {
     if (discovery) return
     const controller = new AbortController()
@@ -4270,13 +4749,13 @@ function runInteractive(): void {
     if (discovery) return
     if (choosingModel) {
       const choices = modelPickerOptions()
-      const choice = choices[clampSelect(index, choices.length)]
+      const selected = clampSelect(index, choices.length)
+      const choice = choices[selected]
       if (choice === undefined) return
       if (choice.kind === 'scope') return openModels(choice.group)
       if (choice.kind === 'refresh') return void refreshCatalog(choice.group)
       if (choice.kind === 'profile') {
-        closePicker()
-        void switchToProfile(choice.profile)
+        openModelActionMenu(choice.profile, selected)
         return
       }
       if (choice.kind === 'new') {
@@ -4297,11 +4776,11 @@ function runInteractive(): void {
       return
     }
 
-    const choice = providerChoices[clampSelect(index, providerChoices.length)]
+    const selected = clampSelect(index, providerChoices.length)
+    const choice = providerChoices[selected]
     if (choice === undefined) return
     if (choice.kind === 'group') {
-      closePicker()
-      editProvider(choice.group)
+      openProviderActionMenu(choice.group, selected)
       return
     }
     closePicker()
@@ -4318,6 +4797,40 @@ function runInteractive(): void {
   }
 
   function handleProviderKey(key: Key, forceCancel = false): void {
+    if (deletingSelection) return
+    if (confirmingModelDelete !== null) {
+      if (cancels(key, forceCancel)) {
+        confirmingModelDelete = null
+        actionMenuModal()
+        return
+      }
+      if (key.type === 'enter') {
+        const profile = confirmingModelDelete
+        confirmingModelDelete = null
+        void deleteModel(profile)
+      }
+      return
+    }
+    if (actionMenu !== null) {
+      if (cancels(key, forceCancel)) {
+        actionMenu = null
+        actionMenuIndex = 0
+        if (choosingModel) modelModal()
+        else providerModal()
+        return
+      }
+      if (key.type === 'up' || key.type === 'down' || key.type === 'wheel') {
+        actionMenuIndex = moveSelect(
+          actionMenuIndex,
+          (key.type === 'wheel' ? key.direction : key.type) === 'up' ? -1 : 1,
+          2,
+        )
+        actionMenuModal()
+        return
+      }
+      if (key.type === 'enter') chooseActionMenu(actionMenuIndex)
+      return
+    }
     if (cancels(key, forceCancel)) {
       if (choosingModel && modelScope !== null) {
         discovery?.abort()
@@ -4387,7 +4900,7 @@ function runInteractive(): void {
       if (values.length === 0) return
       const current = values.indexOf(settingValue(item))
       const next = values[(current + delta + values.length) % values.length] ?? values[0] ?? ''
-      if (item.key === 'theme' && (next === 'margin-dark' || next === 'margin-light')) {
+      if (item.key === 'theme' && next.length > 0) {
         saveSetting({ theme: next })
         settingsModal()
         return
@@ -5417,6 +5930,21 @@ function runInteractive(): void {
 
     if (text.startsWith('/model ') || text.startsWith('/models ')) {
       const arg = text.slice(text.indexOf(' ')).trim()
+      if (arg.startsWith('--session') || arg === 'session' || arg.startsWith('session ')) {
+        if (active !== null) {
+          set({ type: 'system', text: copy().view.switchWhileBusy })
+          return
+        }
+        try {
+          const output = await runSessionModelCommand(arg, copy())
+          if (output !== null) set({ type: 'system', text: output })
+          set({ type: 'status', status: { model: modelName, mode } })
+          set({ type: 'effort', effort })
+        } catch (error) {
+          setError(messageOf(error))
+        }
+        return
+      }
       if (arg === 'protocol') {
         set({
           type: 'system',
@@ -5479,6 +6007,65 @@ function runInteractive(): void {
 
     if (text === '/plugins') {
       await openPlugins()
+      return
+    }
+
+    if (text === '/copy') {
+      const answer = lastAnswer.trim()
+      const c = copy()
+      if (answer.length === 0) {
+        set({ type: 'system', text: c.command.copyNothing })
+        return
+      }
+      const segments = extractCopySegments(answer)
+      if (segments.length <= 1) {
+        try {
+          copyText(answer, c)
+          renderer.notify(c.command.copied(answer.length), 'tree')
+        } catch (error) {
+          setError(messageOf(error))
+        }
+        return
+      }
+      const labels = segments.map((segment) => copySegmentSummary(segment, c))
+      const choice = await chooseOption(c.command.copyPickTitle, labels, '/copy')
+      if (choice === null) return
+      const segment = segments[Number(choice.split('.')[0]) - 1]
+      if (segment === undefined) return
+      try {
+        copyText(segment.text, c)
+        renderer.notify(
+          c.command.copiedSegment(segment.index, copySegmentKindLabel(segment, c), segment.text.length),
+          'tree',
+        )
+      } catch (error) {
+        setError(messageOf(error))
+      }
+      return
+    }
+
+    if (text === '/export') {
+      const c = copy()
+      const choice = await chooseOption(
+        c.command.exportPromptTitle,
+        [c.command.exportToFile, c.command.exportToClipboard],
+        '/export',
+      )
+      if (choice === null) return
+      try {
+        const records = (await loop.call('history', {})) as SessionRecord[]
+        const body = formatSessionExport(records)
+        if (choice === c.command.exportToClipboard) {
+          copyText(body, c)
+          renderer.notify(c.command.exportClipboardCopied(records.length, body.length), 'tree')
+          return
+        }
+        const exportPlan = planExport('', { home: xationHome(), cwd: currentWorkspacePath() })
+        writeExport(exportPlan.target, body)
+        renderer.notify(c.command.exported(records.length, exportPlan.target), 'tree')
+      } catch (error) {
+        setError(messageOf(error))
+      }
       return
     }
 
@@ -5563,6 +6150,11 @@ function runInteractive(): void {
     }
 
     if (hit.area === 'modal' && providerOpen) {
+      if (confirmingModelDelete !== null) return
+      if (actionMenu !== null) {
+        chooseActionMenu(hit.index)
+        return
+      }
       chooseProvider(hit.index)
       return
     }
@@ -5624,10 +6216,6 @@ function runInteractive(): void {
     askEditor = createInlineInput()
     askIndex = 0
     set({ type: 'ask', ask: null })
-    if (askPreviousMode === 'inline' && state.mode === 'fullscreen') {
-      set({ type: 'mode', mode: 'inline' })
-    }
-    askPreviousMode = 'fullscreen'
   }
 
   function submitAsk(value: string): void {
@@ -5671,7 +6259,6 @@ function runInteractive(): void {
     readonly initial?: string
     readonly keepInput?: boolean
   }): void {
-    askPreviousMode = state.mode === 'inline' ? 'inline' : 'fullscreen'
     askData = {
       id: ask.id,
       question: ask.question,
@@ -5901,6 +6488,14 @@ function runInteractive(): void {
       return
     }
     if (providerOpen) {
+      if (confirmingModelDelete !== null) return
+      if (actionMenu !== null) {
+        if (hit.index < 2 && actionMenuIndex !== hit.index) {
+          actionMenuIndex = hit.index
+          actionMenuModal()
+        }
+        return
+      }
       if (hit.index < (state.modal?.selectCount ?? 0) && providerIndex !== hit.index) {
         providerIndex = hit.index
         providerModal()
@@ -6008,6 +6603,11 @@ function runInteractive(): void {
   }
 
   function clickMessage(column: number, row: number): boolean {
+    const contribution = renderer.hitComponent(column, row)
+    if (contribution !== null && uiHub !== null) {
+      void uiHub.invoke(contribution).catch((error: unknown) => setError(messageOf(error)))
+      return true
+    }
     const target = renderer.hit(column, row)
     if (target === 'bottom') {
       set({ type: 'scroll', scroll: 0 })
@@ -6627,6 +7227,7 @@ async function runPipe(): Promise<void> {
     }
 
     const images = attachments.take().map((entry) => entry.image)
+    let pipeAnswer = ''
     try {
       const view = createTurnView(
         (chunk) => process.stdout.write(chunk),
@@ -6654,6 +7255,7 @@ async function runPipe(): Promise<void> {
           continue
         }
         if (chunk.type === 'text' || (chunk.type === 'compaction' && chunk.text)) {
+          if (chunk.type === 'text') pipeAnswer += chunk.text ?? ''
           view.event({ type: 'text', text: chunk.text ?? '' })
         }
         if (chunk.type === 'tool') {
@@ -6661,6 +7263,7 @@ async function runPipe(): Promise<void> {
         }
       }
       view.end()
+      lastAnswer = pipeAnswer.trim()
     } catch (error) {
       const message = messageOf(error)
 
