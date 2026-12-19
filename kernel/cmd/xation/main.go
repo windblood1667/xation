@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -129,7 +130,20 @@ func runBoot(runtime, console, root string) {
 		console = defaultConsole(plugins)
 	}
 
-	supervisor := kernel.NewSupervisor(kernel.DefaultLauncher(runtime), 10*time.Second, os.Stderr)
+	// 控制台插件只有在真正接管终端时才独占屏幕；管道模式下仍要输出启动摘要，
+	// 否则脚本与冒烟测试拿不到插件状态和退出信息。
+	ownsTerminal := console != "" && stdoutIsTerminal()
+	var logWriter io.Writer = os.Stderr
+	if ownsTerminal {
+		if file, err := openInteractiveLog(homeDir()); err == nil {
+			defer file.Close()
+			logWriter = file
+		} else {
+			fmt.Fprintf(os.Stderr, "无法打开插件日志：%v；下一步：检查数据目录是否可写\n", err)
+		}
+	}
+
+	supervisor := kernel.NewSupervisor(kernel.DefaultLauncher(runtime), 10*time.Second, logWriter)
 	supervisor.SetConsole(console)
 	supervisor.SetPluginsRoot(root)
 	supervisor.SetLoader(loadPluginDirectory)
@@ -137,10 +151,6 @@ func runBoot(runtime, console, root string) {
 		supervisor.Shutdown()
 		fail(err)
 	}
-
-	// 控制台插件只有在真正接管终端时才独占屏幕；管道模式下仍要输出启动摘要，
-	// 否则脚本与冒烟测试拿不到插件状态和退出信息。
-	ownsTerminal := console != "" && stdoutIsTerminal()
 
 	if !ownsTerminal {
 		for _, plugin := range order {
@@ -188,6 +198,14 @@ func homeDir() string {
 		return filepath.Join(executableDir(), ".xation")
 	}
 	return filepath.Join(home, ".xation")
+}
+
+func openInteractiveLog(home string) (*os.File, error) {
+	dir := filepath.Join(home, "logs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(dir, "kernel.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 }
 
 func seedHome() {
