@@ -3,10 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+
 import { xationHome } from '../../sdk/src/index.ts'
-import type { TuiLanguage } from '../../tui/src/index.ts'
-import { terminalCopy } from './copy.ts'
-import { UserFacingError } from './message.ts'
+import { marketCopy } from './copy.ts'
+import type { MarketLanguage } from './copy.ts'
 
 const NAME = /^[a-z0-9][a-z0-9._-]*$/
 
@@ -28,25 +28,30 @@ export function trustFile(): string {
   return process.env['XATION_PLUGIN_TRUST_FILE'] ?? path.join(xationHome(), 'plugin-trust.json')
 }
 
+class MarketError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'MarketError'
+  }
+}
+
 interface ManifestShape {
   readonly name?: unknown
   readonly version?: unknown
   readonly main?: unknown
 }
 
-function readManifest(directory: string, language: TuiLanguage): ManifestShape {
-  const copy = terminalCopy(language)
+function readManifest(directory: string, language: MarketLanguage): ManifestShape {
+  const copy = marketCopy(language)
   const file = path.join(directory, 'manifest.json')
   if (!fs.existsSync(file)) {
-    throw new UserFacingError(copy.marketplace.notPluginDirectory(directory))
+    throw new MarketError(copy.notPluginDirectory(directory))
   }
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as ManifestShape
   } catch (error) {
-    throw new UserFacingError(
-      copy.marketplace.manifestInvalidJson(
-        error instanceof Error ? error.message : String(error),
-      ),
+    throw new MarketError(
+      copy.manifestInvalidJson(error instanceof Error ? error.message : String(error)),
     )
   }
 }
@@ -68,24 +73,21 @@ function copyPlugin(
   requestedTrust: boolean,
   root: string,
   trust: string,
-  language: TuiLanguage,
+  language: MarketLanguage,
 ): InstallResult {
-  const copy = terminalCopy(language)
+  const copy = marketCopy(language)
   if (!requestedTrust) {
-    throw new UserFacingError(copy.marketplace.installTrust)
+    throw new MarketError(copy.installTrust)
   }
-
   const manifest = readManifest(source, language)
   const name = typeof manifest.name === 'string' ? manifest.name : ''
   if (!NAME.test(name) || typeof manifest.main !== 'string' || manifest.main.length === 0) {
-    throw new UserFacingError(copy.marketplace.invalidManifest)
+    throw new MarketError(copy.invalidManifest)
   }
-
   const target = path.join(root, name)
   if (fs.existsSync(target)) {
-    throw new UserFacingError(copy.marketplace.alreadyExists(name))
+    throw new MarketError(copy.alreadyExists(name))
   }
-
   fs.mkdirSync(root, { recursive: true })
   fs.cpSync(source, target, { recursive: true })
   record(path.resolve(source), trust, name)
@@ -97,12 +99,12 @@ export function installLocal(
   requestedTrust: boolean,
   root: string = pluginsRoot(),
   trust: string = trustFile(),
-  language: TuiLanguage = 'en',
+  language: MarketLanguage = 'en',
 ): InstallResult {
-  const copy = terminalCopy(language)
+  const copy = marketCopy(language)
   const absolute = path.resolve(source)
   if (!fs.existsSync(absolute) || !fs.statSync(absolute).isDirectory()) {
-    throw new UserFacingError(copy.marketplace.localMissing(source))
+    throw new MarketError(copy.localMissing(source))
   }
   return copyPlugin(absolute, requestedTrust, root, trust, language)
 }
@@ -112,16 +114,15 @@ export function installGit(
   requestedTrust: boolean,
   root: string = pluginsRoot(),
   trust: string = trustFile(),
-  language: TuiLanguage = 'en',
+  language: MarketLanguage = 'en',
 ): InstallResult {
-  const copy = terminalCopy(language)
+  const copy = marketCopy(language)
   if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(url)) {
-    throw new UserFacingError(copy.marketplace.invalidGit(url))
+    throw new MarketError(copy.invalidGit(url))
   }
   if (!requestedTrust) {
-    throw new UserFacingError(copy.marketplace.installTrust)
+    throw new MarketError(copy.installTrust)
   }
-
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-plugin-'))
   const checkout = path.join(temp, 'repo')
   try {
@@ -130,10 +131,8 @@ export function installGit(
       timeout: 120_000,
     })
     if (result.status !== 0) {
-      throw new UserFacingError(
-        copy.marketplace.gitCloneFailed(
-          (result.stderr || result.stdout || '').trim() || copy.marketplace.noOutput,
-        ),
+      throw new MarketError(
+        copy.gitCloneFailed((result.stderr || result.stdout || '').trim() || copy.noOutput),
       )
     }
     return copyPlugin(checkout, requestedTrust, root, trust, language)
@@ -149,7 +148,6 @@ export function listInstalled(root: string = pluginsRoot()): InstalledPlugin[] {
   } catch {
     return []
   }
-
   const plugins: InstalledPlugin[] = []
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
@@ -169,13 +167,15 @@ export function removePlugin(
   name: string,
   requestedTrust: boolean,
   root: string = pluginsRoot(),
-  language: TuiLanguage = 'en',
+  language: MarketLanguage = 'en',
 ): boolean {
-  const copy = terminalCopy(language)
+  const copy = marketCopy(language)
   if (!requestedTrust) {
-    throw new UserFacingError(copy.marketplace.removeTrust)
+    throw new MarketError(copy.removeTrust)
   }
-  if (!NAME.test(name)) throw new UserFacingError(copy.marketplace.invalidName(name))
+  if (!NAME.test(name)) {
+    throw new MarketError(copy.invalidName(name))
+  }
   const target = path.join(root, name)
   if (!fs.existsSync(target)) return false
   fs.rmSync(target, { recursive: true, force: true })

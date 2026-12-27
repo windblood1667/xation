@@ -1,10 +1,9 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+
 import { xationHome } from '../../sdk/src/index.ts'
-import type { TuiLanguage } from '../../tui/src/index.ts'
-import { terminalCopy } from './copy.ts'
-import { UserFacingError } from './message.ts'
+import { workspaceCopy } from './copy.ts'
+import type { WorkspaceLanguage } from './copy.ts'
 
 export interface PlanInfo {
   readonly name: string
@@ -19,6 +18,13 @@ export interface PlanState {
   readonly status: PlanStatus
   readonly previousMode?: string
   readonly updatedAt: number
+}
+
+class PlanError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PlanError'
+  }
 }
 
 export function planDirectory(): string {
@@ -65,15 +71,9 @@ export function clearPlanState(directory: string = planDirectory()): void {
   fs.rmSync(stateFile(directory), { force: true })
 }
 
-export function createPlanName(now: number = Date.now()): string {
-  const iso = new Date(now).toISOString()
-  const stamp = iso.slice(0, 19).replace(/[-:T]/g, '')
-  return `plan-${stamp}-${Math.random().toString(16).slice(2, 6)}`
-}
-
-function planFile(name: string, directory: string, language: TuiLanguage): string {
+function planFile(name: string, directory: string, language: WorkspaceLanguage): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
-    throw new UserFacingError(terminalCopy(language).plans.invalidName(name))
+    throw new PlanError(workspaceCopy(language).plans.invalidName(name))
   }
   return path.join(directory, `${name}.md`)
 }
@@ -105,7 +105,7 @@ export function listPlans(directory: string = planDirectory()): PlanInfo[] {
 export function readPlan(
   name: string,
   directory: string = planDirectory(),
-  language: TuiLanguage = 'en',
+  language: WorkspaceLanguage = 'en',
 ): string | null {
   const file = planFile(name, directory, language)
   try {
@@ -120,7 +120,7 @@ export function savePlan(
   name: string,
   content: string,
   directory: string = planDirectory(),
-  language: TuiLanguage = 'en',
+  language: WorkspaceLanguage = 'en',
 ): string {
   const file = planFile(name, directory, language)
   fs.mkdirSync(directory, { recursive: true })
@@ -131,7 +131,7 @@ export function savePlan(
 export function deletePlan(
   name: string,
   directory: string = planDirectory(),
-  language: TuiLanguage = 'en',
+  language: WorkspaceLanguage = 'en',
 ): boolean {
   const file = planFile(name, directory, language)
   if (!fs.existsSync(file)) return false

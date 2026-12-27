@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { TuiLanguage } from '../../tui/src/index.ts'
-import { terminalCopy } from './copy.ts'
 
-export function initProjectMemory(workspace: string, language: TuiLanguage = 'en'): string {
-  const copy = terminalCopy(language)
+import { workspaceCopy } from './copy.ts'
+import type { WorkspaceLanguage } from './copy.ts'
+
+export function initProjectMemory(workspace: string, language: WorkspaceLanguage = 'en'): string {
+  const copy = workspaceCopy(language)
   const target = path.join(workspace, 'XATION.md')
   if (fs.existsSync(target)) {
     return copy.init.alreadyExists(target)
@@ -57,7 +58,7 @@ export function initProjectMemory(workspace: string, language: TuiLanguage = 'en
     '',
     copy.init.path(workspace),
     copy.init.detected(
-      detected.length > 0 ? detected.join(copy.common.listSeparator) : copy.init.undetected,
+      detected.length > 0 ? detected.join(copy.listSeparator) : copy.init.undetected,
     ),
     '',
     copy.init.commands,

@@ -13,9 +13,13 @@
   "tool-hub",
   "session-jsonl",
   "session-router",
-  "channel-terminal",
   "loop-basic",
   "policy-basic",
   "mode-file",
-  "model-openai"
+  "model-openai",
+  "market-local",
+  "model-registry",
+  "workspace-ops",
+  "command-hub",
+  "channel-terminal"
 ]

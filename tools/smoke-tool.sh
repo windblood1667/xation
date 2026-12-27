@@ -14,7 +14,7 @@ trap 'rm -f "$BIN"; rm -rf "$WORK"' EXIT
 
 ASSEMBLY="$WORK/assembly"
 mkdir -p "$ASSEMBLY"
-for plugin in model-echo policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-hub loop-basic job-runner channel-terminal; do
+for plugin in model-echo policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub channel-terminal; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 ln -s "$ROOT/plugins/tool-cmd" "$ASSEMBLY/tool-cmd"
@@ -43,7 +43,7 @@ printf '需要审批而管道无法交互时，命令被拒绝\n'
 
 OPEN_ASSEMBLY="$WORK/open-assembly"
 mkdir -p "$OPEN_ASSEMBLY/tool-custom" "$OPEN_ASSEMBLY/model-custom"
-for plugin in policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-hub loop-basic job-runner channel-terminal; do
+for plugin in policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub channel-terminal; do
   ln -s "$ROOT/plugins/$plugin" "$OPEN_ASSEMBLY/$plugin"
 done
 

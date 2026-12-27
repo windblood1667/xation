@@ -1,5 +1,21 @@
 import type { TuiLanguage } from '../../tui/src/index.ts'
-import { createPlanName, savePlan, savePlanState } from './plans.ts'
+
+export type WorkflowPersist = (
+  name: string,
+  content: string,
+  language: TuiLanguage,
+  updatedAt: number,
+) => Promise<void>
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+export function createWorkflowName(now = new Date()): string {
+  const date = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`
+  const time = `${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`
+  return `plan-${date}-${time}`
+}
 
 export class WorkflowSession {
   private capturing = false
@@ -20,19 +36,18 @@ export class WorkflowSession {
 
   ensureName(): string | null {
     if (!this.capturing) return this.current
-    this.current ??= createPlanName()
+    this.current ??= createWorkflowName()
     return this.current
   }
 
-  complete(answer: string, language: TuiLanguage): string | null {
+  async complete(
+    answer: string,
+    language: TuiLanguage,
+    persist: WorkflowPersist,
+  ): Promise<string | null> {
     if (!this.capturing || answer.trim().length === 0) return null
-    const name = this.current ?? createPlanName()
-    savePlan(name, answer, undefined, language)
-    savePlanState({
-      name,
-      status: 'draft',
-      updatedAt: Date.now(),
-    })
+    const name = this.current ?? createWorkflowName()
+    await persist(name, answer, language, Date.now())
     this.current = name
     this.capturing = false
     return name

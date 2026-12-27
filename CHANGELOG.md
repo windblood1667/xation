@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 终端瘦身与公共能力拆解（内核零改动）：将市场管理、模型档案/提供商/连通性、工作区操作（切换、信任、初始化、diff、导出、计划落盘）与共享斜杠命令编排拆分为四个独立插件 `market-local`、`model-registry`、`workspace-ops`、`command-hub`；`channel-headless` 按需复用 `command-hub` 执行共享命令；`channel-terminal` 入口从 7,434 行重构为 123 行薄壳，交互逻辑按职责拆分为 `shared`、`pipe`、`model-view` 及 `interactive/` 下 7 个子模块，并移除已迁移的重复源码与单测。
 - 开放式聚合登记（内核零改动）：`sdk` 新增 `onReady`、`binding()`、`peer()` 与 `attachToHub`（在发送 `ready` 确认前完成直连登记并保持存活流）；`tool-hub`、`session-router` 与 `tool-agent` 全面移除写死的提供者白名单，全部 5 个工具插件与 3 个会话存储插件改为启动时主动登记、冲突拦截、断线自动清理。任意第三方工具或存储插件放入插件目录即可零改动接入。
 - 内核模块化与守卫升级：将原先平铺在 `kernel/` 根目录的源码按职责拆分为根编排包与 `internal/wire`、`internal/graph`、`internal/proc`、`internal/hostsvc` 四个内部子模块（保留完整公开接口与热插拔/并行启动行为）；纯度测试与 `meta:guards` 升级为递归检查全部内核包（含 `internal/` 与 `cmd/`）零领域词，并分别守住单模块 550 行与内核合计 1250 行上限。
 - 子代理拆分为独立插件 `tool-agent`，作为工具提供者经 `tool-hub` 暴露 `agent` 工具；`chat-model` 请求新增可选 `model` 字段，角色定义可用 `model` 指定子代理模型，调用参数 `model` 可覆盖。`/agents` 改由子代理能力读取与取消。子代理内需要交互审批的工具现会拒绝并说明原因，实时进度卡片也不再随主循环事件流推送。

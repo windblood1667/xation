@@ -1,37 +1,32 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
-import { loadPlanState, readPlan } from '../plans.ts'
 import { WorkflowSession } from '../workflow-session.ts'
 
-test('workflow-session: 自动命名、落盘并停止重复捕获', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'xation-workflow-'))
-  process.env['XATION_PLAN_DIR'] = dir
-
-  try {
-    const workflow = new WorkflowSession()
-    workflow.begin()
-    const name = workflow.ensureName()
-    assert.ok(name)
-    assert.equal(workflow.ensureName(), name)
-
-    const saved = workflow.complete('第一步：调查\n第二步：修改', 'zh-CN')
-    assert.equal(saved, name)
-    assert.equal(readPlan(name, dir), '第一步：调查\n第二步：修改\n')
-    const state = loadPlanState(dir)
-    assert.equal(state?.name, name)
-    assert.equal(state?.status, 'draft')
-    assert.equal(typeof state?.updatedAt, 'number')
-    assert.equal(workflow.capture, false)
-    assert.equal(workflow.complete('不应覆盖', 'zh-CN'), null)
-    assert.equal(readPlan(name, dir), '第一步：调查\n第二步：修改\n')
-  } finally {
-    delete process.env['XATION_PLAN_DIR']
-    rmSync(dir, { recursive: true, force: true })
+test('workflow-session: 自动命名、落盘并停止重复捕获', async () => {
+  const saved: Array<{ name: string; content: string; language: string; updatedAt: number }> = []
+  const persist = async (name: string, content: string, language: string, updatedAt: number) => {
+    saved.push({ name, content, language, updatedAt })
   }
+
+  const workflow = new WorkflowSession()
+  workflow.begin()
+  const name = workflow.ensureName()
+  assert.ok(name)
+  assert.match(name, /^plan-\d{8}-\d{6}$/)
+  assert.equal(workflow.ensureName(), name)
+
+  const result = await workflow.complete('第一步：调查\n第二步：修改', 'zh-CN', persist)
+  assert.equal(result, name)
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0]?.name, name)
+  assert.equal(saved[0]?.content, '第一步：调查\n第二步：修改')
+  assert.equal(saved[0]?.language, 'zh-CN')
+  assert.equal(typeof saved[0]?.updatedAt, 'number')
+  assert.equal(workflow.capture, false)
+
+  assert.equal(await workflow.complete('不应覆盖', 'zh-CN', persist), null)
+  assert.equal(saved.length, 1)
 })
 
 test('workflow-session: 激活已有计划或停止捕获', () => {

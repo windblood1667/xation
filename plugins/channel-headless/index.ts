@@ -1,6 +1,8 @@
 import readline from 'node:readline'
 
 import { serve } from '../../sdk/src/index.ts'
+import { runHeadlessCommand } from './dispatch.ts'
+import type { HeadlessRequest } from './dispatch.ts'
 import { createTurnView } from './view.ts'
 
 const runtime = await serve({
@@ -8,10 +10,12 @@ const runtime = await serve({
   version: '0.0.1',
   provides: { channel: '1.0.0' },
   requires: { 'chat-loop': '^1.0.0' },
+  optionalRequires: { commands: '^1.0.0' },
   methods: {},
 })
 
 const loop = runtime.client('chat-loop')
+const commands = runtime.has('commands') ? runtime.client('commands') : undefined
 const sink = {
   write(line: string) {
     process.stdout.write(line)
@@ -26,11 +30,17 @@ for await (const line of lines) {
   const text = line.trim()
   if (text.length === 0) continue
 
-  let request: { type?: string; text?: string; images?: unknown }
+  let request: HeadlessRequest
   try {
-    request = JSON.parse(text) as { type?: string; text?: string; images?: unknown }
+    request = JSON.parse(text) as HeadlessRequest
   } catch {
     process.stdout.write(`${JSON.stringify({ type: 'error', reason: '输入不是合法 JSON' })}\n`)
+    continue
+  }
+
+  if (request.type === 'command') {
+    const result = await runHeadlessCommand(commands, request)
+    process.stdout.write(`${JSON.stringify(result)}\n`)
     continue
   }
 
@@ -40,7 +50,7 @@ for await (const line of lines) {
     ((request.text ?? '').length === 0 && !hasImages)
   ) {
     process.stdout.write(
-      `${JSON.stringify({ type: 'error', reason: '只接受 {"type":"text","text":"..."}，可附带 images 数组' })}\n`,
+      `${JSON.stringify({ type: 'error', reason: '只接受 {"type":"text","text":"..."} 或 {"type":"command","text":"/..."}' })}\n`,
     )
     continue
   }

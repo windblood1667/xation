@@ -1,16 +1,18 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { Client } from '../../sdk/src/index.ts'
-import type { TuiLanguage } from '../../tui/src/index.ts'
-import { isTrusted } from './trust.ts'
-import { messageOf } from './message.ts'
-import { terminalCopy } from './copy.ts'
 
-interface WorkspaceSwitch {
+import type { Client } from '../../sdk/src/index.ts'
+import { parseWorkspaceLanguage, workspaceCopy } from './copy.ts'
+import type { WorkspaceLanguage } from './copy.ts'
+import { isTrusted } from './trust.ts'
+
+export interface WorkspaceSwitchResult {
   readonly ok: boolean
   readonly message: string
   readonly workspace?: string
+  readonly trusted?: boolean
+  readonly warnings?: readonly string[]
 }
 
 function expandHome(target: string): string {
@@ -21,40 +23,45 @@ function expandHome(target: string): string {
   return target
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 export function createWorkspaceSwitch(
   loop: Client,
   tools: Client,
   policy: Client,
-  jobs: Client,
+  jobs?: Client,
   modeClient?: Client,
 ) {
   const clients: ReadonlyArray<readonly [string, Client]> = [
     ['loop', loop],
     ['tools', tools],
     ['policy', policy],
-    ['jobs', jobs],
+    ...(jobs === undefined ? [] : [['jobs', jobs] as const]),
     ...(modeClient === undefined ? [] : [['mode', modeClient] as const]),
   ]
 
   return async function switchWorkspace(
     target: string,
-    language: TuiLanguage = 'en',
-  ): Promise<WorkspaceSwitch> {
-    const copy = terminalCopy(language)
+    languageInput: WorkspaceLanguage = 'en',
+  ): Promise<WorkspaceSwitchResult> {
+    const language = parseWorkspaceLanguage(languageInput)
+    const copy = workspaceCopy(language)
     const clientLabel = (key: string): string => {
-      if (key === 'loop') return copy.workspace.loop
-      if (key === 'tools') return copy.workspace.tools
-      if (key === 'policy') return copy.workspace.policy
-      if (key === 'jobs') return copy.workspace.jobs
+      if (key === 'loop') return copy.loop
+      if (key === 'tools') return copy.tools
+      if (key === 'policy') return copy.policy
+      if (key === 'jobs') return copy.jobs
       if (key === 'mode') return 'mode'
-      return copy.common.unknown
+      return copy.unknown
     }
     const previous = process.env['XATION_WORKSPACE'] ?? process.cwd()
     const resolved = path.resolve(previous, expandHome(target))
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       return {
         ok: false,
-        message: copy.workspace.missingDirectory(resolved),
+        message: copy.missingDirectory(resolved),
       }
     }
 
@@ -65,8 +72,8 @@ export function createWorkspaceSwitch(
     const failed = results.flatMap((result, index) => {
       if (result.status === 'fulfilled') return []
       const entry = clients[index]
-      const name = entry === undefined ? copy.common.unknown : clientLabel(entry[0])
-      return [`${name}${copy.common.labelSeparator}${messageOf(result.reason)}`]
+      const name = entry === undefined ? copy.unknown : clientLabel(entry[0])
+      return [`${name}${copy.labelSeparator}${errorText(result.reason)}`]
     })
 
     if (failed.length > 0) {
@@ -75,7 +82,7 @@ export function createWorkspaceSwitch(
       )
       return {
         ok: false,
-        message: copy.workspace.failed(failed.join(copy.common.clause), previous),
+        message: copy.failed(failed.join(copy.clause), previous),
       }
     }
 
@@ -96,19 +103,18 @@ export function createWorkspaceSwitch(
       )
       return {
         ok: false,
-        message: copy.workspace.cannotEnter(real, messageOf(error), previous),
+        message: copy.cannotEnter(real, errorText(error), previous),
       }
     }
 
     process.env['XATION_WORKSPACE'] = real
+    const trusted = isTrusted(real)
     return {
       ok: true,
-      message: copy.workspace.switched(
-        real,
-        !isTrusted(real),
-        warnings.join(copy.common.clause),
-      ),
+      message: copy.switched(real, !trusted, warnings.join(copy.clause)),
       workspace: real,
+      trusted,
+      warnings,
     }
   }
 }

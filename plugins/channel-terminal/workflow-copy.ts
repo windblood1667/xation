@@ -1,5 +1,6 @@
 import type { TuiLanguage } from '../../tui/src/index.ts'
-import type { PlanStatus } from './plans.ts'
+
+export type WorkflowStatus = 'draft' | 'active' | 'done'
 
 const EN = {
   interactiveOnly: 'Use /plan in the interactive terminal to create and approve plans',
@@ -9,11 +10,11 @@ const EN = {
   approved: (name: string) => `Plan ${name} approved; switching to accept edits and executing it.`,
   resumed: (name: string) => `Resuming plan ${name}.`,
   stopped: (mode: string) => `Plan mode ended; restored mode ${mode}.`,
-  status: (name: string, status: PlanStatus, mode: string) =>
+  status: (name: string, status: WorkflowStatus, mode: string) =>
     `Active plan: ${name} (${status}); current mode: ${mode}`,
   noActive: 'No active plan. Use /plan <task> to create one.',
   noPlan: (name: string) => `No such plan: ${name}`,
-  listEntry: (name: string, status: PlanStatus, at: string) => `${at}  ${name}  [${status}]`,
+  listEntry: (name: string, status: WorkflowStatus, at: string) => `${at}  ${name}  [${status}]`,
   showUsage: 'Usage: /plan show [name]',
   deleteUsage: 'Usage: /plan delete <name>',
   deleted: (name: string) => `Plan deleted: ${name}`,

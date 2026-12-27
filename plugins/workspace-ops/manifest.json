@@ -1,0 +1,15 @@
+{
+  "name": "workspace-ops",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "provides": { "workspace": "1.0.0" },
+  "requires": {
+    "chat-loop": "^1.0.0",
+    "tool": "^1.0.0",
+    "policy": "^1.0.0"
+  },
+  "optionalRequires": {
+    "jobs": "^1.0.0",
+    "mode": "^1.0.0"
+  }
+}

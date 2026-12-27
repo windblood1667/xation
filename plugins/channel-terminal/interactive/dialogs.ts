@@ -1,0 +1,571 @@
+import {
+  applyKey,
+  createEditor,
+  createInlineInput,
+  inlineInputKey,
+  moveSelect,
+} from '../../../tui/src/index.ts'
+import type { Key, ViewModal, ViewSetup } from '../../../tui/src/index.ts'
+import { approvalPrompt } from '../approval.ts'
+import type { ApprovalRequest } from '../approval.ts'
+import { messageOf } from '../message.ts'
+import { DEFAULT_MODEL_PROTOCOL, normalizeModelProtocol, sameProvider, validEndpoint } from '../model-view.ts'
+import type { ModelRegistryState, ProviderGroup } from '../model-view.ts'
+import { applyModelState, currentWorkspacePath } from '../shared.ts'
+import type { Preset } from '../shared.ts'
+import type { InteractiveContext } from './context.ts'
+
+export function createDialogs(ctx: InteractiveContext) {
+  const { shared } = ctx
+  const { clients } = shared
+
+  function askApproval(reason: string, modal: ViewModal): Promise<boolean> {
+    ctx.set({ type: 'scroll', scroll: 0 })
+    ctx.set({
+      type: 'modal',
+      modal: {
+        ...modal,
+        lines: [...modal.lines, '', ctx.copy().common.pressY(reason)],
+        pinned: 1,
+        reserve: 1,
+        dismissible: true,
+      },
+    })
+    return new Promise((resolve) => {
+      ctx.approval = resolve
+    })
+  }
+
+  function syncAsk(): void {
+    if (ctx.askData === null) return
+    ctx.set({
+      type: 'ask',
+      ask: {
+        question: ctx.askData.question,
+        options: ctx.askData.options,
+        allowInput: ctx.askData.allowInput,
+        secret: ctx.askData.secret,
+        value: ctx.askEditor.value,
+        cursor: ctx.askEditor.cursor,
+        index: ctx.askIndex,
+        ...(ctx.askData.keepInput ? { keepInput: true } : {}),
+      },
+    })
+  }
+
+  function closeAsk(): void {
+    ctx.askData = null
+    ctx.askEditor = createInlineInput()
+    ctx.askIndex = 0
+    ctx.set({ type: 'ask', ask: null })
+  }
+
+  function submitAsk(value: string): void {
+    const local = ctx.localAskResolve
+    ctx.localAskResolve = null
+    const data = ctx.askData
+    closeAsk()
+    if (local !== null) {
+      local(value)
+      return
+    }
+    if (data !== null) {
+      const optionIndex = data.options.indexOf(value)
+      const canonical =
+        data.values !== undefined && optionIndex >= 0
+          ? data.values[optionIndex] ?? value
+          : value
+      void clients.loop.call('answer', { id: data.id, value: canonical })
+    }
+  }
+
+  function cancelAsk(): void {
+    const local = ctx.localAskResolve
+    ctx.localAskResolve = null
+    const data = ctx.askData
+    closeAsk()
+    if (local !== null) {
+      local(null)
+      return
+    }
+    if (data !== null) {
+      void clients.loop.call('answer', { id: data.id, value: ctx.copy().ask.cancelled })
+    }
+  }
+
+  function openAsk(ask: {
+    readonly id: string
+    readonly question: string
+    readonly options: readonly string[]
+    readonly values?: readonly string[]
+    readonly allowInput: boolean
+    readonly secret?: boolean
+    readonly initial?: string
+    readonly keepInput?: boolean
+  }): void {
+    ctx.askData = {
+      id: ask.id,
+      question: ask.question,
+      options: ask.options,
+      ...(ask.values === undefined ? {} : { values: ask.values }),
+      allowInput: ask.allowInput,
+      secret: ask.secret === true,
+      keepInput: ask.keepInput === true,
+    }
+    const initial = ask.initial ?? ''
+    ctx.askEditor = createInlineInput(initial, initial.length, ask.secret === true)
+    ctx.askIndex = 0
+    syncAsk()
+  }
+
+  function openApproval(request: ApprovalRequest): void {
+    const prompt = approvalPrompt(request, ctx.tuiConfig.language)
+    openAsk({
+      id: request.id,
+      question: prompt.question,
+      options: prompt.options,
+      values: prompt.values,
+      allowInput: false,
+    })
+  }
+
+  function promptText(question: string, initial = '', secret = false): Promise<string | null> {
+    return new Promise((resolve) => {
+      ctx.localAskResolve = resolve
+      openAsk({ id: '', question, options: [], allowInput: true, secret, initial })
+    })
+  }
+
+  function chooseOption(
+    question: string,
+    options: readonly string[],
+    command = '',
+  ): Promise<string | null> {
+    if (command.length > 0) {
+      ctx.editor = { ...ctx.editor, text: command, cursor: command.length, historyIndex: -1 }
+      ctx.set({ type: 'input', text: command })
+      ctx.set({ type: 'cursor', cursor: command.length })
+    }
+    return new Promise((resolve) => {
+      ctx.localAskResolve = (value) => {
+        if (!command) {
+          resolve(value)
+          return
+        }
+        ctx.editor = createEditor(ctx.editor.history)
+        ctx.set({ type: 'input', text: '' })
+        ctx.set({ type: 'cursor', cursor: 0 })
+        resolve(value)
+      }
+      openAsk({ id: '', question, options, allowInput: false, keepInput: true })
+    })
+  }
+
+  function handleAskHit(index: number): void {
+    if (ctx.askData === null) return
+    if (index < ctx.askData.options.length) {
+      submitAsk(ctx.askData.options[index] ?? '')
+      return
+    }
+    ctx.askIndex = ctx.askData.options.length
+    syncAsk()
+  }
+
+  function handleAskKey(key: Key, forceCancel = false): void {
+    if (ctx.askData === null) return
+    if (ctx.cancels(key, forceCancel)) {
+      const agentAsk = ctx.localAskResolve === null
+      cancelAsk()
+      if (agentAsk) ctx.active?.abort()
+      return
+    }
+    if (key.type === 'escape' || key.type === 'ctrl-c') return
+
+    const total = ctx.askData.options.length + (ctx.askData.allowInput ? 1 : 0)
+    if (key.type === 'up' || key.type === 'down') {
+      ctx.askIndex = moveSelect(ctx.askIndex, key.type === 'up' ? -1 : 1, total)
+      syncAsk()
+      return
+    }
+
+    if (key.type === 'enter') {
+      if (ctx.askData.allowInput && ctx.askIndex === ctx.askData.options.length) {
+        const value = ctx.askEditor.value.trim()
+        if (value.length > 0) submitAsk(value)
+        return
+      }
+      const option = ctx.askData.options[ctx.askIndex]
+      if (option !== undefined) submitAsk(option)
+      return
+    }
+
+    const inputFocused = ctx.askData.allowInput && ctx.askIndex === ctx.askData.options.length
+    if (!inputFocused && key.type === 'text' && ctx.askData.allowInput) {
+      ctx.askIndex = ctx.askData.options.length
+    }
+
+    if (ctx.askData.allowInput && ctx.askIndex === ctx.askData.options.length) {
+      const result = inlineInputKey(ctx.askEditor, key)
+      if (result.cancel === true) {
+        cancelAsk()
+        return
+      }
+      if (result.submit !== undefined) {
+        if (result.submit.length > 0) submitAsk(result.submit)
+        return
+      }
+      ctx.askEditor = result.input
+      syncAsk()
+    }
+  }
+
+  function dangerModal(): void {
+    if (ctx.dangerApproval === null) return
+    const index = ctx.dangerApproval.lines.length - 1
+    const remaining = Math.max(0, 3 - ctx.dangerApproval.presses)
+    const lines = [
+      ...ctx.dangerApproval.lines,
+      ctx.copy().common.dangerConfirm(remaining, ctx.dangerApproval.action),
+    ]
+    ctx.set({
+      type: 'modal',
+      modal: {
+        title: ctx.dangerApproval.title,
+        lines,
+        selected: index,
+        dangerLines: [index],
+        pinned: 1,
+        reserve: 1,
+        dismissible: true,
+      },
+    })
+  }
+
+  function finishDanger(approved: boolean): void {
+    const pending = ctx.dangerApproval
+    ctx.dangerApproval = null
+    ctx.set({ type: 'modal', modal: null })
+    pending?.resolve(approved)
+  }
+
+  function confirmDanger(
+    title: string,
+    lines: readonly string[],
+    action: string,
+  ): Promise<boolean> {
+    return new Promise((resolve) => {
+      ctx.dangerApproval = { title, lines, action, resolve, presses: 0 }
+      dangerModal()
+    })
+  }
+
+  function showTrust(): void {
+    ctx.set({
+      type: 'setup',
+      setup: {
+        phase: 'trust',
+        presets: [],
+        presetIndex: ctx.trustIndex,
+        fields: [],
+        fieldIndex: 0,
+        message: currentWorkspacePath(),
+      },
+    })
+  }
+
+  function confirmTrust(): void {
+    if (ctx.trustIndex !== 0) {
+      ctx.shutdown()
+      return
+    }
+    void clients.workspace
+      .call('trust', { path: currentWorkspacePath() })
+      .then(() => {
+        ctx.set({ type: 'setup', setup: null })
+        return ctx.hooks.continueStartup()
+      })
+      .catch((error: unknown) => {
+        ctx.setError(messageOf(error))
+      })
+  }
+
+  function setupView(): ViewSetup {
+    return {
+      phase: ctx.setupPhase,
+      ...(ctx.editingProvider ? { editingProvider: ctx.editingProvider.name } : {}),
+      presets: ctx.setupPresets.map((preset) => ({ id: preset.id, label: preset.label })),
+      presetIndex: ctx.setupPresetIndex,
+      fields: ctx.setupFieldsMeta.map((field) => ({
+        key: field.key,
+        label: field.label,
+        value: ctx.setupValues[field.key] ?? '',
+        secret: field.secret === true,
+      })),
+      fieldIndex: ctx.setupFieldIndex,
+      message: ctx.setupMessage,
+    }
+  }
+
+  function publishSetup(): void {
+    ctx.set({ type: 'setup', setup: setupView() })
+  }
+
+  function loadSetupField(): void {
+    const field = ctx.setupFieldsMeta[ctx.setupFieldIndex]
+    const value = field === undefined ? '' : ctx.setupValues[field.key] ?? ''
+    ctx.editor = { ...createEditor(), text: value, cursor: value.length }
+    ctx.set({ type: 'input', text: value })
+    ctx.set({ type: 'cursor', cursor: value.length })
+  }
+
+  function resetProviderEditor(): void {
+    ctx.editor = createEditor(ctx.editor.history)
+    ctx.set({ type: 'input', text: '' })
+    ctx.set({ type: 'cursor', cursor: 0 })
+  }
+
+  async function beginSetup(retryAfter: string | null = null): Promise<void> {
+    ctx.retryText = retryAfter
+    try {
+      const presets = (await clients.setup.call('presets', {
+        language: ctx.tuiConfig.language,
+      })) as Preset[]
+      ctx.setupPresets =
+        Array.isArray(presets) && presets.length > 0
+          ? presets
+          : [{ id: 'custom', label: ctx.copy().setup.custom, baseUrl: '', model: '' }]
+    } catch {
+      // 老版本引导没有预设；退回自定义输入
+      ctx.setupPresets = [{ id: 'custom', label: ctx.copy().setup.custom, baseUrl: '', model: '' }]
+    }
+    ctx.setupPresetIndex = 0
+    ctx.setupPhase = 'provider'
+    ctx.setupMessage = null
+    resetProviderEditor()
+    publishSetup()
+  }
+
+  function exitProviderForm(): void {
+    ctx.discovery?.abort()
+    ctx.discovery = null
+    ctx.pendingProvider = null
+    ctx.editingProvider = null
+    ctx.setupValues = {}
+    resetProviderEditor()
+    ctx.set({ type: 'setup', setup: null })
+  }
+
+  function backSetup(): void {
+    if (ctx.savingProvider) return
+    if (ctx.setupPhase === 'testing' || ctx.setupPhase === 'review') {
+      ctx.discovery?.abort()
+      ctx.discovery = null
+      ctx.pendingProvider = null
+      ctx.setupPhase = 'credentials'
+      ctx.setupMessage = null
+      publishSetup()
+      loadSetupField()
+      return
+    }
+    if (ctx.setupPhase === 'credentials' && ctx.fromPresets) {
+      resetProviderEditor()
+      ctx.setupValues = {}
+      ctx.setupPhase = 'provider'
+      ctx.setupMessage = null
+      publishSetup()
+      return
+    }
+    ctx.retryText = null
+    ctx.retryImages = []
+    exitProviderForm()
+  }
+
+  function openProviderForm(
+    name: string,
+    url: string,
+    key: string,
+    protocol?: string,
+    presets = false,
+    original: ProviderGroup | null = null,
+  ): void {
+    ctx.fromPresets = presets
+    ctx.editingProvider = original
+    const labels = ctx.copy().picker
+    ctx.setupFieldsMeta = [
+      { key: 'name', label: labels.providerName },
+      { key: 'url', label: labels.apiAddress },
+      { key: 'key', label: labels.apiKey, secret: true },
+    ]
+    ctx.originalEndpoint = url.replace(/\/+$/, '')
+    ctx.setupProtocol = normalizeModelProtocol(protocol) ?? DEFAULT_MODEL_PROTOCOL
+    ctx.setupValues = { name, url, key }
+    ctx.setupFieldIndex = name ? (url ? 2 : 1) : 0
+    ctx.setupPhase = 'credentials'
+    ctx.setupMessage = null
+    publishSetup()
+    loadSetupField()
+  }
+
+  function choosePreset(): void {
+    const preset = ctx.setupPresets[ctx.setupPresetIndex]
+    openProviderForm(
+      preset && preset.id !== 'custom' ? preset.label : '',
+      preset?.baseUrl ?? '',
+      '',
+      preset?.protocol,
+      true,
+    )
+  }
+
+  function focusProviderField(index: number): void {
+    ctx.setupFieldIndex = index
+    resetProviderEditor()
+    publishSetup()
+    loadSetupField()
+  }
+
+  async function previewProvider(): Promise<void> {
+    const baseUrl = (ctx.setupValues['url'] ?? '').trim().replace(/\/+$/, '')
+    const name = (ctx.setupValues['name'] ?? '').trim()
+    const apiKey = (ctx.setupValues['key'] ?? '').trim()
+    if (!name || !validEndpoint(baseUrl)) {
+      ctx.setupMessage = !name
+        ? ctx.copy().setup.fieldRequired(ctx.copy().picker.providerName)
+        : ctx.copy().picker.invalidAddress
+      focusProviderField(!name ? 0 : 1)
+      return
+    }
+    if (
+      shared.modelState.groups.some(
+        (group) =>
+          sameProvider(group, { name, baseUrl }) &&
+          (!ctx.editingProvider || !sameProvider(group, ctx.editingProvider)),
+      )
+    ) {
+      ctx.setupMessage = ctx.copy().picker.duplicateProvider
+      focusProviderField(0)
+      return
+    }
+    const controller = new AbortController()
+    ctx.discovery = controller
+    ctx.setupPhase = 'testing'
+    ctx.setupMessage = null
+    resetProviderEditor()
+    publishSetup()
+    try {
+      const found = (await clients.modelProfiles.call(
+        'discover',
+        { baseUrl, apiKey },
+        { signal: controller.signal },
+      )) as string[]
+      if (controller.signal.aborted) return
+      ctx.pendingProvider = { name, baseUrl, apiKey, protocol: ctx.setupProtocol, models: found }
+      ctx.setupPhase = 'review'
+      ctx.setupMessage = found.length
+        ? `${ctx.copy().picker.preview(found.length)}\n${found.slice(0, 12).join(' · ')}`
+        : ctx.copy().picker.emptyPreview
+      publishSetup()
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        backSetup()
+        ctx.setError(messageOf(error))
+      }
+    } finally {
+      if (ctx.discovery === controller) ctx.discovery = null
+    }
+  }
+
+  function editProviderField(key: Key): void {
+    if (key.type === 'up' || key.type === 'down' || (key.type === 'ctrl' && key.key === 'i')) {
+      focusProviderField(
+        moveSelect(ctx.setupFieldIndex, key.type === 'up' ? -1 : 1, ctx.setupFieldsMeta.length),
+      )
+      return
+    }
+    if (key.type === 'enter') {
+      void previewProvider()
+      return
+    }
+    const field = ctx.setupFieldsMeta[ctx.setupFieldIndex]
+    if (!field) return
+    if (key.type === 'text' && /\p{Cc}/u.test(key.text)) return
+    ctx.editor =
+      key.type === 'ctrl' && key.key === 'u' ? createEditor() : applyKey(ctx.editor, key).editor
+    if (
+      field.key === 'url' &&
+      ctx.originalEndpoint &&
+      ctx.editor.text.replace(/\/+$/, '') !== ctx.originalEndpoint
+    ) {
+      ctx.setupValues['key'] = ''
+      ctx.originalEndpoint = ''
+    }
+    ctx.setupValues[field.key] = ctx.editor.text
+    ctx.set({ type: 'input', text: ctx.editor.text })
+    ctx.set({ type: 'cursor', cursor: ctx.editor.cursor })
+  }
+
+  async function confirmProvider(): Promise<void> {
+    const pending = ctx.pendingProvider
+    if (!pending || ctx.savingProvider) return
+    ctx.savingProvider = true
+    try {
+      const original = ctx.editingProvider
+      const next = (
+        original
+          ? await clients.modelProfiles.call('reviseProvider', {
+              original: { name: original.name, baseUrl: original.baseUrl },
+              updated: pending,
+              language: ctx.tuiConfig.language,
+            })
+          : await clients.modelProfiles.call('saveProvider', pending)
+      ) as ModelRegistryState
+      applyModelState(shared, next)
+      exitProviderForm()
+      if (original) {
+        ctx.renderer.notify(ctx.copy().picker.providerUpdated, 'status')
+      } else if (!shared.modelName || ctx.retryText !== null) {
+        const group = shared.modelState.groups.find((item) => sameProvider(item, pending))
+        ctx.hooks.openModels(group ?? null)
+      } else {
+        ctx.renderer.notify(ctx.copy().picker.providerSaved, 'status')
+      }
+    } catch (error) {
+      ctx.setupMessage = ctx.copy().picker.saveProviderFailed(messageOf(error))
+      publishSetup()
+    } finally {
+      ctx.savingProvider = false
+    }
+  }
+
+  ctx.hooks.chooseOption = chooseOption
+  ctx.hooks.beginSetup = beginSetup
+  ctx.hooks.closeAsk = closeAsk
+
+  return {
+    askApproval,
+    syncAsk,
+    closeAsk,
+    submitAsk,
+    cancelAsk,
+    openAsk,
+    openApproval,
+    promptText,
+    chooseOption,
+    handleAskHit,
+    handleAskKey,
+    dangerModal,
+    finishDanger,
+    confirmDanger,
+    showTrust,
+    confirmTrust,
+    publishSetup,
+    beginSetup,
+    openProviderForm,
+    choosePreset,
+    focusProviderField,
+    editProviderField,
+    confirmProvider,
+    backSetup,
+    exitProviderForm,
+  }
+}
