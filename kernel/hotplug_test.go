@@ -66,7 +66,7 @@ func TestReloadReusesListenAddressAndToken(t *testing.T) {
 	if first == nil {
 		t.Fatal("model is not tracked")
 	}
-	listen, token := first.listen, first.token
+	listen, token := first.Listen, first.Token
 
 	if _, err := supervisor.Reload("model"); err != nil {
 		t.Fatalf("reload: %v", err)
@@ -76,7 +76,7 @@ func TestReloadReusesListenAddressAndToken(t *testing.T) {
 	if second == nil {
 		t.Fatal("model is not tracked after reload")
 	}
-	if second.listen != listen || second.token != token {
+	if second.Listen != listen || second.Token != token {
 		t.Fatalf("unchanged address must retain its binding")
 	}
 }
@@ -153,7 +153,7 @@ func TestFaultCandidateFailureLeavesOriginalProcessRunning(t *testing.T) {
 		t.Fatal("旧实例未保留")
 	}
 	select {
-	case <-before.exited:
+	case <-before.Exited:
 		t.Fatal("旧进程已经退出")
 	default:
 	}
@@ -174,10 +174,10 @@ func TestFaultCrashRevokesAndManualRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := s.byName["model"]
-	if err := before.cmd.Process.Kill(); err != nil {
+	if err := before.Cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	<-before.exited
+	<-before.Exited
 	if s.Registry().Has("chat-model") || s.StateOf("model") != StateFailed {
 		t.Fatal("崩溃后未撤销登记")
 	}

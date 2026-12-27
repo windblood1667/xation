@@ -14,6 +14,32 @@ if "$ROOT/tools/go.sh" -C "$TMP/kernel" test -run TestKernelHasNoDomainWords ./.
 fi
 printf '注入领域词：被抓住\n'
 
+# 1b. 内核子模块里写一个领域词，递归纯度检查必须失败
+rm -f "$TMP/kernel/main.go"
+printf 'package wire\nfunc promptLeak() {}\n' > "$TMP/kernel/internal/wire/leak.go"
+if "$ROOT/tools/go.sh" -C "$TMP/kernel" test -run TestKernelHasNoDomainWords . >/dev/null 2>&1; then
+  printf '守卫失效：内核子模块里的领域词没有被抓住\n' >&2
+  exit 1
+fi
+rm -f "$TMP/kernel/internal/wire/leak.go"
+printf '注入子模块领域词：被抓住\n'
+
+# 1c. 内核子模块膨胀超过分模块上限（550 行），体积检查必须失败
+{
+  printf 'package wire\n'
+  i=0
+  while [ "$i" -lt 560 ]; do
+    printf 'var bloat%d = %d\n' "$i" "$i"
+    i=$((i + 1))
+  done
+} > "$TMP/kernel/internal/wire/bloat.go"
+if "$ROOT/tools/go.sh" -C "$TMP/kernel" test -run TestKernelStaysSmallEnough . >/dev/null 2>&1; then
+  printf '守卫失效：内核子模块超限没有被抓住\n' >&2
+  exit 1
+fi
+rm -f "$TMP/kernel/internal/wire/bloat.go"
+printf '注入子模块超限：被抓住\n'
+
 # 2. 默认发行集里重复提供能力，能力图检查必须失败
 mkdir -p "$TMP/bad-generic/plugins/a" "$TMP/bad-generic/plugins/b" "$TMP/bad-generic/tools"
 printf '{"name":"a","version":"1.0.0","main":"x.ts","provides":{"cap":"1.0.0"}}' > "$TMP/bad-generic/plugins/a/manifest.json"

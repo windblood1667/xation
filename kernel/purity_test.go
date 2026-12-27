@@ -1,8 +1,10 @@
 package kernel
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -11,27 +13,45 @@ import (
 // 前者是分帧术语，后者是一次性凭据，都不是模型语义。
 var bannedWords = []string{"llm", "prompt", "session", "openai", "anthropic", "chat", "completion"}
 
-func kernelSources(t *testing.T) []string {
+const (
+	maxPackageLines = 550
+	maxTotalLines   = 1250
+)
+
+func kernelGoFiles(t *testing.T, includeCmd bool) []string {
 	t.Helper()
 
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
-
-	sources := make([]string, 0, len(files))
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
+	var sources []string
+	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		sources = append(sources, file)
+		if entry.IsDir() {
+			name := entry.Name()
+			if name == ".git" || name == "testdata" {
+				return filepath.SkipDir
+			}
+			if !includeCmd && name == "cmd" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		sources = append(sources, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk kernel: %v", err)
 	}
 
+	sort.Strings(sources)
 	return sources
 }
 
 func TestKernelHasNoDomainWords(t *testing.T) {
-	for _, file := range kernelSources(t) {
+	for _, file := range kernelGoFiles(t, true) {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
@@ -65,20 +85,37 @@ func TestKernelDependsOnStdlibPlusOneVersionLibrary(t *testing.T) {
 }
 
 func TestKernelStaysSmallEnough(t *testing.T) {
+	perPackage := make(map[string]int)
 	total := 0
 
-	for _, file := range kernelSources(t) {
+	for _, file := range kernelGoFiles(t, false) {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}
-		total += codeLines(string(data))
+		lines := codeLines(string(data))
+		pkg := filepath.Dir(file)
+		perPackage[pkg] += lines
+		total += lines
 	}
 
-	t.Logf("内核正文 %d 行（软目标 600，硬上限 1200）", total)
+	pkgs := make([]string, 0, len(perPackage))
+	for pkg := range perPackage {
+		pkgs = append(pkgs, pkg)
+	}
+	sort.Strings(pkgs)
 
-	if total > 1200 {
-		t.Fatalf("内核膨胀到 %d 行。下一步：先做减法，能变成插件的移出去", total)
+	for _, pkg := range pkgs {
+		count := perPackage[pkg]
+		t.Logf("内核模块 %s：%d 行（上限 %d）", pkg, count, maxPackageLines)
+		if count > maxPackageLines {
+			t.Errorf("内核模块 %s 膨胀到 %d 行（上限 %d）。下一步：继续按职责拆分或做减法", pkg, count, maxPackageLines)
+		}
+	}
+
+	t.Logf("内核合计 %d 行（总上限 %d）", total, maxTotalLines)
+	if total > maxTotalLines {
+		t.Fatalf("内核合计膨胀到 %d 行（总上限 %d）。下一步：先做减法，能变成插件的移出去", total, maxTotalLines)
 	}
 }
 

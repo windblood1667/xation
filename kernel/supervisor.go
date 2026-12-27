@@ -8,6 +8,11 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"xation/kernel/internal/graph"
+	"xation/kernel/internal/hostsvc"
+	"xation/kernel/internal/proc"
+	"xation/kernel/internal/wire"
 )
 
 type Supervisor struct {
@@ -21,7 +26,7 @@ type Supervisor struct {
 	byName               map[string]*runningProcess
 	history              map[string]PluginStatus
 	busy                 map[string]bool
-	host                 *hostService
+	host                 *hostsvc.Service
 	revoke               func()
 	ctx                  context.Context
 	cancel               context.CancelFunc
@@ -32,23 +37,29 @@ type Supervisor struct {
 
 func NewSupervisor(launcher Launcher, timeout time.Duration, log io.Writer) *Supervisor {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Supervisor{launcher: launcher, handshakeTimeout: timeout, log: log, registry: NewRegistry(), byName: map[string]*runningProcess{}, history: map[string]PluginStatus{}, busy: map[string]bool{}, ctx: ctx, cancel: cancel, closed: make(chan struct{})}
+	return &Supervisor{
+		launcher: launcher, handshakeTimeout: timeout, log: log, registry: NewRegistry(),
+		byName: make(map[string]*runningProcess), history: make(map[string]PluginStatus),
+		busy: make(map[string]bool), ctx: ctx, cancel: cancel, closed: make(chan struct{}),
+	}
 }
+
 func (s *Supervisor) SetConsole(name string) { s.console = name }
+func (s *Supervisor) Registry() *Registry    { return s.registry }
+func builtinCapabilities() map[string]string { return map[string]string{"host": "1.0.0"} }
+func BuiltinCapabilities() map[string]string { return builtinCapabilities() }
+func newToken() string                       { return rand.Text() }
 func (s *Supervisor) SetPluginsRoot(root string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pluginsRoot = root
 }
-func (s *Supervisor) SetLoader(loader func(string) (*Plugin, error)) {
+func (s *Supervisor) SetLoader(fn func(string) (*Plugin, error)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loader = loader
+	s.loader = fn
 }
-func (s *Supervisor) Registry() *Registry    { return s.registry }
-func builtinCapabilities() map[string]string { return map[string]string{"host": "1.0.0"} }
-func BuiltinCapabilities() map[string]string { return builtinCapabilities() }
-func newToken() string                       { return rand.Text() }
+
 func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 	order, err := PlanOrder(plugins, builtinCapabilities())
 	if err != nil {
@@ -71,26 +82,26 @@ func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 			s.Shutdown()
 		}
 	}()
-	h, err := newHostService(s)
+	host, err := hostsvc.New(s, newToken())
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.host = h
-	s.revoke, err = s.registry.Provide("host", "1.0.0", h)
+	s.host = host
+	s.revoke, err = s.registry.Provide("host", "1.0.0", host)
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	for _, wave := range bootWaves(order) {
+	for _, wave := range graph.BootWaves(order) {
 		waveErrors := make([]error, len(wave))
 		var started sync.WaitGroup
 		started.Add(len(wave))
-		for index, p := range wave {
+		for index, plugin := range wave {
 			go func(index int, plugin *Plugin) {
 				defer started.Done()
 				_, waveErrors[index] = s.activate(plugin, nil)
-			}(index, p)
+			}(index, plugin)
 		}
 		started.Wait()
 		for _, waveErr := range waveErrors {
@@ -102,126 +113,98 @@ func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 	return nil
 }
 
-func bootWaves(order []*Plugin) [][]*Plugin {
-	if len(order) == 0 {
-		return nil
-	}
-
-	providers := make(map[string]*Plugin, len(order))
-	for _, plugin := range order {
-		for capability := range plugin.Manifest.Provides {
-			providers[capability] = plugin
-		}
-	}
-
-	levels := make(map[string]int, len(order))
-	waves := make([][]*Plugin, 0, len(order))
-	for _, plugin := range order {
-		level := 0
-		for _, dependencies := range []map[string]string{
-			plugin.Manifest.Requires,
-			plugin.Manifest.OptionalRequires,
-		} {
-			for capability := range dependencies {
-				if provider := providers[capability]; provider != nil {
-					providerLevel := levels[provider.Manifest.Name] + 1
-					if providerLevel > level {
-						level = providerLevel
-					}
-				}
-			}
-		}
-		levels[plugin.Manifest.Name] = level
-		for len(waves) <= level {
-			waves = append(waves, nil)
-		}
-		waves[level] = append(waves[level], plugin)
-	}
-	return waves
-}
-
 func (s *Supervisor) activate(plugin *Plugin, old *runningProcess) (PluginStatus, error) {
 	if err := s.ctx.Err(); err != nil {
 		return PluginStatus{}, err
 	}
-	p, err := s.launch(s.ctx, plugin, old)
+	process, err := s.launch(s.ctx, plugin, old)
 	if err != nil {
 		return PluginStatus{}, err
 	}
 	s.mu.Lock()
-	status, err := s.commit(p, old)
+	status, err := s.commit(process, old)
 	s.mu.Unlock()
 	if err != nil {
-		p.stop(time.Now())
+		process.Stop(time.Now())
 		return status, err
 	}
-	if p.discovery {
-		go s.resolve(p)
+	if process.Discovery {
+		go s.resolve(process)
 	}
 	if old != nil {
-		old.stop(time.Now().Add(4 * time.Second))
+		old.Stop(time.Now().Add(4 * time.Second))
 	}
 	return status, nil
 }
-func (s *Supervisor) commit(p, old *runningProcess) (PluginStatus, error) {
-	m := p.manifest
-	if s.ctx.Err() != nil || s.byName[m.Name] != old || p.state == StateFailed {
-		return PluginStatus{}, handshakeError(m, "启动期间状态发生变化")
+
+func (s *Supervisor) commit(process, old *runningProcess) (PluginStatus, error) {
+	manifest := process.Manifest
+	if s.ctx.Err() != nil || s.byName[manifest.Name] != old || process.State == StateFailed {
+		return PluginStatus{}, proc.HandshakeError(manifest, "启动期间状态发生变化")
 	}
-	if old != nil && old.listen != p.listen {
-		for _, dep := range s.dependentsLocked(m.Name) {
-			if !s.byName[dep.Plugin].discovery {
-				return PluginStatus{}, handshakeError(m, "已有消费者不支持地址刷新，请重启")
+	if old != nil && old.Listen != process.Listen {
+		for _, dep := range s.dependentsLocked(manifest.Name) {
+			if !s.byName[dep.Plugin].Discovery {
+				return PluginStatus{}, proc.HandshakeError(manifest, "已有消费者不支持地址刷新，请重启")
 			}
 		}
 	}
-	if old != nil && (!p.discovery || p.listen == "") {
-		return PluginStatus{}, handshakeError(m, "候选缺少就绪确认或监听地址，请重启")
+	if old != nil && (!process.Discovery || process.Listen == "") {
+		return PluginStatus{}, proc.HandshakeError(manifest, "候选缺少就绪确认或监听地址，请重启")
 	}
+	target := &Plugin{Dir: process.Dir, Manifest: manifest}
 	if !s.booting {
-		if err := s.validate(&Plugin{p.dir, m}, old); err != nil {
+		if err := s.validate(target, old); err != nil {
 			return PluginStatus{}, err
 		}
 	}
-	if _, err := s.bindingsFor(&Plugin{p.dir, m}); err != nil {
+	if _, err := s.bindingsFor(target); err != nil {
 		return PluginStatus{}, err
 	}
-	if err := s.registry.replace(old, p); err != nil {
+	var oldEndpoint any
+	var oldProvides map[string]string
+	if old != nil {
+		oldEndpoint, oldProvides = old, old.Manifest.Provides
+	}
+	if err := s.registry.Replace(oldEndpoint, oldProvides, process, manifest.Provides); err != nil {
 		return PluginStatus{}, err
 	}
-	p.state = StateActive
-	s.byName[m.Name] = p
-	delete(s.history, m.Name)
-	return statusOf(p), nil
+	process.State = StateActive
+	s.byName[manifest.Name] = process
+	delete(s.history, manifest.Name)
+	return statusOf(process), nil
 }
-func (s *Supervisor) bindingsFor(p *Plugin) (map[string]Binding, error) {
-	out := map[string]Binding{}
-	for i, deps := range []map[string]string{p.Manifest.Requires, p.Manifest.OptionalRequires} {
-		for k, c := range deps {
-			if i == 1 && !s.registry.Has(k) {
+
+func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
+	out := make(map[string]Binding)
+	for i, deps := range []map[string]string{plugin.Manifest.Requires, plugin.Manifest.OptionalRequires} {
+		for capability, constraint := range deps {
+			if i == 1 && !s.registry.Has(capability) {
 				continue
 			}
-			b, err := s.bindingFor(p, k, c)
+			binding, err := s.bindingFor(plugin, capability, constraint)
 			if err != nil {
 				return nil, err
 			}
-			out[k] = b
+			out[capability] = binding
 		}
 	}
 	return out, nil
 }
-func (s *Supervisor) bindingFor(p *Plugin, k, c string) (Binding, error) {
-	raw, err := s.registry.Consume(k, c)
+
+func (s *Supervisor) bindingFor(plugin *Plugin, capability, constraint string) (Binding, error) {
+	raw, err := s.registry.Consume(capability, constraint)
 	if err != nil {
 		return Binding{}, err
 	}
 	if provider, ok := raw.(Endpoint); ok {
-		if a, t, valid := provider.Binding(); valid && a != "" {
-			return Binding{a, t}, nil
+		if address, token, valid := provider.Binding(); valid && address != "" {
+			return Binding{Address: address, Token: token}, nil
 		}
 	}
-	return Binding{}, &DependencyError{p.Manifest.Name, k, "提供者没有报告监听地址"}
+	return Binding{}, &DependencyError{Plugin: plugin.Manifest.Name, Capability: capability, Reason: "提供者没有报告监听地址"}
 }
+
 func (s *Supervisor) Shutdown() {
 	s.mu.Lock()
 	if s.ctx.Err() != nil {
@@ -232,19 +215,19 @@ func (s *Supervisor) Shutdown() {
 	s.cancel()
 	defer close(s.closed)
 	deadline := time.Now().Add(4 * time.Second)
-	groups := [][]*runningProcess{}
+	var groups [][]*runningProcess
 	for len(s.byName) > 0 {
 		var group []*runningProcess
-		for name, p := range s.byName {
-			if p.state == StateFailed || len(s.dependentsLocked(name)) == 0 {
-				group = append(group, p)
+		for name, process := range s.byName {
+			if process.State == StateFailed || len(s.dependentsLocked(name)) == 0 {
+				group = append(group, process)
 			}
 		}
 		if len(group) == 0 {
 			panic("依赖图出现循环")
 		}
-		for _, p := range group {
-			s.detach(p)
+		for _, process := range group {
+			s.detach(process)
 		}
 		groups = append(groups, group)
 	}
@@ -257,77 +240,75 @@ func (s *Supervisor) Shutdown() {
 		fmt.Fprintln(s.logWriter(), "插件操作未完成。下一步：检查启动日志")
 	}
 	s.mu.Lock()
-	host := s.host
-	if s.revoke != nil {
-		s.revoke()
-	}
+	host, revoke := s.host, s.revoke
 	s.mu.Unlock()
+	if revoke != nil {
+		revoke()
+	}
 	if host != nil {
 		host.Close()
 	}
-	for i, group := range groups {
-		end := time.Now().Add(time.Until(deadline) / time.Duration(len(groups)-i))
+	for index, group := range groups {
+		end := time.Now().Add(time.Until(deadline) / time.Duration(len(groups)-index))
 		var wg sync.WaitGroup
-		for _, p := range group {
-			wg.Go(func() { p.stop(end) })
+		for _, process := range group {
+			wg.Go(func() { process.Stop(end) })
 		}
 		wg.Wait()
 	}
 }
+
 func (s *Supervisor) logWriter() io.Writer {
 	if s.log != nil {
 		return s.log
 	}
 	return io.Discard
 }
+
 func (s *Supervisor) WaitConsole() {
 	s.mu.Lock()
-	p := s.byName[s.console]
+	process := s.byName[s.console]
 	s.mu.Unlock()
-	if p != nil {
-		<-p.exited
+	if process != nil {
+		<-process.Exited
 	}
 }
 
-type PluginStatus struct {
-	Name     string            `json:"name"`
-	Version  string            `json:"version"`
-	State    PluginState       `json:"state"`
-	Provides map[string]string `json:"provides,omitempty"`
-	Requires map[string]string `json:"requires,omitempty"`
-	Reason   string            `json:"reason,omitempty"`
+func statusOf(process *runningProcess) PluginStatus {
+	manifest := process.Manifest
+	return wire.PluginStatus{
+		Name: manifest.Name, Version: manifest.Version, State: process.State,
+		Provides: manifest.Provides, Requires: manifest.Requires, Reason: process.Reason,
+	}
 }
 
-func statusOf(p *runningProcess) PluginStatus {
-	m := p.manifest
-	return PluginStatus{m.Name, m.Version, p.state, m.Provides, m.Requires, p.reason}
-}
 func (s *Supervisor) Status() []PluginStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []PluginStatus{}
-	for _, p := range s.byName {
-		out = append(out, statusOf(p))
+	out := make([]PluginStatus, 0, len(s.byName))
+	for _, process := range s.byName {
+		out = append(out, statusOf(process))
 	}
-	for _, v := range s.history {
-		if v.State == StateFailed {
-			out = append(out, v)
+	for _, entry := range s.history {
+		if entry.State == StateFailed {
+			out = append(out, entry)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
+
 func (s *Supervisor) StateOf(name string) PluginState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p := s.byName[name]; p != nil {
-		return p.state
+	if process := s.byName[name]; process != nil {
+		return process.State
 	}
 	if s.busy[name] {
 		return StatePending
 	}
-	if v, ok := s.history[name]; ok {
-		return v.State
+	if entry, ok := s.history[name]; ok {
+		return entry.State
 	}
 	return StateUnknown
 }

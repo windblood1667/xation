@@ -3,51 +3,19 @@ package kernel
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
+
+	"xation/kernel/internal/proc"
+	"xation/kernel/internal/wire"
 )
 
-func runtimeDir() (string, error) {
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
-		dir = filepath.Join(homeDir(), "run")
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	return dir, nil
-}
-
-func listenLocal(prefix string) (net.Listener, string, error) {
-	if runtime.GOOS == "windows" {
-		// Windows 上 Go 标准库不支持命名管道，控制通道临时走本机回环。
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return nil, "", fmt.Errorf("无法打开本机端点：%v。下一步：检查回环是否被禁用", err)
-		}
-		return listener, "tcp:" + listener.Addr().String(), nil
-	}
-
-	dir, err := runtimeDir()
-	if err != nil {
-		return nil, "", err
-	}
-
-	socket := filepath.Join(dir, fmt.Sprintf("%s-%d-%s.sock", prefix, os.Getpid(), newToken()[:12]))
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		return nil, "", fmt.Errorf("无法监听 %s：%v。下一步：检查该目录是否可写", socket, err)
-	}
-
-	return listener, socket, nil
-}
+var spawnProcess = proc.Spawn
 
 // 每次启动独享一个短期监听器，不存在跨代的握手队列。
 func (s *Supervisor) launch(ctx context.Context, plugin *Plugin, old *runningProcess) (*runningProcess, error) {
-	listener, endpoint, err := listenLocal("control")
+	listener, endpoint, err := wire.ListenLocal("control")
 	if err != nil {
 		return nil, err
 	}
@@ -58,96 +26,70 @@ func (s *Supervisor) launch(ctx context.Context, plugin *Plugin, old *runningPro
 	ctx, cancel := context.WithTimeout(ctx, s.handshakeTimeout)
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { listener.Close() })()
-	m := plugin.Manifest
-	cmd, err := spawnProcess(plugin, s.launcher, endpoint, m.Name == s.console, s.log)
+	manifest := plugin.Manifest
+	cmd, err := spawnProcess(plugin, s.launcher, endpoint, manifest.Name == s.console, s.log)
 	if err != nil {
 		return nil, err
 	}
-	p := &runningProcess{manifest: m, dir: plugin.Dir, cmd: cmd, token: newToken(), exited: make(chan struct{}), state: StatePending, log: s.logWriter()}
+	token := newToken()
 	if old != nil {
-		p.token = old.token
+		token = old.Token
 	}
-	go func() {
-		err := cmd.Wait()
-		cancel()
-		s.mu.Lock()
-		p.state = StateFailed
-		if s.byName[m.Name] == p {
-			s.registry.replace(p, nil)
-			p.reason = fmt.Sprintf("插件 %s 退出：%v。下一步：检查日志后手动重载", m.Name, err)
-			if p.conn != nil {
-				p.conn.Close()
-			}
-		}
-		close(p.exited)
-		s.mu.Unlock()
-	}()
+	process := &runningProcess{
+		Manifest: manifest, Dir: plugin.Dir, Cmd: cmd, Token: token,
+		Exited: make(chan struct{}), State: StatePending, Log: s.logWriter(),
+	}
+	go s.watchExit(process, cancel)
 	conn, err := listener.Accept()
 	if err == nil {
-		p.conn = conn
+		process.Conn = conn
 		deadline, _ := ctx.Deadline()
 		conn.SetDeadline(deadline)
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
-		err = s.handshake(p, plugin)
+		err = proc.Handshake(process, func() (map[string]Binding, error) { return s.bindingsFor(plugin) })
 		if stop() && err == nil {
 			conn.SetDeadline(time.Time{})
-			return p, nil
+			return process, nil
 		}
 	}
 	expired := ctx.Err() == context.DeadlineExceeded || os.IsTimeout(err)
-	p.stop(time.Now())
+	process.Stop(time.Now())
 	if expired {
-		return nil, handshakeError(m, "握手超时")
+		return nil, proc.HandshakeError(manifest, "握手超时")
 	}
-	return nil, handshakeError(m, fmt.Sprint(err))
+	return nil, proc.HandshakeError(manifest, fmt.Sprint(err))
 }
-func (s *Supervisor) handshake(p *runningProcess, plugin *Plugin) error {
-	hello, err := ReadMessage(p.conn)
-	if err != nil {
-		return err
-	}
-	if err = verifyHello(p.manifest, hello); err != nil {
-		return err
-	}
-	p.listen = hello.Listen
-	bindings, err := s.bindingsFor(plugin)
-	if err != nil {
-		return err
-	}
-	if err = WriteMessage(p.conn, Message{Type: "welcome", Protocol: ProtocolVersion, Token: p.token, Bindings: bindings, Method: "resolve"}); err != nil {
-		return err
-	}
-	if hello.Method == "resolve" {
-		ready, err := ReadMessage(p.conn)
-		if err != nil || ready.Type != "ready" {
-			return handshakeError(p.manifest, "启动未确认")
+
+func (s *Supervisor) watchExit(process *runningProcess, cancel context.CancelFunc) {
+	err := process.Cmd.Wait()
+	cancel()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	manifest := process.Manifest
+	process.State = StateFailed
+	if s.byName[manifest.Name] == process {
+		_ = s.registry.Replace(process, manifest.Provides, nil, nil)
+		process.Reason = fmt.Sprintf("插件 %s 退出：%v。下一步：检查日志后手动重载", manifest.Name, err)
+		if process.Conn != nil {
+			_ = process.Conn.Close()
 		}
-		p.discovery = true
 	}
-	return nil
+	close(process.Exited)
 }
-func (s *Supervisor) resolve(p *runningProcess) {
-	for {
-		req, err := ReadMessage(p.conn)
-		if err != nil || req.Type != "resolve" {
-			return
-		}
+
+func (s *Supervisor) resolve(process *runningProcess) {
+	process.ServeResolve(func(name string) (Binding, bool) {
 		s.mu.Lock()
-		m := p.manifest
-		c, ok := m.Requires[req.Name]
+		defer s.mu.Unlock()
+		manifest := process.Manifest
+		constraint, ok := manifest.Requires[name]
 		if !ok {
-			c, ok = m.OptionalRequires[req.Name]
+			constraint, ok = manifest.OptionalRequires[name]
 		}
-		reply := Message{Type: "resolved", ID: req.ID}
-		if ok && s.byName[m.Name] == p && p.state == StateActive {
-			b, err := s.bindingFor(&Plugin{p.dir, m}, req.Name, c)
-			if err == nil {
-				reply.Bindings = map[string]Binding{req.Name: b}
-			}
+		if !ok || s.byName[manifest.Name] != process || process.State != StateActive {
+			return Binding{}, false
 		}
-		s.mu.Unlock()
-		if p.send(reply, time.Now().Add(time.Second)) != nil {
-			return
-		}
-	}
+		binding, err := s.bindingFor(&Plugin{Dir: process.Dir, Manifest: manifest}, name, constraint)
+		return binding, err == nil
+	})
 }
