@@ -54,7 +54,7 @@ if [ "$STATUS" -ne 0 ]; then
 fi
 
 printf '%s' "$OUTPUT" | grep -q 'kernel/'
-printf '%s' "$OUTPUT" | grep -q 'plugagent'
+printf '%s' "$OUTPUT" | grep -q 'xation'
 printf '%s' "$OUTPUT" | grep -q 'model-openai'
 printf '%s' "$OUTPUT" | grep -q 'tool-cmd'
 printf '%s' "$OUTPUT" | grep -q 'tool-web'

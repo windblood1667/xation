@@ -1,4 +1,4 @@
-# plugagent — 「一切皆插件 + 内核只管生命周期」Agent 实施计划
+# xation — 「一切皆插件 + 内核只管生命周期」Agent 实施计划
 
 > 目标目录：`F:/!Projects/Agent`（当前为空，全新项目）
 > 运行时：TypeScript + Node 20+，pnpm workspaces 单仓

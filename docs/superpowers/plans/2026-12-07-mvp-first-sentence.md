@@ -1,4 +1,4 @@
-# plugagent MVP 实施计划：让模型说出第一句话
+# xation MVP 实施计划：让模型说出第一句话
 
 > 状态：已归档历史计划（2026-12-07）。其中的 `packages/` 目录结构、阶段数等已被后续实现取代；当前以 `README.md`、`AGENTS.md`、`CLAUDE.md` 为准。
 
@@ -10,7 +10,7 @@
 
 **Tech Stack:** Node 24 LTS、TypeScript（严格模式，直接运行 `.ts`）、pnpm workspace、Node 内置测试器、`semver`（内核唯一运行时依赖）。
 
-**Spec:** `docs/superpowers/specs/2026-12-07-plugagent-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-07-xation-design.md`
 
 ## Global Constraints
 

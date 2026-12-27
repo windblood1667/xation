@@ -1,10 +1,8 @@
-# pluga
+# xation
 
 一个"一切皆插件"的 Agent Harness。
 
 内核是一个原生程序（Go），只做五件事：**装载、依赖排序、拉起与握手、监督、登记**。模型、终端、对话循环、工具、会话、权限——全部是插件，各自跑在独立进程里，互相只认能力名，宿主不在数据路径上。
-
-> 名字还没最终定（Xation / pluga），代码里的包名暂时保持 `plugagent`。
 
 ## 现状
 
@@ -298,7 +296,7 @@ examples/           插件模板
 ## 规则
 
 - `AGENTS.md` —— 协作与架构铁律，违反即不合入
-- `docs/superpowers/specs/2026-12-07-plugagent-design.md` —— 设计文档
+- `docs/superpowers/specs/2026-12-07-xation-design.md` —— 设计文档
 
 ## 信任模型
 

@@ -1,4 +1,4 @@
-# AGENTS.md — plugagent 贡献与协作准则
+# AGENTS.md — xation 贡献与协作准则
 
 对所有人类协作者与 AI Agent 生效。违反"铁律"的改动一律不合并。
 不确定时：停下来提问，而不是加一个口子。
