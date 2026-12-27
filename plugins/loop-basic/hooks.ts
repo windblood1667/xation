@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { xationHome } from '../../sdk/src/index.ts'
 
@@ -102,6 +103,43 @@ export function loadHooks(targets: string[] = files()): LoadedHooks {
   }
 
   return { config, warnings }
+}
+
+export interface HookEntry extends HookRule {
+  readonly id: string
+  readonly event: string
+}
+
+export function hookId(event: string, rule: HookRule): string {
+  return createHash('sha256')
+    .update(`${event}\u0000${rule.matcher ?? ''}\u0000${rule.command}`)
+    .digest('hex')
+    .slice(0, 12)
+}
+
+export function hookEntries(loaded: LoadedHooks): HookEntry[] {
+  const entries: HookEntry[] = []
+  for (const [event, rules] of Object.entries(loaded.config)) {
+    for (const rule of rules) {
+      entries.push({
+        id: hookId(event, rule),
+        event,
+        command: rule.command,
+        ...(rule.matcher === undefined ? {} : { matcher: rule.matcher }),
+      })
+    }
+  }
+  return entries
+}
+
+export function filterHooks(loaded: LoadedHooks, disabled: ReadonlySet<string>): LoadedHooks {
+  if (disabled.size === 0) return loaded
+  const config: Record<string, HookRule[]> = {}
+  for (const [event, rules] of Object.entries(loaded.config)) {
+    const kept = rules.filter((rule) => !disabled.has(hookId(event, rule)))
+    if (kept.length > 0) config[event] = kept
+  }
+  return { config, warnings: loaded.warnings }
 }
 
 function matches(rule: HookRule, tool: string | undefined): boolean {

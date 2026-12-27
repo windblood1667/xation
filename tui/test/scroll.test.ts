@@ -65,9 +65,15 @@ test('滚动不重复读取历史正文；流式追加复用旧消息，换宽�
   } finally { renderer.close() }
 })
 
-test('管道与普通终端不输出同步刷新控制符', () => {
+test('经典视图走原生行流：不进备用屏幕、不接管鼠标，也不做全屏定址', () => {
   const { writes, renderer } = screen()
   renderer.render(applyEvent(initialState(), { type: 'user', text: 'normal' }))
+  const frame = writes.join('')
   renderer.close()
-  assert.doesNotMatch(writes.join(''), /\?2026/)
+  assert.ok(!frame.includes('\x1b[?1049h'))
+  assert.ok(!frame.includes('\x1b[?1003h'))
+  assert.ok(!frame.includes('\x1b[?1006h'))
+  assert.ok(!frame.includes('\x1b[2J'))
+  assert.ok(frame.includes('normal'))
+  assert.ok(frame.includes('\r\n'))
 })

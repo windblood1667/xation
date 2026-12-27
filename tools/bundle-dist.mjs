@@ -9,24 +9,10 @@ if (!home || !root) {
 }
 
 const plugins = path.join(home, 'plugins')
-const sources = [
-  ['diagnostics', path.join(root, 'plugins', 'diagnostics')],
-  ['events', path.join(root, 'plugins', 'events')],
-  ['intro', path.join(root, 'plugins', 'intro')],
-  ['settings-file', path.join(root, 'plugins', 'settings-file')],
-  ['job-runner', path.join(root, 'plugins', 'job-runner')],
-  ['tool-fs', path.join(root, 'plugins', 'tool-fs')],
-  ['tool-mcp', path.join(root, 'plugins', 'tool-mcp')],
-  ['tool-web', path.join(root, 'plugins', 'tool-web')],
-  ['tool-cmd', path.join(root, 'plugins-official', 'tool-cmd')],
-  ['tool-hub', path.join(root, 'plugins', 'tool-hub')],
-  ['session-jsonl', path.join(root, 'plugins', 'session-jsonl')],
-  ['session-router', path.join(root, 'plugins', 'session-router')],
-  ['channel-terminal', path.join(root, 'plugins', 'channel-terminal')],
-  ['loop-basic', path.join(root, 'plugins', 'loop-basic')],
-  ['policy-basic', path.join(root, 'plugins', 'policy-basic')],
-  ['model-openai', path.join(root, 'plugins-official', 'model-openai')],
-]
+const defaultPlugins = JSON.parse(
+  fs.readFileSync(path.join(root, 'tools', 'default-plugins.json'), 'utf8'),
+)
+const sources = defaultPlugins.map((name) => [name, path.join(root, 'plugins', name)])
 
 fs.mkdirSync(plugins, { recursive: true })
 
@@ -50,6 +36,9 @@ for (const [name, source] of sources) {
 
   if (name === 'loop-basic') {
     fs.copyFileSync(path.join(source, 'system.default.md'), path.join(target, 'system.default.md'))
+  }
+  if (name === 'channel-terminal') {
+    fs.cpSync(path.join(source, 'themes'), path.join(target, 'themes'), { recursive: true })
   }
 }
 

@@ -22,6 +22,8 @@ export type {
   ScrollbarHit,
   ScrollbarTarget,
   Terminal,
+  UiComponentHit,
+  UiComponentView,
 } from './render.ts'
 export { createRenderer } from './render.ts'
 export type { RendererOptions, Theme } from './theme.ts'
@@ -49,6 +51,9 @@ export { applyKey, createEditor } from './editor.ts'
 export type { InlineInput, InlineResult } from './inline.ts'
 export { createInlineInput, inlineInputKey, renderInlineInput } from './inline.ts'
 export { configPath, readMode, writeMode } from './config.ts'
+export type { LayoutCondition, LayoutContainer, LayoutDirection, LayoutLine, LayoutNode, LayoutSize, LayoutSlot, LayoutSplit, LayoutTheme } from './layout.ts'
+export { parseLayoutTheme } from './layout.ts'
+export { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 export type { SelectInput, SelectOption, SelectRow, SelectView } from './select.ts'
 export { clampSelect, moveSelect, selectRows, selectWindow } from './select.ts'
 export type { CommandInfo } from './commands.ts'

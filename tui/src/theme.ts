@@ -28,6 +28,7 @@ export interface Theme {
 }
 
 import type { TuiLanguage } from './copy.ts'
+import type { LayoutTheme } from './layout.ts'
 
 export type CalendarLevel = 0 | 1 | 2 | 3 | 4
 
@@ -267,6 +268,7 @@ export interface RendererOptions {
   readonly color?: boolean
   readonly colors?: ThemeColors
   readonly layout?: Partial<LayoutOptions>
+  readonly themeLayout?: LayoutTheme
 }
 
 export interface LayoutOptions {

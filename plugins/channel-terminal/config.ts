@@ -1,16 +1,16 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { xationHome } from '../../sdk/src/index.ts'
-import type { ThemeColors, TuiLanguage } from '../../tui/src/index.ts'
+import { parseLayoutTheme, type LayoutTheme, type ThemeColors, type TuiLanguage } from '../../tui/src/index.ts'
 import { terminalCopy } from './copy.ts'
 import type { TerminalCopy } from './copy.ts'
 import { canonicalBindingKey } from './keybindings.ts'
 import { UserFacingError } from './message.ts'
 
-export type TuiTheme = 'margin-dark' | 'margin-light'
+export type TuiTheme = string
 export type TuiSpacing = 'compact' | 'comfortable'
 export type TuiBanner = 'on' | 'off'
 export type TuiNotify = 'on' | 'off'
@@ -40,9 +40,22 @@ export interface LoadedTuiConfig {
   readonly warning: string | null
 }
 
+function bundledValue(key: string): string | null {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(new URL('./tui.json', import.meta.url), 'utf8'))
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const value = (raw as Record<string, unknown>)[key]
+    return typeof value === 'string' ? value : null
+  } catch {
+    // A missing bundled template is a packaging error; callers fall back to
+    // the explicit defaults below.
+    return null
+  }
+}
+
 export const DEFAULT_TUI_CONFIG: TuiConfig = {
   language: 'en',
-  theme: 'margin-dark',
+  theme: bundledValue('theme') ?? '',
   spacing: 'comfortable',
   banner: 'on',
   prompt: '> ',
@@ -59,7 +72,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   bindings: {},
 }
 
-const THEMES: readonly TuiTheme[] = ['margin-dark', 'margin-light']
+const THEME_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const SPACINGS: readonly TuiSpacing[] = ['compact', 'comfortable']
 const BANNERS: readonly TuiBanner[] = ['on', 'off']
 const NOTIFY: readonly TuiNotify[] = ['on', 'off']
@@ -67,6 +80,21 @@ const SCROLLBARS: readonly TuiScrollbar[] = ['always', 'hidden', 'overflow', 'sc
 
 export function tuiConfigPath(): string {
   return path.join(xationHome(), 'tui.json')
+}
+
+function pickTheme(
+  raw: Record<string, unknown>,
+  fallback: TuiTheme,
+  warnings: string[],
+  copy: TerminalCopy,
+): TuiTheme {
+  const value = raw['theme']
+  if (value === undefined) return fallback
+  if (typeof value === 'string' && THEME_NAME.test(value)) return value
+  warnings.push(
+    copy.config.invalidChoice('theme', 'theme name', fallback),
+  )
+  return fallback
 }
 
 function pickEnum<Value extends string>(
@@ -180,7 +208,7 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
 
   const config: TuiConfig = {
     language: pickEnum(source, 'language', ['en', 'zh-CN'] as const, 'en', warnings, copy),
-    theme: pickEnum(source, 'theme', THEMES, DEFAULT_TUI_CONFIG.theme, warnings, copy),
+    theme: pickTheme(source, DEFAULT_TUI_CONFIG.theme, warnings, copy),
     spacing: pickEnum(source, 'spacing', SPACINGS, DEFAULT_TUI_CONFIG.spacing, warnings, copy),
     banner: pickEnum(source, 'banner', BANNERS, DEFAULT_TUI_CONFIG.banner, warnings, copy),
     prompt: pickText(source, 'prompt', DEFAULT_TUI_CONFIG.prompt, warnings, copy),
@@ -288,6 +316,8 @@ export function fillTemplate(template: string, values: Record<string, string>): 
 }
 
 const COLOR_KEYS: readonly (keyof ThemeColors)[] = [
+  'paper',
+  'ink',
   'accent',
   'dim',
   'bold',
@@ -316,6 +346,7 @@ const COLOR_KEYS: readonly (keyof ThemeColors)[] = [
 ]
 
 const BACKGROUND_KEYS: ReadonlySet<keyof ThemeColors> = new Set([
+  'paper',
   'surface',
   'surfaceStrong',
   'cell1',
@@ -339,27 +370,41 @@ export function loadThemeFile(
   file: string,
   language: TuiLanguage = 'en',
 ): {
+  layout: LayoutTheme | null
   colors: Partial<ThemeColors> | null
+  palette: string | null
   warning: string | null
 } {
-  if (file.length === 0) return { colors: null, warning: null }
+  if (file.length === 0) return { colors: null, layout: null, palette: null, warning: null }
   const copy = terminalCopy(language)
   if (!existsSync(file)) {
-    return { colors: null, warning: copy.config.themeMissing(file) }
+    return { colors: null, layout: null, palette: null, warning: copy.config.themeMissing(file) }
   }
 
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { colors: null, warning: copy.config.themeObject(file) }
+      return { colors: null, layout: null, palette: null, warning: copy.config.themeObject(file) }
     }
 
     const record = parsed as Record<string, unknown>
     const colors: Partial<Record<keyof ThemeColors, string>> = {}
     const warnings: string[] = []
 
+    const hasLayout = 'root' in record || 'version' in record
+    const layout = hasLayout ? parseLayoutTheme(record, language) : null
+    const paletteName = typeof record['palette'] === 'string' && THEME_NAME.test(record['palette'])
+      ? record['palette']
+      : null
+    const explicitColors = record['colors']
+    const palette = hasLayout ? explicitColors : (explicitColors ?? record)
+    if (palette !== undefined && (palette === null || typeof palette !== 'object' || Array.isArray(palette))) {
+      return { colors: null, layout, palette: paletteName, warning: copy.config.themeObject(file) }
+    }
     for (const key of COLOR_KEYS) {
-      const raw = record[key]
+      const raw: unknown = palette !== undefined && Object.hasOwn(palette, key)
+        ? Reflect.get(palette, key)
+        : undefined
       if (raw === undefined) continue
       const background = BACKGROUND_KEYS.has(key)
       const code = typeof raw === 'string' ? colorCode(raw, background) : null
@@ -375,17 +420,82 @@ export function loadThemeFile(
     }
 
     return {
-      colors: colors as Partial<ThemeColors>,
+      colors,
+      layout,
+      palette: paletteName,
       warning: warnings.length > 0 ? warnings.join(copy.common.clause) : null,
     }
   } catch (error) {
     return {
       colors: null,
+      layout: null,
+      palette: null,
       warning: copy.config.themeReadFailed(
         error instanceof Error ? error.message : String(error),
       ),
     }
   }
+}
+
+function bundledThemePath(name: string): string {
+  return fileURLToPath(new URL(`./themes/${name}.json`, import.meta.url))
+}
+
+export function resolveThemePath(theme: string, themeFile: string): string | null {
+  if (themeFile.length > 0) return themeFile
+  if (!THEME_NAME.test(theme)) return null
+  const custom = path.join(xationHome(), 'themes', `${theme}.json`)
+  if (existsSync(custom)) return custom
+  const bundled = bundledThemePath(theme)
+  return existsSync(bundled) ? bundled : null
+}
+
+export function loadResolvedTheme(
+  theme: string,
+  themeFile: string,
+  language: TuiLanguage = 'en',
+): {
+  layout: LayoutTheme | null
+  colors: Partial<ThemeColors> | null
+  palette: string | null
+  warning: string | null
+} {
+  const file = resolveThemePath(theme, themeFile)
+  if (file === null) {
+    return {
+      layout: null,
+      colors: null,
+      palette: null,
+      warning: terminalCopy(language).config.themeMissing(
+        path.join(xationHome(), 'themes', `${theme}.json`),
+      ),
+    }
+  }
+  const loaded = loadThemeFile(file, language)
+  if (loaded.palette === null || Object.keys(loaded.colors ?? {}).length > 0) return loaded
+  const paletteFile = resolveThemePath(loaded.palette, '')
+  if (paletteFile === null || paletteFile === file) return loaded
+  const palette = loadThemeFile(paletteFile, language)
+  return {
+    ...loaded,
+    colors: palette.colors,
+    warning: loaded.warning ?? palette.warning,
+  }
+}
+
+export function listThemeNames(): string[] {
+  const names = new Set<string>()
+  const add = (directory: string): void => {
+    if (!existsSync(directory)) return
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      const name = entry.name.slice(0, -'.json'.length)
+      if (THEME_NAME.test(name)) names.add(name)
+    }
+  }
+  add(path.join(xationHome(), 'themes'))
+  add(fileURLToPath(new URL('./themes', import.meta.url)))
+  return [...names].sort()
 }
 
 export function saveTuiConfig(

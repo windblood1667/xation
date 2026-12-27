@@ -27,12 +27,13 @@ export interface ChatMessage {
   readonly toolName?: string
 }
 
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type EffortLevel = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export interface ModelRequest {
   readonly messages: readonly ChatMessage[]
   readonly tools?: readonly ToolDescriptor[]
   readonly effort?: EffortLevel
+  readonly model?: string
 }
 
 export type ModelChunk =

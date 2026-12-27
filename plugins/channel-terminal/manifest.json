@@ -15,13 +15,14 @@
     "themeFile": "自定义主题 JSON 路径",
     "bindings": "按键到动作或命令的映射（cancel、interrupt 或 /command）"
   },
-  "optionalRequires": { "usage-calendar": "^1.0.0" },
+  "optionalRequires": { "usage-calendar": "^1.0.0", "ui": "^1.0.0", "subagent": "^1.0.0" },
   "requires": {
     "chat-loop": "^1.0.0",
     "chat-model": "^1.0.0",
     "jobs": "^1.0.0",
     "tool": "^1.0.0",
     "policy": "^1.0.0",
+    "mode": "^1.0.0",
     "host": "^1.0.0",
     "setup": "^1.0.0",
     "settings": "^1.0.0",

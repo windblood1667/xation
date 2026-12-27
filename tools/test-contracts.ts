@@ -19,10 +19,7 @@ function testFiles(root: string, area: string, suffix: string): string[] {
 }
 
 const root = process.cwd()
-const conformanceTests = [
-  ...testFiles(root, 'plugins', 'conformance.test.ts'),
-  ...testFiles(root, 'plugins-official', 'conformance.test.ts'),
-]
+const conformanceTests = testFiles(root, 'plugins', 'conformance.test.ts')
 
 if (conformanceTests.length === 0) {
   console.log('✓ 没有需要跨实现验证的配套契约一致性测试')

@@ -32,7 +32,7 @@
 1. 内核源码不得出现领域词：`llm|prompt|session|openai|anthropic|chat|completion`，注释与字符串也算。`message`（分帧术语）与 `token`（一次性凭据）不在禁令内，由纯度测试单独说明。
 2. 内核不得 import 任何契约文件或插件包。
 3. 内核是 Go 程序，依赖只允许标准库和一个语义化版本库。新增依赖必须在本文件登记并说明理由。
-4. 内核行数没有硬目标：软目标 600 行上下，当前 862 行；超出部分必须能逐条对回"五件事"。1200 行是硬上限，由纯度测试守着；超过就必须拆分模块。计数口径：非空行、去掉注释、去掉测试。真正的约束是"只有五件事"和"零领域词"。
+4. 内核行数没有硬目标：软目标 600 行上下，当前 1174 行（已接近上限）；超出部分必须能逐条对回"五件事"。1200 行是硬上限，由纯度测试守着；超过就必须拆分模块。计数口径：非空行、去掉注释、去掉测试。真正的约束是"只有五件事"和"零领域词"。
 5. 业务类型只能从插件自带的配套契约或提供者的类型声明进入；内核源码里不出现具体领域类型。
 6. 插件是独立进程，代码零互相引用。共享能力只通过消息，走两条路：插件自带 API，或各相关插件各自携带同一份配套契约。
 7. **新增 provider / tool / transport / loop 时，内核 diff 必须为空。** 有 diff = 契约设计失败，先修契约，不许加判断绕过。
@@ -133,7 +133,7 @@ xation/
 1. 内核在可执行文件里，不是启动器。复制文件夹即安装，删除即卸载；用户数据在 `~/.xation`。
 2. 插件只有一种身份：`~/.xation/plugins` 里的文件。默认集只是首次初始化带上的内容；没有内置/官方/社区特权，内核和清单里没有这类标记。
 3. 默认集 = 最小可用组合，随包预放在发行模板 `.xation/plugins`，首次运行初始化到 `~/.xation/plugins`：
-   - 对话循环、默认模型、工具聚合 + 文件工具 + MCP、终端通道（交互与管道两种前端）、会话路由 + 默认线性存储、事件、策略、引导、诊断、后台任务
+   - 对话循环、默认模型（发行组合为 OpenAI 兼容实现）、工具聚合 + 文件/命令/联网/MCP 工具、终端通道（交互与管道两种前端）、会话路由 + 默认线性存储、事件、策略、设置、引导、诊断、后台任务、插件 UI 聚合
    - 会话存储后端按需选装：默认带 `session-jsonl`；`session-tree` 可选。两个都装时，首次启动和 `/clear` 新建会话都会询问存储，支持 `/storage` 查看和 `/convert` 转换。`session-router` 只做路由，不存会话。
    - 冷启动到出现输入提示 ≤ 3 秒。
    - 默认插件不自动更新；更新走通用市场，不给默认插件开后门。
@@ -145,9 +145,9 @@ xation/
 ## 7. selftest：唯一的质量门禁
 
 一条命令：`pnpm selftest`。全程**离线、无 API key、确定性、可重复**。
-24 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
+25 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
 
-> 24 个阶段已接线（15 条门禁 + `check:policy` + `check:dist` + session/session-storage/onboarding/events/tool/tool-mcp/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存）、`tool`（文件 + 只读命令）、`channel`（终端管道 + JSON-lines）四套一致性测试；`test:session-storage` 在真实线性 + 树形后端上跑会话创建、切换、列表和格式转换；`test:tool-mcp` 用真实 `tool-hub` + `tool-mcp` 和一个假 MCP 服务器跑通模型调用；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
+> 25 个阶段已接线（15 条门禁 + `check:policy` + `smoke:dist` + session/session-storage/onboarding/events/ui/tool/tool-mcp/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存 + 树形）、`tool`（文件 + 命令）、`channel`（终端管道 + JSON-lines）、`ui` 五套一致性测试；`test:plugins` 跑 TUI 与全部插件单测；`test:session-storage` 在真实线性 + 树形后端上跑会话创建、切换、列表和格式转换；`test:tool-mcp` 用真实 `tool-hub` + `tool-mcp` 和一个假 MCP 服务器跑通模型调用；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
 
 ### 7.1 阶段清单
 
@@ -158,15 +158,15 @@ xation/
 | 3 | `lint:generic` | 不许伪通用 | 每个契约 ≥2 个实现；无空成员；无未用泛型；无"通用入口 + 名字特判"；配置项取值 ≥2 被测试覆盖 |
 | 4 | `lint:errors` | 异常不被吞 | 无空 catch；每个 catch 有记录/转换/重抛；非测试代码禁裸 `throw new Error`；导出异步入口签名含 `AbortSignal`；超时参数必填 |
 | 5 | `lint:code` | 风格与边界 | 禁 `any`、禁 `export *` 跨包、禁深路径导入、禁 `console.*`（统一走 logger）、禁 `if (isTest)` |
-| 6 | `test:unit` | 实现自身正确 | Go：拓扑序、环检测、回滚、监督、握手、路由；TS：SSE 分帧、流式、取消、错误映射 |
+| 6 | `test:plugins`（单测） | 实现自身正确 | Go：拓扑序、环检测、回滚、监督、握手、路由；TS：SSE 分帧、流式、取消、错误映射、TUI 渲染与交互 |
 | 7 | `test:contracts` | 实现可互换 | 每个契约 × 每个实现跑同一套一致性用例：空输入、错误、取消、并发、畸形数据 |
 | 8 | `test:swap` | 真的能换装 | 同一场景分别用两个实现跑通；并与基线 tag 比对 `git diff -- kernel` 必须为空 |
 | 9 | `test:fault` | 故障下不失控 | 见 §7.3 注入清单 |
 | 10 | `test:integration` | 全链路成立 | 全插件集 + 假模型：多轮对话、工具调用、流式输出、中途取消、`--resume` 续接 |
 | 11 | `test:security` | 不做危险的事 | 路径越界、符号链接逃逸、密钥泄漏、终端控制字符注入 |
 | 12 | `smoke:plugins` | 真进程可用 | spawn 真实内核与三个插件进程，管道喂输入，断言流式输出、退出码、无残留进程 |
-| 13 | `check:dist` | 发行版仍是最小产品 | §7.5 |
-| 14 | `check:docs` | 文档不腐化 | 模板生成插件→加载→调用全通；README 命令块可执行 |
+| 13 | `smoke:dist` / `check:dist` | 发行版仍是最小产品 | §7.5 |
+| 14 | `check:docs` | 文档不腐化 | 模板插件 `examples/hello` 复制→加载→整机启动全通 |
 | 15 | `meta:guards` | 守卫自身没失效 | §7.6 |
 
 > 阶段数会变，**覆盖顺序与"每条规约都有对应检查"不会变**。删阶段等同于降标准，必须在本文件留记录与理由。
@@ -203,13 +203,11 @@ xation/
 - API key 不得出现在 session 文件、trace、错误信息、`--verbose` 输出中。
 - 用户输入写入终端时转义控制字符，防 ANSI 注入。
 
-### 7.5 `check:dist` 清单（对应 §6）
+### 7.5 `check:dist` / `smoke:dist` 清单（对应 §6）
 
-- `npm pack --dry-run` 内容白名单：不含源码、测试、tsconfig、开发脚本。
-- 基础插件数不高于已登记清单；依赖数不高于基线，新增需登记。
-- 干净临时目录安装 tarball → `--version` 与一次离线对话成功（用本地 tarball，不联网）。
-- 冷启动到出现输入提示：5 次取 p95 ≤ 3 秒。
-- 发布物体积与基线的差值打印出来，只允许解释过的增长。
+- `check:dist`：发行目录布局完整（内核可执行文件 + runtime + version + plugins）、插件数量达到底线、不含源码 / 测试 / tsconfig / 开发脚本、macOS 签名有效（有签名时）。
+- `smoke:dist`：重新构建发行目录，在隔离数据根下用本地假模型完成一次离线对话，覆盖文件读取、命令工具与插件列表，且确认发行组合使用 OpenAI 兼容模型而不是回声模型。
+- 发布前人工核对：基础插件数不高于已登记清单；依赖数不高于基线，新增需登记；冷启动到出现输入提示 5 次取 p95 ≤ 3 秒；发布物体积与基线的差值打印出来，只允许解释过的增长。
 
 ### 7.6 `meta:guards`（守卫的自测）
 
@@ -257,7 +255,7 @@ xation/
 | §2 DIP | `test:kernel`（依赖白名单） |
 | §4 全部 | `lint:errors` + `test:fault` |
 | §5 | `typecheck` + `lint:code` |
-| §6 | `check:dist` + `check:docs` |
+| §6 | `smoke:dist` + `check:dist` + `check:docs` + 人工核对发布清单 |
 | §4.8 错误信息三问 | `test:fault` 断言错误文本结构 |
 | §0.1 沟通方式 | 人工评审（不适用机器检查） |
 

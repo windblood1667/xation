@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "name": "claude-code",
+  "style": {
+    "composer": "divider",
+    "prompt": "❯ ",
+    "ruleChar": "─",
+    "banner": "mascot",
+    "bannerTitle": "Claude Code",
+    "timelineStyle": "stream",
+    "userPrefix": "❯ ",
+    "assistantPrefix": "● ",
+    "workedPrefix": "✻ ",
+    "spinnerFrames": ["·", "✢", "✳", "✶", "✻", "✽"],
+    "modeHint": true
+  },
+  "colors": {
+    "paper": "48;2;26;27;26",
+    "ink": "38;2;232;232;230",
+    "accent": "38;2;217;126;120",
+    "dim": "2",
+    "bold": "1",
+    "cyan": "38;2;108;196;214",
+    "green": "38;2;126;198;144",
+    "yellow": "38;2;230;190;118",
+    "blue": "38;2;114;168;224",
+    "magenta": "38;2;198;136;196",
+    "red": "38;2;228;116;116",
+    "gray": "38;2;138;141;138",
+    "orange": "38;2;229;144;82",
+    "greencyan": "38;2;126;198;164",
+    "purple": "38;2;192;142;212",
+    "sky": "38;2;156;198;238",
+    "highlight": "38;2;235;162;152",
+    "splash": "38;2;245;214;206",
+    "muted": "38;2;154;157;154",
+    "faint": "38;2;110;113;110",
+    "reversed": "7",
+    "surface": "48;2;36;38;36",
+    "surfaceStrong": "48;2;50;52;50",
+    "cell1": "48;2;40;32;32",
+    "cell2": "48;2;64;44;44",
+    "cell3": "48;2;92;58;56",
+    "cell4": "48;2;128;76;72"
+  },
+  "root": {
+    "type": "column",
+    "children": [
+      { "type": "component", "component": "transcript", "grow": 1, "direction": "forward" },
+      { "type": "component", "component": "message-gap", "height": "auto" },
+      { "type": "component", "component": "panel", "height": "auto" },
+      { "type": "component", "component": "back-to-bottom", "height": "auto" },
+      { "type": "component", "component": "suggestions", "height": "auto" },
+      { "type": "component", "component": "ask", "height": "auto" },
+      { "type": "component", "component": "composer", "height": "auto" },
+      { "type": "component", "component": "statusline", "height": 1 }
+    ]
+  }
+}

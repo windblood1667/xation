@@ -21,7 +21,7 @@ Windows 用 `npm`（pnpm 在该文件系统建符号链接会失败）；macOS/L
 npm install          # Windows
 pnpm install         # macOS / Linux
 
-npm run selftest     # 24 阶段体检：离线、无 API key、确定性
+npm run selftest     # 25 阶段体检：离线、无 API key、确定性
 npm run demo         # 离线演示：回声模型 + 管道模式，不联网
 npm run typecheck    # tsc -p tsconfig.json --noEmit
 ```
@@ -74,9 +74,9 @@ sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
 ### 三层 + 组合根
 
 - **内核**（`kernel/`，Go）：只做装载、依赖排序、拉起插件、握手、监督回滚、登记。`kernel/*.go` 被纯度测试约束：零领域词（`llm|prompt|session|openai|anthropic|chat|completion`）、只依赖标准库 + semver、正文 1200 行硬上限。
-- **契约**（各插件自己的 `contracts/`）：`chat-model`、`session`、`tool`、`channel`，每个使用它的插件都携带一份配套副本；同名副本内容必须一致。业务词汇只允许住在这里。
-- **插件**（`plugins/` 默认集，`plugins-official/` 可选实现）：各自独立进程，自带配套契约，只通过能力名和消息互相调用，代码零互相引用。
-- **组合根**：`kernel/cmd/xation/main.go` 决定 runtime、console 通道、插件目录与数据根；发行时 `tools/bundle-dist.mjs` 枚举默认插件集。除此之外不应出现具体插件名。
+- **契约**（各插件自己的 `contracts/`）：`chat-model`、`session`、`tool`、`channel`、`ui`，每个使用它的插件都携带一份配套副本；同名副本内容必须一致。业务词汇只允许住在这里。
+- **插件**（`plugins/`）：所有第一方插件源码都放在这里，各自独立进程，自带配套契约，只通过能力名和消息互相调用，代码零互相引用；默认发行组合由 `tools/default-plugins.json` 选出，其余实现按需安装。
+- **组合根**：`kernel/cmd/xation/main.go` 决定 runtime、console 通道、插件目录与数据根；发行时 `tools/bundle-dist.mjs` 按 `tools/default-plugins.json` 枚举默认插件集。除此之外不应出现具体插件名。
 
 ### 进程与协议
 
@@ -98,11 +98,12 @@ sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
 ### 代码落点
 
 - 对话、工具调用、压缩、hooks、技能：`plugins/loop-basic/`
-- 终端 UI、命令、面板、配置：`plugins/channel-terminal/`，共享渲染/编辑器原语在 `tui/src/`
-- 文件、命令、MCP 工具：`plugins/tool-fs`、`plugins-official/tool-cmd`、`plugins/tool-mcp`，由 `plugins/tool-hub` 聚合
+- 终端 UI、命令、面板、配置：`plugins/channel-terminal/`，共享渲染/编辑器原语在 `tui/src/`；主题与插件组件见 `docs/terminal-themes.md`
+- 插件 UI 贡献与主题聚合：`plugins/ui-hub/`（配套 `ui` 契约）；用量日历：`plugins/usage-calendar/`；后台任务：`plugins/job-runner/`
+- 文件、命令、联网、MCP 工具：`plugins/tool-fs`、`plugins/tool-cmd`、`plugins/tool-web`、`plugins/tool-mcp`，由 `plugins/tool-hub` 聚合
 - 策略与审批：`plugins/policy-basic/`
-- 会话路由与存储：`plugins/session-router/` + `plugins/session-jsonl/`、`plugins-official/session-tree/`、`plugins-official/session-memory/`
-- 真模型：`plugins-official/model-openai/`、`plugins-official/model-anthropic/`
+- 会话路由与存储：`plugins/session-router/` + `plugins/session-jsonl/`、`plugins/session-tree/`、`plugins/session-memory/`
+- 真模型：`plugins/model-openai/`、`plugins/model-anthropic/`；离线演示：`plugins/model-echo/`
 - 协议与插件 SDK：`sdk/src/`
 - 质量门禁：`tools/`
 

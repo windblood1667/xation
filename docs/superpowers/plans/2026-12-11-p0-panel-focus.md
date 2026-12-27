@@ -1,5 +1,7 @@
 # P0 面板焦点、滚动与文案统一 Implementation Plan
 
+> 状态：历史计划（P0 已完成并合入；下方复选框保留原计划格式，未逐项回填）。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让 `/config`、`/status`、`/plugins`、`/mcp`、`/context` 共用一套“标签 / 内容”焦点模型，列表跟随光标滚动，弹窗固定为“消息 → 面板 → 输入框”，并把界面提示压到一行。

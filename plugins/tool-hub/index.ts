@@ -37,6 +37,7 @@ const runtime = await serve({
     'tool-mcp': '^1.0.0',
     'tool-cmd': '^1.1.0',
     'tool-web': '^1.0.0',
+    'tool-agent': '^1.0.0',
   },
   methods: {
     list: async () => (await currentHub()).list(),
@@ -63,7 +64,7 @@ const runtime = await serve({
 let current: { key: string; hub: Hub } | undefined
 async function currentHub(): Promise<Hub> {
   const names: string[] = []
-  for (const capability of ['tool-fs', 'tool-mcp', 'tool-cmd', 'tool-web']) {
+  for (const capability of ['tool-fs', 'tool-mcp', 'tool-cmd', 'tool-web', 'tool-agent']) {
     if (await runtime.available(capability)) names.push(capability)
   }
   const key = names.join(',')

@@ -600,6 +600,60 @@ test('fullscreen: Working 行有流光高亮', () => {
   assert.ok(output.includes('\x1b[38;2;255;193;107m'))
 })
 
+test('fullscreen: 模型尚未回答时 Working 显示在新开的 Agent 栏下', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'busy', busy: true })
+  renderer.render(state)
+
+  const rows = renderedRows(terminal)
+  const user = rows.findIndex((row) => row.includes('> hello'))
+  const opener = rows.findIndex(
+    (row) => row.trimStart().startsWith('Agent') && row.includes('◆'),
+  )
+  const working = rows.findIndex((row) => row.includes('Working'))
+  assert.ok(user >= 0 && opener > user && working > opener)
+  assert.ok(rows.slice(user + 1, opener).every((row) => row === ''))
+  assert.equal(rows[working - 1], '         │')
+  assert.ok(rows[working]?.startsWith('         └ - Working'))
+
+  const answeredTerminal = fakeTerminal(80, 18)
+  const answeredRenderer = createRenderer(answeredTerminal, {
+    color: false,
+    layout: { language: 'en' },
+  })
+  let answered = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
+  answered = applyEvent(answered, { type: 'assistant.delta', id: 'a', text: 'Hi' })
+  answered = applyEvent(answered, { type: 'busy', busy: true })
+  answeredRenderer.render(answered)
+  const openers = renderedRows(answeredTerminal).filter(
+    (row) => row.trimStart().startsWith('Agent') && row.includes('◆'),
+  )
+  assert.equal(openers.length, 1)
+  renderer.close()
+  answeredRenderer.close()
+})
+
+test('classic: 模型尚未回答时 Working 显示在新开的 Agent 栏下', () => {
+  const terminal = fakeTerminal(80, 18)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  let state = applyEvent(initialState(), { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'busy', busy: true })
+  renderer.render(state)
+
+  const rows = stripControl(terminal.output()).split(/\r?\n/).map((row) => row.trimEnd())
+  const user = rows.findIndex((row) => row.includes('> hello'))
+  const opener = rows.findIndex(
+    (row) => row.trimStart().startsWith('Agent') && row.includes('◆'),
+  )
+  const working = rows.findIndex((row) => row.includes('Working'))
+  assert.ok(user >= 0 && opener > user && working > opener)
+  assert.equal(rows[working - 1], '         │')
+  assert.ok(rows[working]?.startsWith('         └ - Working'))
+  renderer.close()
+})
+
 test('statusline: effort 是独立热区', () => {
   const terminal = resizableTerminal(120, 18)
   const renderer = createRenderer(terminal, { color: true })

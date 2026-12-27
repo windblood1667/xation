@@ -1,0 +1,7 @@
+{
+  "name": "mode-file",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "mode": "1.0.0" },
+  "requires": { "policy": "^1.0.0" }
+}

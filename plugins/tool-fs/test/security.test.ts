@@ -75,3 +75,23 @@ test('写入越界也被拒绝', () => {
     /越界/,
   )
 })
+
+test('悬空符号链接写入工作目录外被拒绝', (t) => {
+  const root = workspace()
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-sec-dangling-'))
+  const target = path.join(outside, 'created-outside.txt')
+
+  try {
+    fs.symlinkSync(target, path.join(root, 'dangling.txt'))
+  } catch {
+    t.skip('当前文件系统不支持符号链接，跳过这一项')
+    return
+  }
+
+  const tools = createTools(root)
+  assert.throws(
+    () => tools.call({ name: 'write', args: { path: 'dangling.txt', content: 'escape' } }),
+    /符号链接|越界/,
+  )
+  assert.equal(fs.existsSync(target), false)
+})

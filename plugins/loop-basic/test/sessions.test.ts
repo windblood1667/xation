@@ -65,6 +65,24 @@ test('sessions: 按最后活动时间倒序列出并带预览', async () => {
   assert.equal(list[0]?.messages, 2)
 })
 
+test('两轮对话含多次工具调用，列表和恢复后只计两轮', async () => {
+  const records = ['system', 'user', 'assistant', 'tool', 'tool', 'assistant', 'user', 'assistant']
+    .map((role, at) => ({ role, at, content: '' }))
+  const client = sessionClient()
+  const loop = createTurn(stub(), stub(), stub(), {
+    ...client,
+    async call(method, payload) {
+      if (method === 'list') return [{ id: 'a' }]
+      if (method === 'load') return { id: 'a', records }
+      return client.call(method, payload)
+    },
+  }, stub())
+  assert.equal((await loop.sessions())[0]?.turns, 2)
+  await loop.resume({ sessionId: 'a' })
+  assert.equal((await loop.info()).turns, 2)
+  assert.equal((await loop.sessionStatus()).turns, 2)
+})
+
 test('resume: 按 id 或 latest 恢复记录并更新会话信息', async () => {
   const loop = createTurn(stub(), stub(), stub(), sessionClient(), stub())
 
@@ -74,6 +92,7 @@ test('resume: 按 id 或 latest 恢复记录并更新会话信息', async () => 
   assert.deepEqual(await loop.info(), {
     id: 's1',
     resumed: true,
+    turns: 1,
     messages: 2,
     tokens: 13,
   })
@@ -84,6 +103,7 @@ test('resume: 按 id 或 latest 恢复记录并更新会话信息', async () => 
   assert.deepEqual(await loop.info(), {
     id: 's2',
     resumed: true,
+    turns: 1,
     messages: 2,
     tokens: 13,
   })

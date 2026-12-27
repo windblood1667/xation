@@ -87,3 +87,28 @@ test('单独按下 Esc 仍会立即作为取消键收尾', () => {
 test('Ctrl 组合键解析为可绑定按键', () => {
   assert.deepEqual(parseKeys('\x14'), [{ type: 'ctrl', key: 't' }])
 })
+
+test('括号粘贴中的多行文本保持为单次文本输入，不触发发送', () => {
+  assert.deepEqual(parseKeys('\x1b[200~第一行\r\n第二行\n第三行\x1b[201~'), [
+    { type: 'text', text: '第一行\n第二行\n第三行' },
+  ])
+})
+
+test('跨分片的括号粘贴会完整缓冲后再输出文本', () => {
+  const first = parseKeyChunk('\x1b[200~hello\nwor')
+  assert.deepEqual(first.keys, [])
+  assert.equal(first.pending, '\x1b[200~hello\nwor')
+
+  const second = parseKeyChunk(`${first.pending}ld\x1b[201~`)
+  assert.deepEqual(second, {
+    keys: [{ type: 'text', text: 'hello\nworld' }],
+    pending: '',
+  })
+})
+
+test('括号粘贴会过滤意外控制字符并忽略空粘贴', () => {
+  assert.deepEqual(parseKeys('\x1b[200~\x1b[201~'), [])
+  assert.deepEqual(parseKeys('\x1b[200~a\x03b\tc\x1b[201~'), [
+    { type: 'text', text: 'ab\tc' },
+  ])
+})

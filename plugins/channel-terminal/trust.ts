@@ -34,8 +34,12 @@ function read(file: string): TrustFile {
   return { version: 1, directories: {} }
 }
 
+function isTrustedRecord(value: unknown): boolean {
+  return value === true || (typeof value === 'object' && value !== null)
+}
+
 export function isTrusted(directory: string, file: string = trustPath()): boolean {
-  return read(file).directories[key(directory)] !== undefined
+  return isTrustedRecord(read(file).directories[key(directory)])
 }
 
 export function trustDirectory(directory: string, file: string = trustPath()): void {

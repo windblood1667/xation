@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -8,12 +8,15 @@ import { pathToFileURL } from 'node:url'
 import {
   DEFAULT_TUI_CONFIG,
   fillTemplate,
+  listThemeNames,
+  loadResolvedTheme,
   loadThemeFile,
   loadTuiConfig,
   parseTuiConfig,
   saveTuiConfig,
   tuiConfigPath,
 } from '../config.ts'
+import { DEFAULT_THEME_LAYOUT } from '../../../tui/src/index.ts'
 
 test('config.theme.margin-dark: keeps the dark editorial palette', () => {
   const { config } = parseTuiConfig({ theme: 'margin-dark' })
@@ -83,6 +86,16 @@ test('config.scrollbar.overflow: 内容超出时显示', () => {
 test('config.scrollbar.scrolling: 滚动中显示', () => {
   const { config } = parseTuiConfig({ scrollbar: 'scrolling' })
   assert.equal(config.scrollbar, 'scrolling')
+})
+
+test('config.scrollbar.always: 始终显示', () => {
+  const { config } = parseTuiConfig({ scrollbar: 'always' })
+  assert.equal(config.scrollbar, 'always')
+})
+
+test('config.scrollbar.hidden: 始终隐藏', () => {
+  const { config } = parseTuiConfig({ scrollbar: 'hidden' })
+  assert.equal(config.scrollbar, 'hidden')
 })
 
 test('config.prompt.custom: accepts a custom prompt', () => {
@@ -206,6 +219,79 @@ test('config.themeFile.empty: 默认使用内置主题', () => {
   assert.equal(loadThemeFile(config.themeFile).colors, null)
 })
 
+test('config.themeFile.layout: 主题文件同时提供布局和颜色', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-layout-theme-'))
+  const file = join(dir, 'custom.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      name: 'custom',
+      colors: { accent: '#112233' },
+      root: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'composer', height: 'auto' },
+          { type: 'component', component: 'transcript', grow: 1 },
+        ],
+      },
+    }),
+  )
+  try {
+    const loaded = loadResolvedTheme('custom', file)
+    assert.equal(loaded.warning, null)
+    assert.equal(loaded.layout?.name, 'custom')
+    assert.equal(loaded.colors?.accent, '38;2;17;34;51')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('config.theme.name: 按主题名加载用户主题，不写死主题列表', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-theme-home-'))
+  const previous = process.env['XATION_HOME']
+  process.env['XATION_HOME'] = dir
+  const themes = join(dir, 'themes')
+  mkdirSync(themes, { recursive: true })
+  writeFileSync(
+    join(themes, 'my-theme.json'),
+    JSON.stringify({
+      version: 1,
+      name: 'my-theme',
+      root: { type: 'component', component: 'transcript', grow: 1 },
+    }),
+  )
+  try {
+    const loaded = loadResolvedTheme('my-theme', '')
+    assert.equal(loaded.layout?.name, 'my-theme')
+    assert.ok(listThemeNames().includes('my-theme'))
+    assert.ok(listThemeNames().includes('margin-dark'))
+  } finally {
+    if (previous === undefined) delete process.env['XATION_HOME']
+    else process.env['XATION_HOME'] = previous
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('config.theme.palette: 主题可以从另一份主题数据取配色', () => {
+  const loaded = loadResolvedTheme('top-input', '')
+  assert.equal(loaded.layout?.name, 'top-input')
+  assert.equal(loaded.colors?.accent, '38;2;165;168;255')
+})
+
+test('config.theme.bundled: 自带的每份主题都能解析布局', () => {
+  for (const name of listThemeNames()) {
+    const loaded = loadResolvedTheme(name, '')
+    assert.ok(loaded.layout !== null, `${name}: ${loaded.warning ?? ''}`)
+    assert.equal(loaded.warning, null, `${name}: ${loaded.warning ?? ''}`)
+  }
+})
+
+test('config.theme.default: 默认主题数据与渲染器兼容布局一致', () => {
+  const loaded = loadResolvedTheme('margin-dark', '')
+  assert.deepEqual(loaded.layout?.root, DEFAULT_THEME_LAYOUT.root)
+})
+
 test('config.bindings.custom: 读取按键映射', () => {
   const { config } = parseTuiConfig({ bindings: { 'ctrl-t': '/settings' } })
   assert.deepEqual(config.bindings, { 'ctrl-t': '/settings' })
@@ -317,8 +403,8 @@ test('config.language.en: English and dark by default', () => {
   assert.equal(config.language, 'en')
   assert.equal(config.theme, 'margin-dark')
 })
-test('config.language.zh-CN: legacy palette is rejected', () => {
-  const { config, warning } = parseTuiConfig({ language: 'zh-CN', theme: 'mono' })
+test('config.language.zh-CN: invalid theme is rejected', () => {
+  const { config, warning } = parseTuiConfig({ language: 'zh-CN', theme: 'Bad Theme' })
   assert.equal(config.language, 'zh-CN')
   assert.equal(config.theme, 'margin-dark')
   assert.ok(warning?.includes('theme'))
@@ -326,7 +412,7 @@ test('config.language.zh-CN: legacy palette is rejected', () => {
 })
 
 test('config.language.en: warnings use the selected language', () => {
-  const { config, warning } = parseTuiConfig({ language: 'en', theme: 'mono' })
+  const { config, warning } = parseTuiConfig({ language: 'en', theme: 'Bad Theme' })
   assert.equal(config.language, 'en')
   assert.ok(warning?.includes('must be one of'))
   assert.doesNotMatch(warning ?? '', /\p{Script=Han}/u)

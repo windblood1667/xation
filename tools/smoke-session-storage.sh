@@ -14,10 +14,10 @@ cp -R "$ROOT/sdk" "$TMP/sdk"
 cp -R "$ROOT/tui" "$TMP/tui"
 
 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$BIN" ./cmd/xation
-for d in "$ROOT"/plugins/*; do
-  ln -s "$d" "$ASSEMBLY/$(basename "$d")"
+. "$ROOT/tools/plugin-sets.sh"
+for plugin in $OFFLINE_PLUGINS session-tree; do
+  ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
-ln -s "$ROOT/plugins-official/session-tree" "$ASSEMBLY/session-tree"
 
 OUT=$(printf '/storage\n/clear tree\n你好\n/storage\n/sessions\n/convert jsonl\n/storage\n/sessions\n' |
   XATION_HOME="$TMP/home" XATION_SESSION_DIR="$TMP/sessions" XATION_SESSION_TREE_DIR="$TMP/tree" \

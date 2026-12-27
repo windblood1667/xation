@@ -29,7 +29,7 @@ assemble() {
   target=$1
   shift
   mkdir -p "$target"
-  for plugin in policy-basic session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic job-runner channel-terminal; do
+  for plugin in policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic job-runner channel-terminal; do
     ln -s "$ROOT/plugins/$plugin" "$target/$plugin"
   done
 }
@@ -38,10 +38,10 @@ assemble "$WORK/a"
 ln -s "$ROOT/plugins/model-echo" "$WORK/a/model-echo"
 
 assemble "$WORK/b"
-ln -s "$ROOT/plugins-official/model-openai" "$WORK/b/model-openai"
+ln -s "$ROOT/plugins/model-openai" "$WORK/b/model-openai"
 
 assemble "$WORK/c"
-ln -s "$ROOT/plugins-official/model-anthropic" "$WORK/c/model-anthropic"
+ln -s "$ROOT/plugins/model-anthropic" "$WORK/c/model-anthropic"
 
 OUT_A=$(printf '你好\n' | XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$WORK/a" 2>&1)
 printf '%s' "$OUT_A" | grep -q '你说的是：你好。'

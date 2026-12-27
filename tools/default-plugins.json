@@ -1,0 +1,21 @@
+[
+  "diagnostics",
+  "events",
+  "ui-hub",
+  "intro",
+  "settings-file",
+  "job-runner",
+  "tool-fs",
+  "tool-mcp",
+  "tool-web",
+  "tool-cmd",
+  "tool-agent",
+  "tool-hub",
+  "session-jsonl",
+  "session-router",
+  "channel-terminal",
+  "loop-basic",
+  "policy-basic",
+  "mode-file",
+  "model-openai"
+]

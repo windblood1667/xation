@@ -14,10 +14,11 @@ if "$ROOT/tools/go.sh" -C "$TMP/kernel" test -run TestKernelHasNoDomainWords ./.
 fi
 printf '注入领域词：被抓住\n'
 
-# 2. 重复提供能力，能力图检查必须失败
-mkdir -p "$TMP/bad-generic/plugins/a" "$TMP/bad-generic/plugins/b"
+# 2. 默认发行集里重复提供能力，能力图检查必须失败
+mkdir -p "$TMP/bad-generic/plugins/a" "$TMP/bad-generic/plugins/b" "$TMP/bad-generic/tools"
 printf '{"name":"a","version":"1.0.0","main":"x.ts","provides":{"cap":"1.0.0"}}' > "$TMP/bad-generic/plugins/a/manifest.json"
 printf '{"name":"b","version":"1.0.0","main":"x.ts","provides":{"cap":"1.0.0"}}' > "$TMP/bad-generic/plugins/b/manifest.json"
+printf '["a","b"]\n' > "$TMP/bad-generic/tools/default-plugins.json"
 if node "$ROOT/tools/lint-generic.ts" "$TMP/bad-generic" >/dev/null 2>&1; then
   printf '守卫失效：重复提供能力没有被抓住\n' >&2
   exit 1

@@ -9,6 +9,7 @@ import { insideWorkspace } from './paths.ts'
 import { globFiles, grepFiles } from './search.ts'
 
 const MAX_READ_BYTES = 200_000
+const MAX_SNAPSHOT_BYTES = 2_000_000
 const CHECKPOINT_KEEP = 20
 
 import type { ToolCall, ToolDescriptor, Tools } from './contracts/tool/types.ts'
@@ -81,7 +82,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
     if (!checkpointEnabled || !fs.existsSync(target)) return
 
     const stats = fs.statSync(target)
-    if (!stats.isFile()) return
+    if (!stats.isFile() || stats.size > MAX_SNAPSHOT_BYTES) return
 
     const content = fs.readFileSync(target, 'utf8')
     const folder = checkpointFolder(target)
@@ -321,8 +322,13 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           if (!fs.existsSync(parent)) {
             throw new Error(`目录不存在：${parent}。下一步：先创建目录，或换一个已存在的路径`)
           }
-          if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== content) {
+          if (!fs.existsSync(target)) {
             snapshot(target)
+          } else {
+            const stats = fs.statSync(target)
+            if (stats.size > MAX_SNAPSHOT_BYTES || fs.readFileSync(target, 'utf8') !== content) {
+              snapshot(target)
+            }
           }
           fs.writeFileSync(target, content, 'utf8')
           return `已写入 ${path.relative(workspace, target)}（${content.length} 字符）`

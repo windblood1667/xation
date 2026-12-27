@@ -19,10 +19,10 @@ cp -R "$ROOT/tui" "$WORK/tui"
 
 ASSEMBLY="$WORK/assembly"
 mkdir -p "$ASSEMBLY"
-for plugin in model-echo policy-basic session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic; do
+for plugin in model-echo policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
-ln -s "$ROOT/plugins-official/channel-headless" "$ASSEMBLY/channel-headless"
+ln -s "$ROOT/plugins/channel-headless" "$ASSEMBLY/channel-headless"
 
 OUTPUT=$(printf '{"type":"text","text":"你好"}\n' | XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-headless "$ASSEMBLY" 2>&1)
 printf '%s\n' "$OUTPUT"

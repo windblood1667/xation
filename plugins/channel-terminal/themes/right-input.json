@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "right-input",
+  "palette": "margin-dark",
+  "root": {
+    "type": "split",
+    "when": { "minWidth": 90 },
+    "wide": {
+      "type": "row",
+      "children": [
+        {
+          "type": "column",
+          "grow": 1,
+          "children": [
+            { "type": "component", "component": "transcript", "grow": 1, "direction": "forward" },
+            { "type": "component", "component": "statusline", "height": 1 }
+          ]
+        },
+        {
+          "type": "column",
+          "width": 38,
+          "children": [
+            { "type": "component", "component": "session", "height": 1 },
+            { "type": "line", "template": "{fill}", "style": "accent", "height": 1 },
+            { "type": "component", "component": "composer", "height": "auto" },
+            { "type": "component", "component": "suggestions", "height": "auto" },
+            { "type": "component", "component": "panel", "grow": 1 }
+          ]
+        }
+      ]
+    },
+    "narrow": {
+      "type": "column",
+      "children": [
+        { "type": "component", "component": "composer", "height": "auto" },
+        { "type": "component", "component": "transcript", "grow": 1, "direction": "forward" },
+        { "type": "component", "component": "statusline", "height": 1 }
+      ]
+    }
+  }
+}

@@ -110,6 +110,7 @@ import type { AutocompactSettings, ContextReport } from './context-report.ts'
 import { createUsagePanel } from './usage-panel.ts'
 import { paintContextInfoLine, paintInfoLine } from './info-line.ts'
 import { createWorkspaceSwitch } from './workspace.ts'
+import type { ModeListResult, ModeProfile, ModeSetResult, ModeSummary } from './contracts/mode/types.ts'
 import { messageOf, UserFacingError } from './message.ts'
 import { approvalPrompt } from './approval.ts'
 import type { ApprovalRequest } from './approval.ts'
@@ -518,14 +519,18 @@ interface AgentStreamEvent {
 let loop: Client
 let tools: Client
 let policy: Client
+let modeClient: Client
 let host: Client
 let setup: Client
 let diagnostics: Client
 let settings: Client
 let model: Client
 let jobs: Client
+let subagent: Client | undefined
 let mode = 'unknown'
 let modes: string[] = []
+let modeSummaries: ModeSummary[] = []
+let previousModeBeforeWorkflow = ''
 let effort: EffortLevel | null = null
 let effortLevels: EffortLevel[] = [...DEFAULT_EFFORT_LEVELS]
 let lastAnswer = ''
@@ -551,13 +556,14 @@ const runtime = await serve({
   name: 'channel-terminal',
   version: '0.0.1',
   provides: { channel: '1.0.0' },
-  optionalRequires: { 'usage-calendar': '^1.0.0' },
+  optionalRequires: { 'usage-calendar': '^1.0.0', subagent: '^1.0.0' },
   requires: {
     'chat-loop': '^1.0.0',
     'chat-model': '^1.0.0',
     jobs: '^1.0.0',
     tool: '^1.0.0',
     policy: '^1.0.0',
+    mode: '^1.0.0',
     host: '^1.0.0',
     setup: '^1.0.0',
     settings: '^1.0.0',
@@ -569,21 +575,36 @@ const runtime = await serve({
 loop = runtime.client('chat-loop')
 tools = runtime.client('tool')
 policy = runtime.client('policy')
+modeClient = runtime.client('mode')
 host = runtime.client('host')
 setup = runtime.client('setup')
 settings = runtime.client('settings')
 diagnostics = runtime.client('diagnostics')
 model = runtime.client('chat-model')
 jobs = runtime.client('jobs')
+subagent = runtime.has('subagent') ? runtime.client('subagent') : undefined
 
-const switchWorkspace = createWorkspaceSwitch(loop, tools, policy, jobs)
+const switchWorkspace = createWorkspaceSwitch(loop, tools, policy, jobs, modeClient)
 const generateRecapText = createRecapRequest(settings, loop)
 
-mode = String(await policy.call('getMode', {}))
-planModeActive = Boolean(await policy.call('isPlanMode', {}))
+function applyModeList(result: ModeListResult | null): void {
+  if (result === null || !Array.isArray(result.modes)) return
+  modeSummaries = [...result.modes]
+  const names = modeSummaries.map((entry) => entry.name)
+  if (names.length > 0) modes = names
+}
+
 try {
-  const listed = (await policy.call('modes', {})) as string[]
-  modes = Array.isArray(listed) && listed.length > 0 ? listed : [mode]
+  const active = (await modeClient.call('current', {})) as ModeProfile
+  mode = active.name
+  planModeActive = active.isPlan
+} catch {
+  mode = String(await policy.call('getMode', {}))
+  planModeActive = Boolean(await policy.call('isPlanMode', {}))
+}
+try {
+  const listed = (await modeClient.call('list', {})) as ModeListResult
+  applyModeList(listed)
 } catch {
   modes = [mode]
 }
@@ -918,10 +939,46 @@ async function executeCommand(
       ].join('\n')
 
     case '/mode': {
-      if (rest.length === 0) return copy.command.currentMode(mode)
+      if (rest.length === 0) {
+        const summary = modeSummaries.find((entry) => entry.name === mode)
+        if (summary === undefined) return copy.command.currentMode(mode)
+        return [
+          `${summary.name} (${summary.label})`,
+          summary.description,
+          `tools: ${summary.tools} · policy: ${summary.policy} · memory: ${summary.memory ? 'on' : 'off'}`,
+        ].filter((line) => line.length > 0).join('\n')
+      }
+      if (rest === 'list') {
+        try {
+          const listed = (await modeClient.call('list', {})) as ModeListResult
+          applyModeList(listed)
+          const lines = listed.modes.map((entry) => {
+            const mark = entry.name === listed.current ? '* ' : '  '
+            return `${mark}${entry.name} [${entry.source}] tools=${entry.tools} policy=${entry.policy} — ${entry.description}`
+          })
+          return [...lines, ...listed.warnings.map((warning) => `! ${warning}`)].join('\n')
+        } catch (error) {
+          return messageOf(error)
+        }
+      }
+      if (rest === 'reload') {
+        try {
+          const reloaded = (await modeClient.call('reload', {})) as ModeListResult
+          applyModeList(reloaded)
+          mode = reloaded.current
+          return [
+            `已重新加载 ${reloaded.modes.length} 个模式（当前：${reloaded.current}）`,
+            ...reloaded.warnings.map((warning) => `! ${warning}`),
+          ].join('\n')
+        } catch (error) {
+          return messageOf(error)
+        }
+      }
       try {
-        mode = String(await policy.call('setMode', { mode: rest }))
-        return ''
+        const switched = (await modeClient.call('set', { name: rest })) as ModeSetResult
+        mode = switched.mode.name
+        planModeActive = switched.mode.isPlan
+        return switched.warnings.map((warning) => `! ${warning}`).join('\n')
       } catch (error) {
         return messageOf(error)
       }
@@ -1446,8 +1503,10 @@ async function executeCommand(
       const ac = agentCopy(copy.language)
       const action = rest.split(/\s+/)[0] ?? 'list'
       const remainder = rest.slice(action.length).trim()
+      const service = subagent
       if (action === 'list' || rest.length === 0) {
-        const agents = (await loop.call('agents', {})) as Array<{
+        if (service === undefined) return ac.none
+        const agents = (await service.call('agents', {})) as Array<{
           id?: unknown
           name?: unknown
           status?: unknown
@@ -1471,8 +1530,9 @@ async function executeCommand(
       }
       if (action === 'cancel') {
         if (remainder.length === 0) return ac.cancelUsage
+        if (service === undefined) return ac.cancelFailed('subagent plugin is not available')
         try {
-          const result = (await loop.call('cancelAgent', { id: remainder })) as {
+          const result = (await service.call('cancelAgent', { id: remainder })) as {
             cancelled?: unknown
           }
           const count = Number(result?.cancelled ?? 0)
@@ -5143,8 +5203,9 @@ function runInteractive(): void {
 
   async function applyMode(next: string): Promise<void> {
     const wasWorkflow = planModeActive
-    mode = String(await policy.call('setMode', { mode: next }))
-    planModeActive = Boolean(await policy.call('isPlanMode', {}))
+    const switched = (await modeClient.call('set', { name: next })) as ModeSetResult
+    mode = switched.mode.name
+    planModeActive = switched.mode.isPlan
     if (planModeActive && !wasWorkflow) {
       workflow.begin()
     }
@@ -5412,11 +5473,18 @@ function runInteractive(): void {
   }
 
   async function enterWorkflowMode(): Promise<void> {
-    const info = (await policy.call('enterPlan', {})) as { mode?: unknown } | null
-    mode =
-      info !== null && typeof info.mode === 'string'
-        ? info.mode
-        : String(await policy.call('getMode', {}))
+    const workflowMode = modeSummaries.find((entry) => entry.isPlan)
+    if (workflowMode !== undefined) {
+      if (!planModeActive) previousModeBeforeWorkflow = mode
+      const switched = (await modeClient.call('set', { name: workflowMode.name })) as ModeSetResult
+      mode = switched.mode.name
+    } else {
+      const info = (await policy.call('enterPlan', {})) as { mode?: unknown } | null
+      mode =
+        info !== null && typeof info.mode === 'string'
+          ? info.mode
+          : String(await policy.call('getMode', {}))
+    }
     planModeActive = true
     workflow.begin()
     set({ type: 'status', status: { mode } })
@@ -5424,21 +5492,34 @@ function runInteractive(): void {
 
   async function beginWorkflowExecution(): Promise<void> {
     const info = (await policy.call('beginPlanExecution', {})) as { mode?: unknown } | null
-    mode =
+    const nextPolicy =
       info !== null && typeof info.mode === 'string'
         ? info.mode
         : String(await policy.call('getMode', {}))
+    const matched = modeSummaries.find((entry) => entry.policy === nextPolicy)
+    if (matched !== undefined) {
+      const switched = (await modeClient.call('set', { name: matched.name })) as ModeSetResult
+      mode = switched.mode.name
+    } else {
+      mode = nextPolicy
+    }
     planModeActive = false
     workflow.stop()
     set({ type: 'status', status: { mode } })
   }
 
   async function stopWorkflowMode(): Promise<void> {
-    const info = (await policy.call('leavePlan', {})) as { mode?: unknown } | null
-    mode =
-      info !== null && typeof info.mode === 'string'
-        ? info.mode
-        : String(await policy.call('getMode', {}))
+    if (previousModeBeforeWorkflow.length > 0 && modeSummaries.some((entry) => entry.name === previousModeBeforeWorkflow)) {
+      const switched = (await modeClient.call('set', { name: previousModeBeforeWorkflow })) as ModeSetResult
+      mode = switched.mode.name
+      previousModeBeforeWorkflow = ''
+    } else {
+      const info = (await policy.call('leavePlan', {})) as { mode?: unknown } | null
+      mode =
+        info !== null && typeof info.mode === 'string'
+          ? info.mode
+          : String(await policy.call('getMode', {}))
+    }
     planModeActive = false
     workflow.stop()
     set({ type: 'status', status: { mode } })

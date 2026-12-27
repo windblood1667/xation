@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const TARGETS = ['sdk', 'plugins', 'plugins-official', 'tui']
+const TARGETS = ['sdk', 'plugins', 'tui']
 
 function walk(directory: string): string[] {
   const files: string[] = []

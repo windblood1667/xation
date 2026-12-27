@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "name": "margin-dark",
+  "colors": {
+    "paper": "48;2;21;21;25",
+    "ink": "38;2;244;244;252",
+    "accent": "38;2;165;168;255",
+    "dim": "2",
+    "bold": "1",
+    "cyan": "38;2;165;168;255",
+    "green": "38;2;107;213;174",
+    "yellow": "38;2;237;202;123",
+    "blue": "38;2;165;168;255",
+    "magenta": "38;2;196;166;242",
+    "red": "38;2;255;144;150",
+    "gray": "38;2;159;173;193",
+    "orange": "38;2;240;170;106",
+    "greencyan": "38;2;107;213;174",
+    "purple": "38;2;196;166;242",
+    "sky": "38;2;185;190;255",
+    "highlight": "38;2;165;168;255",
+    "splash": "38;2;238;240;255",
+    "muted": "38;2;185;192;207",
+    "faint": "38;2;156;163;176",
+    "reversed": "7",
+    "surface": "48;2;29;29;40",
+    "surfaceStrong": "48;2;43;43;64",
+    "cell1": "48;2;29;29;40",
+    "cell2": "48;2;38;38;56",
+    "cell3": "48;2;49;49;76",
+    "cell4": "48;2;64;64;102"
+  },
+  "root": {
+    "type": "column",
+    "children": [
+      { "type": "line", "template": "", "height": 1 },
+      { "type": "component", "component": "transcript", "grow": 1, "direction": "forward" },
+      { "type": "component", "component": "message-gap", "height": "auto" },
+      { "type": "component", "component": "panel", "height": "auto" },
+      { "type": "component", "component": "back-to-bottom", "height": "auto" },
+      { "type": "component", "component": "suggestions", "height": "auto" },
+      { "type": "component", "component": "ask", "height": "auto" },
+      { "type": "component", "component": "composer", "height": "auto" },
+      { "type": "component", "component": "statusline", "height": 1 },
+      { "type": "component", "component": "shortcuts", "height": 1 }
+    ]
+  }
+}

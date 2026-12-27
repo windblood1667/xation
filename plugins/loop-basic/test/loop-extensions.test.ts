@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import type { Client } from '../../../sdk/src/index.ts'
 import type { ModelChunk, ModelRequest } from '../contracts/chat-model/types.ts'
+import type { ToolDescriptor } from '../contracts/tool/types.ts'
 import { createTurn } from '../loop.ts'
 
 function fakeModel(script: (request: ModelRequest) => ModelChunk[], seen: ModelRequest[] = []): Client {
@@ -64,10 +65,17 @@ function fakePolicy(): Client {
   }
 }
 
-function fakeTools(): Client {
+function fakeTools(
+  list: readonly ToolDescriptor[] = [],
+  calls: unknown[] = [],
+): Client {
   return {
-    async call(method: string) {
-      if (method === 'list') return []
+    async call(method: string, payload?: unknown) {
+      if (method === 'list') return list
+      if (method === 'call') {
+        calls.push(payload)
+        return '子答案'
+      }
       return ''
     },
     stream() {
@@ -83,16 +91,20 @@ async function collect(iterator: AsyncIterable<unknown>): Promise<unknown[]> {
   return events
 }
 
-function turnWith(model: Client) {
-  return createTurn(model, fakeTools(), fakePolicy(), fakeSession(), fakeEvents()).turn
+function turnWith(model: Client, tools: Client = fakeTools()) {
+  return createTurn(model, tools, fakePolicy(), fakeSession(), fakeEvents()).turn
 }
 
-test('子代理使用独立上下文，结果回到主循环', async () => {
+test('agent 工具经工具能力分派，结果回到主循环', async () => {
+  const agentTool: ToolDescriptor = {
+    name: 'agent',
+    kind: 'read',
+    description: '隔离子代理',
+    parameters: {},
+  }
   const seen: ModelRequest[] = []
+  const calls: unknown[] = []
   const model = fakeModel((request) => {
-    if ((request.tools?.length ?? 0) === 0) {
-      return [{ type: 'text', text: '子答案' }, { type: 'done', reason: 'stop' }]
-    }
     if (request.messages.some((message) => message.role === 'tool')) {
       return [{ type: 'text', text: '主循环收到子代理结果' }, { type: 'done', reason: 'stop' }]
     }
@@ -106,13 +118,14 @@ test('子代理使用独立上下文，结果回到主循环', async () => {
   }, seen)
 
   const events = await collect(
-    turnWith(model)({ text: '委托' }, { signal: new AbortController().signal }),
+    turnWith(model, fakeTools([agentTool], calls))(
+      { text: '委托' },
+      { signal: new AbortController().signal },
+    ),
   )
 
-  const subRequest = seen.find((request) => (request.tools?.length ?? 0) === 0)
-  assert.deepEqual(subRequest?.tools, [])
-  assert.equal(subRequest?.messages.at(-1)?.content, '查一件事')
-
+  assert.ok(seen[0]?.tools?.some((tool) => tool.name === 'agent'))
+  assert.deepEqual(calls, [{ name: 'agent', args: { task: '查一件事' } }])
   const tool = events.find((event) => (event as { type?: string }).type === 'tool') as {
     output?: string
   }
@@ -236,9 +249,15 @@ test('系统提示使用工作目录、模型名与可用工具', async () => {
   try {
     const seen: ModelRequest[] = []
     const model = fakeModel(() => [{ type: 'done', reason: 'stop' }], seen)
+    const agentTool: ToolDescriptor = {
+      name: 'agent',
+      kind: 'read',
+      description: '隔离子代理',
+      parameters: {},
+    }
 
     await collect(
-      turnWith(model)(
+      turnWith(model, fakeTools([agentTool]))(
         { text: '你好', language: 'zh-CN' },
         { signal: new AbortController().signal },
       ),
@@ -252,6 +271,65 @@ test('系统提示使用工作目录、模型名与可用工具', async () => {
     assert.match(system, /- agent：/)
   } finally {
     delete process.env['XATION_WORKSPACE']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('skills/hooks 状态：可查看、禁用后从模型工具中隐藏，再启用恢复', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-ext-state-'))
+  const skillDir = join(dir, 'skills')
+  mkdirSync(join(skillDir, 'review'), { recursive: true })
+  writeFileSync(
+    join(skillDir, 'review', 'SKILL.md'),
+    '---\nname: review\ndescription: 审查\n---\n\n审查步骤\n',
+  )
+  const stateFile = join(dir, 'state.json')
+  process.env['XATION_SKILL_DIRS'] = skillDir
+  process.env['XATION_EXTENSIONS_STATE'] = stateFile
+  try {
+    const loop = createTurn(fakeModel(() => []), fakeTools(), fakePolicy(), fakeSession(), fakeEvents())
+    assert.deepEqual(loop.skills().map((skill) => [skill.name, skill.enabled]), [['review', true]])
+    assert.equal(loop.setSkillEnabled({ name: 'review', enabled: false }).updated, true)
+    assert.equal(loop.skills()[0]?.enabled, false)
+
+    const seen: ModelRequest[] = []
+    const model = fakeModel(() => [{ type: 'done', reason: 'stop' }], seen)
+    const turn = createTurn(model, fakeTools(), fakePolicy(), fakeSession(), fakeEvents())
+    await collect(turn.turn({ text: '你好' }, { signal: new AbortController().signal }))
+    assert.ok(!(seen[0]?.tools ?? []).some((tool) => tool.name === 'skill'))
+
+    loop.setSkillEnabled({ name: 'review', enabled: true })
+    assert.equal(loop.skills()[0]?.enabled, true)
+  } finally {
+    delete process.env['XATION_SKILL_DIRS']
+    delete process.env['XATION_EXTENSIONS_STATE']
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('hooks 状态：可查看规则并禁用/启用，状态落盘', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-hooks-state-'))
+  const hooksFile = join(dir, 'hooks.json')
+  const stateFile = join(dir, 'state.json')
+  writeFileSync(
+    hooksFile,
+    JSON.stringify({ PreToolUse: [{ matcher: 'write', command: 'block' }] }),
+  )
+  process.env['XATION_HOOKS_FILE'] = hooksFile
+  process.env['XATION_EXTENSIONS_STATE'] = stateFile
+  try {
+    const loop = createTurn(fakeModel(() => []), fakeTools(), fakePolicy(), fakeSession(), fakeEvents())
+    const entries = loop.hooks().entries
+    assert.equal(entries.length, 1)
+    assert.equal(entries[0]?.enabled, true)
+    const id = entries[0]?.id ?? ''
+    assert.equal(loop.setHookEnabled({ id, enabled: false }).updated, true)
+    assert.equal(loop.hooks().entries[0]?.enabled, false)
+    assert.equal(loop.setHookEnabled({ id, enabled: true }).updated, true)
+    assert.equal(loop.hooks().entries[0]?.enabled, true)
+  } finally {
+    delete process.env['XATION_HOOKS_FILE']
+    delete process.env['XATION_EXTENSIONS_STATE']
     rmSync(dir, { recursive: true, force: true })
   }
 })

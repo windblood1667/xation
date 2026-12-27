@@ -8,6 +8,9 @@ const runtime = await serve({
   name: 'loop-basic',
   version: '0.0.1',
   provides: { 'chat-loop': '1.0.0' },
+  optionalRequires: {
+    mode: '^1.0.0',
+  },
   requires: {
     'chat-model': '^1.0.0',
     tool: '^1.0.0',
@@ -92,16 +95,15 @@ const runtime = await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       return loop.hooks()
     },
-    agents: () => {
+    setSkillEnabled: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
-      return loop.agents()
+      const input = (payload ?? {}) as { name?: unknown; enabled?: unknown }
+      return loop.setSkillEnabled(input)
     },
-    cancelAgent: (payload) => {
+    setHookEnabled: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
-      const input = (payload ?? {}) as { id?: unknown }
-      return loop.cancelAgent({
-        ...(typeof input.id === 'string' ? { id: input.id } : {}),
-      })
+      const input = (payload ?? {}) as { id?: unknown; enabled?: unknown }
+      return loop.setHookEnabled(input)
     },
     setWorkspace: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
@@ -117,4 +119,5 @@ loop = createTurn(
   runtime.client('policy'),
   runtime.client('session'),
   runtime.client('events'),
+  runtime.has('mode') ? runtime.client('mode') : undefined,
 )

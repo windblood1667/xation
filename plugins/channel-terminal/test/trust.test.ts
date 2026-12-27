@@ -43,3 +43,18 @@ test('trust: 坏文件按未信任处理', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('trust: false 或 null 记录不视为已信任', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-trust-'))
+  const file = join(dir, 'trust.json')
+  const a = join(dir, 'a')
+  const b = join(dir, 'b')
+  writeFileSync(file, JSON.stringify({ version: 1, directories: { [a]: false, [b]: null } }))
+
+  try {
+    assert.equal(isTrusted(a, file), false)
+    assert.equal(isTrusted(b, file), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

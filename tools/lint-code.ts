@@ -34,7 +34,7 @@ function walk(directory: string): string[] {
 }
 
 const root = process.argv[2] ?? '.'
-const targets = ['sdk', 'plugins', 'plugins-official', 'tui']
+const targets = ['sdk', 'plugins', 'tui']
   .map((name) => path.resolve(root, name))
   .filter((directory) => fs.existsSync(directory))
 

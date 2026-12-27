@@ -80,6 +80,7 @@ export interface TuiCopy {
   readonly backToBottom: string
   readonly selectionCopied: string
   readonly backToBottomUnread: string
+  readonly terminalTooSmall: (minimum: number) => string
   readonly commands: Readonly<Record<string, string>>
 }
 
@@ -144,7 +145,7 @@ const EN: TuiCopy = {
     thinkingCollapsed: 'Thinking · {count} · Click to expand',
     thinkingExpanded: 'Thinking · Collapse',
     toolFallback: 'Tool',
-    toolCollapsed: ' · {count} · Click to expand',
+    toolCollapsed: ' · Click to expand',
     toolExpanded: ' · Collapse',
     agentRunning: 'Running',
     agentDone: 'Done',
@@ -163,6 +164,8 @@ const EN: TuiCopy = {
   backToBottom: 'Back to bottom',
   selectionCopied: 'Copied to clipboard',
   backToBottomUnread: 'Back to bottom · {count} new',
+  terminalTooSmall: (minimum) =>
+    `Terminal too small (minimum ${minimum} rows). Enlarge the window to continue.`,
   commands: {
     '/help': 'Show commands',
     '/init': 'Generate XATION.md',
@@ -282,7 +285,7 @@ const ZH_CN: TuiCopy = {
     thinkingCollapsed: '思考 · {count} 行 · 点击或 Ctrl+E 展开',
     thinkingExpanded: '思考 · 点击收起',
     toolFallback: '工具',
-    toolCollapsed: ' · {count} 行 · 点击或 Ctrl+E 展开',
+    toolCollapsed: ' · 点击或 Ctrl+E 展开',
     toolExpanded: ' · 点击收起',
     agentRunning: '运行中',
     agentDone: '完成',
@@ -301,6 +304,7 @@ const ZH_CN: TuiCopy = {
   backToBottom: '回到底部',
   selectionCopied: '已复制到剪贴板',
   backToBottomUnread: '回到底部 · {count} 条新内容',
+  terminalTooSmall: (minimum) => `终端窗口太小（至少 ${minimum} 行）。放大窗口后继续。`,
   commands: {
     '/help': '显示命令',
     '/init': '生成 XATION.md',

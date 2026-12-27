@@ -21,20 +21,34 @@ function expandHome(target: string): string {
   return target
 }
 
-export function createWorkspaceSwitch(loop: Client, tools: Client, policy: Client, jobs: Client) {
-  const clients = [
+export function createWorkspaceSwitch(
+  loop: Client,
+  tools: Client,
+  policy: Client,
+  jobs: Client,
+  modeClient?: Client,
+) {
+  const clients: ReadonlyArray<readonly [string, Client]> = [
     ['loop', loop],
     ['tools', tools],
     ['policy', policy],
     ['jobs', jobs],
-  ] as const
+    ...(modeClient === undefined ? [] : [['mode', modeClient] as const]),
+  ]
 
   return async function switchWorkspace(
     target: string,
     language: TuiLanguage = 'en',
   ): Promise<WorkspaceSwitch> {
     const copy = terminalCopy(language)
-    const clientLabel = (key: (typeof clients)[number][0]): string => copy.workspace[key]
+    const clientLabel = (key: string): string => {
+      if (key === 'loop') return copy.workspace.loop
+      if (key === 'tools') return copy.workspace.tools
+      if (key === 'policy') return copy.workspace.policy
+      if (key === 'jobs') return copy.workspace.jobs
+      if (key === 'mode') return 'mode'
+      return copy.common.unknown
+    }
     const previous = process.env['XATION_WORKSPACE'] ?? process.cwd()
     const resolved = path.resolve(previous, expandHome(target))
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {

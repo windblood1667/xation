@@ -162,7 +162,7 @@ test('sessions 带存储类型，sessionStorage 返回当前会话存储', async
   const loop = loopOf(client)
 
   assert.deepEqual(await loop.sessions(), [
-    { id: 'a', messages: 1, at: 1, preview: '一', storage: 'tree' },
+    { id: 'a', turns: 1, messages: 1, at: 1, preview: '一', storage: 'tree' },
   ])
   assert.deepEqual(await loop.sessionStorage(), { storage: 'tree' })
 })
@@ -173,6 +173,7 @@ test('sessionStatus：未开始会话不创建，之后返回 id、条数和存�
   assert.deepEqual(await loop.sessionStatus(), {
     exists: false,
     id: null,
+    turns: 0,
     messages: 0,
     tokens: 0,
     storage: null,
@@ -182,6 +183,7 @@ test('sessionStatus：未开始会话不创建，之后返回 id、条数和存�
   assert.deepEqual(await loop.sessionStatus(), {
     exists: true,
     id: 's-tree-1',
+    turns: 0,
     messages: 0,
     tokens: 0,
     storage: 'tree',
@@ -196,7 +198,7 @@ test('setWorkspace：切换进程目录和环境变量', () => {  const loop = l
   try {
     const result = loop.setWorkspace({ path: dir })
     assert.equal(result.workspace, path.resolve(dir))
-    assert.equal(process.cwd(), path.resolve(dir))
+    assert.equal(process.cwd(), fs.realpathSync(dir))
     assert.equal(process.env['XATION_WORKSPACE'], path.resolve(dir))
 
     assert.throws(

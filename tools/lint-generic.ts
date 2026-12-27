@@ -31,18 +31,15 @@ function walk(directory: string): string[] {
 
 function collect(root: string): Loaded[] {
   const found: Loaded[] = []
+  const base = path.resolve(root, 'plugins')
+  if (!fs.existsSync(base)) return found
 
-  for (const area of ['plugins', 'plugins-official']) {
-    const base = path.resolve(root, area)
-    if (!fs.existsSync(base)) continue
-
-    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      const manifestPath = path.join(base, entry.name, 'manifest.json')
-      if (!fs.existsSync(manifestPath)) continue
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Manifest
-      found.push({ area, dir: path.join(base, entry.name), manifest })
-    }
+  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const manifestPath = path.join(base, entry.name, 'manifest.json')
+    if (!fs.existsSync(manifestPath)) continue
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Manifest
+    found.push({ area: 'plugins', dir: path.join(base, entry.name), manifest })
   }
 
   return found
@@ -97,29 +94,42 @@ const BUILTINS: Readonly<Record<string, string>> = { host: '1.0.0' }
 const providers = new Map<string, string[]>()
 for (const capability of Object.keys(BUILTINS)) providers.set(capability, ['(内核自带)'])
 
-const providersByArea = new Map<string, Map<string, string[]>>()
-
 for (const plugin of plugins) {
   for (const capability of Object.keys(plugin.manifest.provides ?? {})) {
     const list = providers.get(capability) ?? []
     list.push(plugin.manifest.name)
     providers.set(capability, list)
-
-    const areaMap = providersByArea.get(plugin.area) ?? new Map<string, string[]>()
-    const areaList = areaMap.get(capability) ?? []
-    areaList.push(plugin.manifest.name)
-    areaMap.set(capability, areaList)
-    providersByArea.set(plugin.area, areaMap)
   }
 }
 
-const baseSet = providersByArea.get('plugins')
-if (baseSet !== undefined) {
-  for (const [capability, names] of baseSet) {
+const defaultListPath = path.resolve(root, 'tools', 'default-plugins.json')
+if (fs.existsSync(defaultListPath)) {
+  const defaultNames = new Set(JSON.parse(fs.readFileSync(defaultListPath, 'utf8')) as string[])
+  const defaultProviders = new Map<string, string[]>()
+
+  for (const name of defaultNames) {
+    if (!pluginNames.includes(name)) {
+      fail(
+        `默认发行清单引用了不存在的插件 ${name}`,
+        '在 tools/default-plugins.json 里删除它，或把插件源码放进 plugins/',
+      )
+    }
+  }
+
+  for (const plugin of plugins) {
+    if (!defaultNames.has(plugin.manifest.name)) continue
+    for (const capability of Object.keys(plugin.manifest.provides ?? {})) {
+      const list = defaultProviders.get(capability) ?? []
+      list.push(plugin.manifest.name)
+      defaultProviders.set(capability, list)
+    }
+  }
+
+  for (const [capability, names] of defaultProviders) {
     if (names.length <= 1) continue
     fail(
-      `基础集里能力 ${capability} 被多个插件提供：${names.join(', ')}`,
-      '基础集同一时间只能有一个实现；换装请移走其中一个',
+      `默认发行集里能力 ${capability} 被多个插件提供：${names.join(', ')}`,
+      '默认发行集同一时间只能有一个实现；请在 tools/default-plugins.json 里二选一',
     )
   }
 }
@@ -180,7 +190,7 @@ for (const [capability, copies] of contractCopies) {
 }
 
 // 3. 源码规则：未使用的泛型参数、空成员、按实现名特判。
-const codeTargets = ['sdk', 'plugins', 'plugins-official', 'tui']
+const codeTargets = ['sdk', 'plugins', 'tui']
   .map((name) => path.resolve(root, name))
   .filter((directory) => fs.existsSync(directory))
 

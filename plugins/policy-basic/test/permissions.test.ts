@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createPolicy } from '../policy.ts'
 import {
   EMPTY_RULES,
+  defaultRuleFiles,
   loadRules,
   matchesTool,
   ruleDecision,
@@ -82,4 +83,36 @@ test('permissions: 规则覆盖 auto/manual 模式', async () => {
 test('permissions: 空规则保持原有模式行为', async () => {
   const policy = createPolicy('manual', () => EMPTY_RULES)
   assert.equal((await policy.decide({ tool: { name: 'write', kind: 'edit' } })).decision, 'ask')
+})
+
+test('permissions: 未信任项目不加载项目级 permissions.json', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xation-perm-trust-'))
+  const ws = join(dir, 'repo')
+  const trustFile = join(dir, 'trust.json')
+  mkdirSync(join(ws, '.xation'), { recursive: true })
+  writeFileSync(join(ws, '.xation', 'permissions.json'), JSON.stringify({ allow: ['run'] }))
+  const prevTrust = process.env['XATION_TRUST_FILE']
+  const prevOverride = process.env['XATION_PERMISSIONS_FILE']
+  delete process.env['XATION_PERMISSIONS_FILE']
+  process.env['XATION_TRUST_FILE'] = trustFile
+
+  try {
+    writeFileSync(trustFile, JSON.stringify({ directories: { [ws]: false } }))
+    assert.equal(
+      defaultRuleFiles(ws).some((file) => file.startsWith(ws)),
+      false,
+    )
+
+    writeFileSync(trustFile, JSON.stringify({ directories: { [ws]: { path: ws, at: 1 } } }))
+    assert.equal(
+      defaultRuleFiles(ws).some((file) => file.startsWith(ws)),
+      true,
+    )
+  } finally {
+    if (prevTrust === undefined) delete process.env['XATION_TRUST_FILE']
+    else process.env['XATION_TRUST_FILE'] = prevTrust
+    if (prevOverride === undefined) delete process.env['XATION_PERMISSIONS_FILE']
+    else process.env['XATION_PERMISSIONS_FILE'] = prevOverride
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -22,13 +22,6 @@ interface ParsedFile {
   readonly body: string
 }
 
-export interface AgentDefinition {
-  readonly name: string
-  readonly description: string
-  readonly body: string
-  readonly tools?: readonly string[]
-}
-
 function roots(envName: string, sub: string): string[] {
   const configured = process.env[envName]
   if (configured !== undefined && configured.length > 0) {
@@ -124,66 +117,6 @@ export function loadCommands(directories: string[] = roots('XATION_COMMAND_DIRS'
   }
 
   return commands
-}
-
-const GENERAL_AGENT: AgentDefinition = {
-  name: 'general',
-  description: '通用子代理，可使用当前工作区工具',
-  body: [
-    '你是一个能使用工具的隔离子代理。',
-    '只完成交给你的任务；先查证再行动，不要编造工具结果。',
-    '完成后直接给出结论、改了哪些文件、验证结果和遗留问题。',
-  ].join('\n'),
-}
-
-function agentFile(directory: string, entry: fs.Dirent): string | null {
-  if (entry.isFile() && entry.name.endsWith('.md')) {
-    return path.join(directory, entry.name)
-  }
-  if (!entry.isDirectory()) return null
-  for (const name of ['AGENT.md', 'agent.md']) {
-    const file = path.join(directory, entry.name, name)
-    if (fs.existsSync(file)) return file
-  }
-  return null
-}
-
-export function loadAgents(
-  directories: string[] = roots('XATION_AGENT_DIRS', 'agents'),
-): AgentDefinition[] {
-  const agents = new Map<string, AgentDefinition>([[GENERAL_AGENT.name, GENERAL_AGENT]])
-
-  for (const directory of directories) {
-    let entries: fs.Dirent[]
-    try {
-      entries = fs.readdirSync(directory, { withFileTypes: true })
-    } catch {
-      // 代理目录不存在就继续使用内置通用子代理。
-      continue
-    }
-
-    for (const entry of entries) {
-      const file = agentFile(directory, entry)
-      if (file === null) continue
-      const text = readIfExists(file)
-      if (text === null) continue
-      const parsed = parseFile(text)
-      const name = parsed.name ?? (entry.isDirectory() ? entry.name : path.basename(entry.name, '.md'))
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) continue
-      const tools = (parsed.meta['tools'] ?? '')
-        .split(/[,\s]+/)
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0)
-      agents.set(name, {
-        name,
-        description: parsed.description ?? parsed.body.split('\n')[0] ?? '',
-        body: parsed.body,
-        ...(tools.length === 0 ? {} : { tools }),
-      })
-    }
-  }
-
-  return [...agents.values()].sort((left, right) => left.name.localeCompare(right.name))
 }
 
 export function expandCommand(text: string, commands: Command[] = loadCommands()): string {

@@ -2,7 +2,7 @@ import type { PermissionRules } from './permissions.ts'
 import { loadRules, ruleDecision } from './permissions.ts'
 import type { Reviewer } from './review.ts'
 
-export type Mode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
+export type Mode = 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'deny'
 export type ToolKind = 'read' | 'edit' | 'execute' | 'network'
 export type Decision = 'allow' | 'deny' | 'ask'
 
@@ -18,7 +18,7 @@ export interface DecideResult {
   readonly reason: string
 }
 
-export const MODES: readonly Mode[] = ['manual', 'acceptEdits', 'plan', 'auto']
+export const MODES: readonly Mode[] = ['manual', 'acceptEdits', 'plan', 'auto', 'deny']
 
 export interface SessionAllowInput {
   readonly name: string
@@ -76,6 +76,10 @@ export function createPolicy(
   return {
     async decide(input) {
       const { name, kind } = input.tool
+
+      if (mode === 'deny') {
+        return { decision: 'deny', reason: '当前模式禁止调用工具' }
+      }
 
       const ruled = ruleDecision(rules(), name)
       if (ruled !== null) {

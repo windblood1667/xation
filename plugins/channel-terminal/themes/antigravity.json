@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "name": "antigravity",
+  "style": {
+    "composer": "prompt",
+    "prompt": "› ",
+    "ruleChar": "─",
+    "banner": "minimal",
+    "bannerTitle": "Antigravity CLI",
+    "timelineStyle": "stream",
+    "userPrefix": "› ",
+    "assistantPrefix": "✦ ",
+    "workedPrefix": "◆ "
+  },
+  "colors": {
+    "paper": "48;2;16;18;24",
+    "ink": "38;2;232;236;244",
+    "accent": "38;2;122;162;247",
+    "dim": "2",
+    "bold": "1",
+    "cyan": "38;2;103;212;245",
+    "green": "38;2;92;224;168",
+    "yellow": "38;2;245;201;123",
+    "blue": "38;2;122;162;247",
+    "magenta": "38;2;180;160;255",
+    "red": "38;2;255;128;142",
+    "gray": "38;2;134;145;168",
+    "orange": "38;2;250;168;112",
+    "greencyan": "38;2;92;224;168",
+    "purple": "38;2;180;160;255",
+    "sky": "38;2;152;208;255",
+    "highlight": "38;2;146;186;255",
+    "splash": "38;2;222;234;255",
+    "muted": "38;2;158;168;190",
+    "faint": "38;2;112;122;142",
+    "reversed": "7",
+    "surface": "48;2;24;28;38",
+    "surfaceStrong": "48;2;34;41;56",
+    "cell1": "48;2;24;32;48",
+    "cell2": "48;2;34;48;76",
+    "cell3": "48;2;48;70;112",
+    "cell4": "48;2;68;98;154"
+  },
+  "root": {
+    "type": "column",
+    "children": [
+      { "type": "line", "template": "{model} · {cwd}{fill}? for shortcuts", "style": "muted", "height": 1 },
+      { "type": "component", "component": "transcript", "grow": 1, "direction": "forward" },
+      { "type": "component", "component": "message-gap", "height": "auto" },
+      { "type": "component", "component": "panel", "height": "auto" },
+      { "type": "component", "component": "back-to-bottom", "height": "auto" },
+      { "type": "component", "component": "suggestions", "height": "auto" },
+      { "type": "component", "component": "ask", "height": "auto" },
+      { "type": "line", "template": "{mode} · {effort}{fill}{working} {context} {tokens}", "style": "faint", "height": 1 },
+      { "type": "component", "component": "composer", "height": "auto" },
+      { "type": "component", "component": "shortcuts", "height": 1 }
+    ]
+  }
+}

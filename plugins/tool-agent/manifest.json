@@ -1,0 +1,21 @@
+{
+  "name": "tool-agent",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": {
+    "tool-agent": "1.0.0",
+    "subagent": "1.0.0"
+  },
+  "requires": {
+    "chat-model": "^1.0.0",
+    "policy": "^1.0.0"
+  },
+  "optionalRequires": {
+    "tool-fs": "^1.1.0",
+    "tool-cmd": "^1.1.0",
+    "tool-web": "^1.0.0",
+    "tool-mcp": "^1.0.0",
+    "events": "^1.0.0",
+    "session": "^1.0.0"
+  }
+}

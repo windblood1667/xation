@@ -1,6 +1,9 @@
 import type { Readable, Writable } from 'node:stream'
 
 const MAX_FRAME = 16 * 1024 * 1024
+// 一次底层读块可能带上百个流式帧；队列到高水位只暂停解析与读取，不把突发判为故障。
+const PAUSE_AT = 64
+const RESUME_AT = 32
 
 export type Message = Record<string, unknown>
 
@@ -31,58 +34,53 @@ export function createReader(stream: Readable): Reader {
     stream.destroy()
   }
 
-  function deliver(message: Message): void {
-    const waiter = waiters.shift()
-    if (waiter === undefined) {
-      if (queue.length >= 512) return fail('BackpressureError')
-      queue.push(message)
-      if (queue.length >= 64) stream.pause()
-    } else {
-      waiter(message)
-    }
-  }
-
-  stream.on('data', (chunk: Buffer) => {
-    buffer = Buffer.concat([buffer, chunk])
-
-    for (;;) {
-      if (buffer.length < 4) break
+  function pump(): void {
+    while (queue.length < PAUSE_AT) {
+      if (buffer.length < 4) return
 
       const size = buffer.readUInt32BE(0)
       if (size > MAX_FRAME) return fail('ProtocolError')
-      if (buffer.length < 4 + size) break
+      if (buffer.length < 4 + size) return
 
       const text = buffer.subarray(4, 4 + size).toString('utf8')
       buffer = buffer.subarray(4 + size)
 
+      let parsed: unknown
       try {
-        const parsed: unknown = JSON.parse(text)
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fail('ProtocolError')
-        deliver(parsed as Message)
+        parsed = JSON.parse(text)
       } catch {
         return fail('ProtocolError')
       }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fail('ProtocolError')
+
+      const waiter = waiters.shift()
+      if (waiter === undefined) queue.push(parsed as Message)
+      else waiter(parsed as Message)
     }
-  })
+    // 达到高水位后剩余字节留在缓冲里，等 next() 消费到低水位再继续解析并恢复读取。
+    stream.pause()
+  }
 
-  stream.on('close', () => {
-    ended = true
-    while (waiters.length) waiters.shift()?.(null)
-  })
-  stream.on('end', () => {
+  function finish(): void {
     ended = true
     while (waiters.length > 0) waiters.shift()?.(null)
-  })
+  }
 
-  stream.on('error', () => {
-    ended = true
-    while (waiters.length > 0) waiters.shift()?.(null)
+  stream.on('data', (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk])
+    pump()
   })
+  stream.on('close', finish)
+  stream.on('end', finish)
+  stream.on('error', finish)
 
   return {
     get failure() { return failure },
     next() {
-      if (queue.length < 32 && stream.isPaused()) stream.resume()
+      if (queue.length < RESUME_AT) {
+        pump()
+        if (queue.length < PAUSE_AT && stream.isPaused()) stream.resume()
+      }
       const queued = queue.shift()
       if (queued !== undefined) return Promise.resolve(queued)
       if (ended) return Promise.resolve(null)

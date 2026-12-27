@@ -14,9 +14,17 @@
 - 状态：暂不做。
 - 原因：当前只有工具和思考两类卡片，单卡展开已够用；再分组需要真实的长输出插件提出需求，否则属于预留钩子。
 
+## 暂不新增的独立命令（2026-12-19 评估）
+
+- `/branch`、`/fork`：依赖会话树的分支导航与分叉复制；等 `/tree` 分支导航落地后再评估，目前可用 `/rewind` 创建新会话回退。
+- `/theme`：主题已由 `~/.xation/themes/` 主题文件和 `/settings` 管理，不再增加同名斜杠命令。
+- `/statusline`：只保留内置状态栏；外部命令状态栏暂不做。
+- `/memory`：项目约定和系统提示通过 `XATION.md` / `system.md` 文件管理，暂不增加交互编辑命令。
+- `/agents`、`/plan` 已有独立命令，不在此列。
+
 ## 其它
 
-- MCP 的 HTTP/SSE 与 OAuth。
-- LSP 重命名与引用。
-- 沙箱的 Windows / macOS / Linux 具体实现。
-- 插件市场的 npm 安装与签名索引。
+- MCP 的 OAuth 授权流程（stdio、HTTP JSON、SSE 与静态 Bearer 头已支持）。
+- Windows 内置沙箱（macOS 的 `sandbox-exec`、Linux 的 `bwrap` 已支持；Windows 下 `require` 会拒绝执行）。
+- 插件市场的 npm 安装与签名索引（本地目录 / git 安装、卸载与热重载已支持）。
+- 会话树的 `/tree` 分支导航与分支摘要（线性 / 树形存储、切换与格式转换已支持）。

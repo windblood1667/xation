@@ -19,15 +19,13 @@ import type {
 import {
   appendAutoMemory,
   expandCommand,
-  loadAgents,
   loadAutoMemory,
   loadCommands,
   loadMemory,
   loadSkills,
   skillToolDescription,
 } from './extensions.ts'
-import type { AgentDefinition, Skill } from './extensions.ts'
-import { AsyncEventQueue } from './event-queue.ts'
+import type { Skill } from './extensions.ts'
 import {
   autocompactFrom,
   compactToKeep,
@@ -37,8 +35,15 @@ import {
   splitForCompaction,
 } from './compaction.ts'
 import type { AutocompactInput } from './compaction.ts'
-import { loadHooks, runHooks } from './hooks.ts'
-import { buildSystemPrompt, workspaceDir } from './system.ts'
+import { filterHooks, hookEntries, loadHooks, runHooks } from './hooks.ts'
+import {
+  extensionStateFile,
+  loadExtensionState,
+  saveExtensionState,
+  setExtensionEnabled,
+} from './extension-state.ts'
+import { buildSystemPrompt, renderSystemPrompt, workspaceDir } from './system.ts'
+import type { ModeProfile } from './contracts/mode/types.ts'
 import { loopCopy } from './copy.ts'
 import type { LoopLanguage } from './copy.ts'
 
@@ -52,6 +57,21 @@ interface PersistedUsage {
   readonly sessionTokens: number
   readonly lastInputTokens: number
   readonly lastContextWindow: number
+}
+
+function enabledSkills(): Skill[] {
+  const state = loadExtensionState()
+  return loadSkills().filter((skill) => state.skills[skill.name] !== false)
+}
+
+function enabledHooks(): ReturnType<typeof loadHooks> {
+  const state = loadExtensionState()
+  const disabled = new Set(
+    Object.entries(state.hooks)
+      .filter(([, enabled]) => enabled === false)
+      .map(([id]) => id),
+  )
+  return filterHooks(loadHooks(), disabled)
 }
 
 function persistedUsage(records: readonly TimedMessage[]): PersistedUsage | null {
@@ -99,7 +119,12 @@ export interface TurnContext {
   readonly signal: AbortSignal
 }
 
+function countTurns(records: readonly TimedMessage[]): number {
+  return records.reduce((total, record) => total + Number(record.role === 'user'), 0)
+}
+
 export interface SessionSummary {
+  readonly turns: number
   readonly id: string
   readonly messages: number
   readonly at: number
@@ -119,7 +144,6 @@ interface ToolInfo {
   readonly parameters: Record<string, unknown>
 }
 
-const MAX_AGENT_RECORDS = 50
 const MAX_IMAGES = 4
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024
@@ -177,29 +201,6 @@ function normalizeImages(input: unknown): ImageAttachment[] {
   })
 }
 
-function agentTool(agents: readonly AgentDefinition[]) {
-  const roles = agents.map((agent) => `${agent.name}（${agent.description}）`).join('；')
-  return {
-    name: 'agent',
-    description: `启动能使用工作区工具的隔离子代理；可用角色：${roles}。传 tasks 可并行执行多个任务`,
-    parameters: {
-      type: 'object',
-      properties: {
-        task: { type: 'string', description: '交给子代理的一项任务' },
-        tasks: {
-          type: 'array',
-          items: { type: 'string' },
-          description: '并行交给子代理的多项任务',
-        },
-        name: {
-          type: 'string',
-          description: '子代理角色名；省略时使用 general',
-        },
-      },
-    },
-  } as const
-}
-
 const ASK_TOOL = {
   name: 'ask',
   description: '向用户提问，可以给选项，也可以让用户自由输入',
@@ -224,30 +225,21 @@ export function createTurn(
   policy: Client,
   session: Client,
   events: Client,
+  modeClient?: Client,
 ) {
-  interface AgentRecord {
-    readonly id: string
-    readonly name: string
-    readonly task: string
-    readonly startedAt: number
-    status: 'running' | 'done' | 'failed' | 'cancelled'
-    steps: number
-    readonly controller: AbortController
-  }
-
   const transcript: TimedMessage[] = []
   const pendingAsks = new Map<string, (value: string) => void>()
-  const agentRecords = new Map<string, AgentRecord>()
   let sessionId: string | null = null
   let runningGoal: AbortController | null = null
   let resumed = false
+  // 上下文压缩会移除旧消息，会话轮数仍按完整历史计算。
+  let turns = 0
   let sessionTokens = 0
   let lastInputTokens = 0
   let lastContextWindow = 0
   let describedContextWindow = 0
   let warnedNoContextWindow = false
   let sessionMethods: readonly string[] | null = null
-  let agentCounter = 0
 
   function waitForAnswer(
     id: string,
@@ -311,6 +303,7 @@ export function createTurn(
     transcript.length = 0
     transcript.push(...data.records)
     sessionId = data.id
+    turns = countTurns(data.records)
     resumed = data.records.length > 0
     const persisted = persistedUsage(data.records)
     sessionTokens = persisted?.sessionTokens ?? estimateMessageTokens(data.records)
@@ -349,499 +342,8 @@ export function createTurn(
     })
   }
 
-  function pruneAgentRecords(): void {
-    if (agentRecords.size <= MAX_AGENT_RECORDS) return
-    const finished = [...agentRecords.values()]
-      .filter((record) => record.status !== 'running')
-      .sort((left, right) => left.startedAt - right.startedAt)
-    for (const record of finished.slice(0, agentRecords.size - MAX_AGENT_RECORDS)) {
-      agentRecords.delete(record.id)
-    }
-  }
-
-  function createAgentRecord(
-    name: string,
-    task: string,
-    controller: AbortController,
-  ): AgentRecord {
-    agentCounter += 1
-    const record: AgentRecord = {
-      id: `agent-${agentCounter}`,
-      name,
-      task: task.replace(/\s+/g, ' ').slice(0, 180),
-      startedAt: Date.now(),
-      status: 'running',
-      steps: 0,
-      controller,
-    }
-    agentRecords.set(record.id, record)
-    pruneAgentRecords()
-    return record
-  }
-
-  function agentList(): Array<{
-    readonly id: string
-    readonly name: string
-    readonly task: string
-    readonly status: AgentRecord['status']
-    readonly startedAt: number
-    readonly steps: number
-  }> {
-    return [...agentRecords.values()]
-      .sort((left, right) => left.startedAt - right.startedAt)
-      .map((record) => ({
-        id: record.id,
-        name: record.name,
-        task: record.task,
-        status: record.status,
-        startedAt: record.startedAt,
-        steps: record.steps,
-      }))
-  }
-
-  function cancelAgentRecord(input: { readonly id?: string }): { readonly cancelled: number } {
-    const wanted = input.id?.trim() ?? ''
-    if (wanted.length === 0 || wanted === 'all') {
-      let cancelled = 0
-      for (const record of agentRecords.values()) {
-        if (record.status !== 'running') continue
-        record.status = 'cancelled'
-        record.controller.abort()
-        cancelled += 1
-      }
-      return { cancelled }
-    }
-
-    const record = agentRecords.get(wanted)
-    if (record === undefined) {
-      throw new Error(`没有这个子代理：${wanted}。下一步：用 /agents 查看当前任务`)
-    }
-    if (record.status !== 'running') return { cancelled: 0 }
-    record.status = 'cancelled'
-    record.controller.abort()
-    return { cancelled: 1 }
-  }
-
-  function agentDescriptors(
-    definition: AgentDefinition,
-    sources: readonly ToolInfo[],
-    skills: readonly Skill[],
-  ): readonly {
-    readonly name: string
-    readonly description: string
-    readonly parameters: Record<string, unknown>
-  }[] {
-    const allowed = (name: string): boolean =>
-      definition.tools === undefined ||
-      definition.tools.includes('*') ||
-      definition.tools.includes(name)
-    const descriptors = sources
-      .filter((source) => allowed(source.name))
-      .map(({ name, description, parameters }) => ({ name, description, parameters }))
-    if (skills.length > 0 && allowed('skill')) {
-      descriptors.push({
-        name: 'skill',
-        description: skillToolDescription(skills),
-        parameters: {
-          type: 'object',
-          properties: {
-            name: { type: 'string', description: '技能名' },
-          },
-          required: ['name'],
-        },
-      })
-    }
-    return descriptors
-  }
-
-  async function runAgentTask(
-    definition: AgentDefinition,
-    task: string,
-    parentSignal: AbortSignal,
-    options: {
-      readonly sources: readonly ToolInfo[]
-      readonly skills: readonly Skill[]
-      readonly hooks: ReturnType<typeof loadHooks>
-      readonly copy: ReturnType<typeof loopCopy>
-      readonly effort?: EffortLevel
-      readonly modelName: string
-      readonly emit: (event: unknown) => void
-      readonly onUsage: (usage: {
-        readonly inputTokens: number
-        readonly outputTokens: number
-      }) => void
-      readonly requestApproval: (event: unknown, signal: AbortSignal) => Promise<string>
-    },
-  ): Promise<string> {
-    const controller = new AbortController()
-    const onParentAbort = (): void => controller.abort()
-    if (parentSignal.aborted) controller.abort()
-    parentSignal.addEventListener('abort', onParentAbort, { once: true })
-
-    const record = createAgentRecord(definition.name, task, controller)
-    const descriptors = agentDescriptors(definition, options.sources, options.skills)
-    const messages: ChatMessage[] = [
-      {
-        role: 'system',
-        content: [
-          definition.body,
-          '',
-          '你可以调用提供的工具。只执行与任务相关的操作；不要调用其他子代理。',
-          '完成后直接给出结论、修改内容、验证结果和未解决问题。',
-        ].join('\n'),
-      },
-      { role: 'user', content: task },
-    ]
-
-    options.emit({
-      type: 'agent',
-      phase: 'start',
-      id: record.id,
-      name: definition.name,
-      task: record.task,
-    })
-
-    let answer = ''
-    let status: AgentRecord['status'] = 'done'
-    let step = 0
-
-    try {
-      while (true) {
-        if (controller.signal.aborted) break
-        step += 1
-        record.steps = step
-        let stepAnswer = ''
-        const calls: ToolCall[] = []
-        const stream = model.stream(
-          'stream',
-          {
-            messages,
-            tools: descriptors,
-            ...(options.effort === undefined ? {} : { effort: options.effort }),
-          },
-          { signal: controller.signal },
-        ) as AsyncIterable<ModelChunk>
-
-        for await (const chunk of stream) {
-          if (controller.signal.aborted) break
-          if (chunk.type === 'text') {
-            stepAnswer += chunk.text
-            options.emit({
-              type: 'agent',
-              phase: 'delta',
-              id: record.id,
-              name: definition.name,
-              text: chunk.text,
-            })
-            continue
-          }
-          if (chunk.type === 'tool_call') {
-            calls.push(chunk.call)
-            continue
-          }
-          if (chunk.type === 'usage') {
-            sessionTokens += chunk.inputTokens + chunk.outputTokens
-            lastInputTokens = chunk.inputTokens
-            lastContextWindow = chunk.contextWindow
-            options.onUsage({
-              inputTokens: chunk.inputTokens,
-              outputTokens: chunk.outputTokens,
-            })
-            try {
-              await events.call('publish', {
-                topic: 'usage',
-                payload: {
-                  at: Date.now(),
-                  sessionId: sessionId ?? '',
-                  model: options.modelName,
-                  inputTokens: chunk.inputTokens,
-                  outputTokens: chunk.outputTokens,
-                  contextWindow: chunk.contextWindow,
-                },
-              })
-            } catch {
-              // 子代理用量事件发不出去不阻断主任务。
-            }
-            options.emit({
-              type: 'usage',
-              inputTokens: chunk.inputTokens,
-              outputTokens: chunk.outputTokens,
-              contextWindow: chunk.contextWindow,
-              sessionTokens,
-            })
-            continue
-          }
-          if (chunk.type === 'done') break
-        }
-
-        if (controller.signal.aborted) break
-        if (calls.length === 0) {
-          answer = stepAnswer.trim()
-          break
-        }
-
-        messages.push({
-          role: 'assistant',
-          content: stepAnswer,
-          toolCalls: calls,
-        })
-
-        for (const call of calls) {
-          if (controller.signal.aborted) break
-          let output = ''
-          const callArgs =
-            call.args !== null &&
-            typeof call.args === 'object' &&
-            !Array.isArray(call.args)
-              ? (call.args as Record<string, unknown>)
-              : {}
-          const allowed =
-            definition.tools === undefined ||
-            definition.tools.includes('*') ||
-            definition.tools.includes(call.name)
-          const preHook = runHooks(options.hooks, {
-            event: 'PreToolUse',
-            tool: call.name,
-            args: JSON.stringify(callArgs),
-            cwd: process.cwd(),
-          })
-
-          if (preHook.blocked) {
-            output = options.copy.toolHookBlocked(call.name, preHook.output)
-          } else if (call.name === 'skill') {
-            const skillName = String(callArgs['name'] ?? '')
-            const skill = options.skills.find((entry) => entry.name === skillName)
-            output =
-              skill === undefined
-                ? options.copy.skillMissing(
-                    skillName,
-                    options.skills.map((entry) => entry.name).join(', '),
-                  )
-                : skill.body
-          } else {
-            const info = options.sources.find((entry) => entry.name === call.name)
-            if (info === undefined) {
-              output = options.copy.unknownTool(call.name)
-            } else if (!allowed) {
-              output = options.copy.agentToolNotAllowed(definition.name, call.name)
-            } else {
-              const verdict = (await policy.call('decide', {
-                tool: { name: call.name, kind: info.kind },
-                args: callArgs,
-                context: `子代理 ${definition.name} 的任务：${task.slice(0, 1200)}`,
-                scope: `${sessionId ?? ''}\u0000${process.cwd()}`,
-              })) as Verdict
-
-              let permitted = verdict.decision === 'allow'
-              if (verdict.decision === 'deny') {
-                output = options.copy.denied(verdict.reason)
-              } else if (verdict.decision === 'ask') {
-                const approvalId = `approval-${record.id}-${Date.now()}`
-                const choice = await options.requestApproval(
-                  {
-                    type: 'approval',
-                    id: approvalId,
-                    tool: call.name,
-                    kind: info.kind,
-                    args: callArgs,
-                    reason: `子代理 ${definition.name}：${verdict.reason}`,
-                  },
-                  controller.signal,
-                )
-                if (controller.signal.aborted) break
-                if (choice === 'allow' || choice === 'allow-session') {
-                  if (choice === 'allow-session') {
-                    await policy.call('allowForSession', {
-                      name: call.name,
-                      kind: info.kind,
-                      args: callArgs,
-                      scope: `${sessionId ?? ''}\u0000${process.cwd()}`,
-                    })
-                  }
-                  permitted = true
-                } else {
-                  output = options.copy.deniedByUser(call.name)
-                }
-              }
-
-              if (controller.signal.aborted) break
-              if (permitted) {
-                try {
-                  output = String(
-                    await tools.call('call', { name: call.name, args: callArgs }),
-                  )
-                } catch (error) {
-                  output = options.copy.toolFailed(
-                    error instanceof Error ? error.message : String(error),
-                  )
-                }
-              }
-            }
-          }
-
-          if (!preHook.blocked) {
-            const postHook = runHooks(options.hooks, {
-              event: 'PostToolUse',
-              tool: call.name,
-              args: JSON.stringify(callArgs),
-              cwd: process.cwd(),
-            })
-            if (postHook.output.length > 0) output += `\n[hook] ${postHook.output}`
-          }
-
-          options.emit({
-            type: 'agent',
-            phase: 'tool',
-            id: record.id,
-            name: definition.name,
-            tool: call.name,
-            output: output.slice(0, 2000),
-          })
-          messages.push({
-            role: 'tool',
-            content: output,
-            toolCallId: call.id,
-            toolName: call.name,
-          })
-        }
-      }
-
-      if (controller.signal.aborted || record.status === 'cancelled') {
-        status = 'cancelled'
-        answer = options.copy.agentCancelled
-      } else if (answer.length === 0) {
-        status = 'failed'
-        answer = options.copy.subagentNoAnswer
-      }
-    } catch (error) {
-      if (controller.signal.aborted || record.status === 'cancelled') {
-        status = 'cancelled'
-        answer = options.copy.agentCancelled
-      } else {
-        status = 'failed'
-        answer = options.copy.toolFailed(
-          error instanceof Error ? error.message : String(error),
-        )
-      }
-    } finally {
-      parentSignal.removeEventListener('abort', onParentAbort)
-      if (record.status === 'running') record.status = status
-      options.emit({
-        type: 'agent',
-        phase: 'end',
-        id: record.id,
-        name: definition.name,
-        status: record.status,
-        output: answer.slice(0, 2000),
-      })
-    }
-
-    return answer.trim().length > 0 ? answer : options.copy.subagentNoAnswer
-  }
-
-  async function* runAgentGroup(
-    rawArgs: unknown,
-    parentSignal: AbortSignal,
-    options: {
-      readonly definitions: readonly AgentDefinition[]
-      readonly sources: readonly ToolInfo[]
-      readonly skills: readonly Skill[]
-      readonly hooks: ReturnType<typeof loadHooks>
-      readonly copy: ReturnType<typeof loopCopy>
-      readonly effort?: EffortLevel
-      readonly modelName: string
-      readonly onUsage: (usage: {
-        readonly inputTokens: number
-        readonly outputTokens: number
-      }) => void
-    },
-  ): AsyncGenerator<unknown, string> {
-    const args =
-      rawArgs !== null && typeof rawArgs === 'object'
-        ? (rawArgs as { task?: unknown; tasks?: unknown; name?: unknown })
-        : {}
-    const requestedName =
-      typeof args.name === 'string' && args.name.trim().length > 0
-        ? args.name.trim()
-        : 'general'
-    const definition = options.definitions.find((entry) => entry.name === requestedName)
-    if (definition === undefined) {
-      return options.copy.agentUnknown(
-        requestedName,
-        options.definitions.map((entry) => entry.name).join(', '),
-      )
-    }
-
-    const tasks: string[] = []
-    if (typeof args.task === 'string' && args.task.trim().length > 0) {
-      tasks.push(args.task.trim())
-    }
-    if (Array.isArray(args.tasks)) {
-      for (const value of args.tasks) {
-        if (typeof value === 'string' && value.trim().length > 0) tasks.push(value.trim())
-      }
-    }
-    if (tasks.length === 0) return options.copy.subagentMissingTask
-
-    const queue = new AsyncEventQueue<unknown>()
-    const outputs = new Array<string>(tasks.length).fill('')
-    let approvalTail = Promise.resolve()
-
-    const requestApproval = async (
-      event: unknown,
-      signal: AbortSignal,
-    ): Promise<string> => {
-      let release: () => void = () => {}
-      const current = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      const previous = approvalTail
-      approvalTail = previous.then(() => current)
-      await previous
-      try {
-        const approval = event as { id?: unknown }
-        const id = String(approval.id ?? '')
-        const answer = waitForAnswer(id, signal, 'deny')
-        queue.push(event)
-        return await answer
-      } finally {
-        release()
-      }
-    }
-
-    const running = tasks.map((task, index) =>
-      runAgentTask(definition, task, parentSignal, {
-        sources: options.sources,
-        skills: options.skills,
-        hooks: options.hooks,
-        copy: options.copy,
-        ...(options.effort === undefined ? {} : { effort: options.effort }),
-        modelName: options.modelName,
-        emit: (event) => queue.push(event),
-        onUsage: options.onUsage,
-        requestApproval,
-      }).then((output) => {
-        outputs[index] = output
-      }),
-    )
-
-    void Promise.allSettled(running).then(() => queue.close())
-
-    for await (const event of queue) {
-      if (parentSignal.aborted) {
-        cancelAgentRecord({})
-        break
-      }
-      yield event
-    }
-
-    await Promise.allSettled(running)
-    const combined = outputs.filter((output) => output.trim().length > 0).join('\n\n---\n\n')
-    return combined.length > 0 ? combined : options.copy.subagentNoAnswer
-  }
-
-  async function info(): Promise<{ id: string; resumed: boolean; messages: number; tokens: number }> {
-    return { id: await ensureSession(), resumed, messages: transcript.length, tokens: sessionTokens }
+  async function info(): Promise<{ id: string; resumed: boolean; messages: number; turns: number; tokens: number }> {
+    return { id: await ensureSession(), resumed, turns, messages: transcript.length, tokens: sessionTokens }
   }
 
   function transcriptText(messages: readonly ChatMessage[]): string {
@@ -958,6 +460,7 @@ export function createTurn(
     transcript.push(...kept)
     runningGoal?.abort()
     sessionId = newId
+    turns = countTurns(kept)
     resumed = false
     const persisted = persistedUsage(kept)
     sessionTokens = persisted?.sessionTokens ?? estimateMessageTokens(kept)
@@ -979,13 +482,14 @@ export function createTurn(
 
   async function sessionStatus(): Promise<{
     readonly exists: boolean
+    readonly turns: number
     readonly id: string | null
     readonly messages: number
     readonly tokens: number
     readonly storage: string | null
   }> {
     if (sessionId === null) {
-      return { exists: false, id: null, messages: 0, tokens: 0, storage: null }
+      return { exists: false, turns: 0, id: null, messages: 0, tokens: 0, storage: null }
     }
 
     let storage: string | null = null
@@ -998,6 +502,7 @@ export function createTurn(
 
     return {
       exists: true,
+      turns,
       id: sessionId,
       messages: transcript.length,
       tokens: sessionTokens,
@@ -1019,6 +524,7 @@ export function createTurn(
   async function clear(input: { readonly storage?: string } = {}): Promise<{ readonly id: string }> {
     runningGoal?.abort()
     transcript.length = 0
+    turns = 0
     sessionId = await newSession(input.storage ?? preferredStorage())
     resumed = false
     sessionTokens = 0
@@ -1098,6 +604,7 @@ export function createTurn(
       summaries.push({
         id: ref.id,
         messages: data.records.length,
+        turns: countTurns(data.records),
         at: last?.at ?? 0,
         preview: previewText.replace(/\s+/g, ' ').slice(0, 60),
         ...(storage === undefined ? {} : { storage }),
@@ -1238,10 +745,24 @@ export function createTurn(
       tokens: turnOutputTokens,
     })
     await ensureSession()
-    const memory = [loadMemory(), loadAutoMemory()].filter((part) => part.length > 0).join('\n\n')
-    const skills = loadSkills()
-    const agentDefinitions = loadAgents()
-    const hooks = loadHooks()
+    let activeMode: ModeProfile | null = null
+    if (modeClient !== undefined) {
+      try {
+        const fetched = (await modeClient.call('current', {})) as ModeProfile | null
+        if (fetched !== null && typeof fetched === 'object' && typeof fetched.tools === 'string') {
+          activeMode = fetched
+        }
+      } catch {
+        // 模式插件暂不可用时退回默认全工具 + 策略门禁行为
+      }
+    }
+    const useMemory = activeMode?.memory ?? true
+    const toolVisibility = activeMode?.tools ?? 'all'
+    const memory = useMemory
+      ? [loadMemory(), loadAutoMemory()].filter((part) => part.length > 0).join('\n\n')
+      : ''
+    const skills = toolVisibility === 'none' ? [] : enabledSkills()
+    const hooks = enabledHooks()
     let userText = runningGoal ? payload.text : expandCommand(payload.text, loadCommands())
     const promptHook = runHooks(hooks, {
       event: 'UserPromptSubmit',
@@ -1267,32 +788,42 @@ export function createTurn(
     }
     transcript.push(userMessage)
     await record(userMessage)
+    turns++
 
-    const list = (await tools.call('list', {})) as ToolInfo[]
-    const descriptors = [
-      ...list.map(({ name, description, parameters }) => ({
-        name,
-        description,
-        parameters,
-      })),
-      agentTool(agentDefinitions),
-      ASK_TOOL,
-      ...(skills.length === 0
+    const list =
+      toolVisibility === 'none'
+        ? []
+        : (await tools.call('list', {})) as ToolInfo[]
+    const visibleList =
+      toolVisibility === 'read'
+        ? list.filter((tool) => tool.kind === 'read')
+        : list
+    const descriptors =
+      toolVisibility === 'none'
         ? []
         : [
-            {
-              name: 'skill',
-              description: skillToolDescription(skills),
-              parameters: {
-                type: 'object',
-                properties: {
-                  name: { type: 'string', description: '技能名' },
-                },
-                required: ['name'],
-              },
-            },
-          ]),
-    ]
+            ...visibleList.map(({ name, description, parameters }) => ({
+              name,
+              description,
+              parameters,
+            })),
+            ASK_TOOL,
+            ...(skills.length === 0
+              ? []
+              : [
+                  {
+                    name: 'skill',
+                    description: skillToolDescription(skills),
+                    parameters: {
+                      type: 'object',
+                      properties: {
+                        name: { type: 'string', description: '技能名' },
+                      },
+                      required: ['name'],
+                    },
+                  },
+                ]),
+          ]
 
     let modelName = copy.defaultModel
     try {
@@ -1314,16 +845,16 @@ export function createTurn(
       // 旧模型插件没有 describe；系统提示里用通用名称，不影响对话
     }
 
-    const systemText = [
-      buildSystemPrompt({
-        cwd: workspaceDir(),
-        model: modelName,
-        tools: descriptors.map(({ name, description }) => ({ name, description })),
-      }),
-      memory,
-    ]
-      .filter((part) => part.length > 0)
-      .join('\n\n')
+    const systemContext = {
+      cwd: workspaceDir(),
+      model: modelName,
+      tools: descriptors.map(({ name, description }) => ({ name, description })),
+    }
+    const basePrompt =
+      activeMode !== null && activeMode.systemPrompt.trim().length > 0
+        ? renderSystemPrompt(activeMode.systemPrompt, systemContext)
+        : buildSystemPrompt(systemContext)
+    const systemText = [basePrompt, memory].filter((part) => part.length > 0).join('\n\n')
 
     while (true) {
       if (context.signal.aborted) {
@@ -1493,7 +1024,9 @@ export function createTurn(
         }
         transcript.push(message)
         await record(message)
-        appendAutoMemory(`用户：${userText.slice(0, 120)}；回答：${answer.slice(0, 120)}`)
+        if (useMemory) {
+          appendAutoMemory(`用户：${userText.slice(0, 120)}；回答：${answer.slice(0, 120)}`)
+        }
 
         const stopHook = runHooks(hooks, { event: 'Stop', cwd: process.cwd() })
         if (stopHook.output.length > 0) {
@@ -1515,7 +1048,6 @@ export function createTurn(
 
       for (const call of calls) {
         const info = list.find((tool) => tool.name === call.name)
-        const isAgent = call.name === 'agent'
         const isSkill = call.name === 'skill'
         const isAsk = call.name === 'ask'
         const startedAt = Date.now()
@@ -1531,7 +1063,7 @@ export function createTurn(
             topic: 'tool.before',
             payload: {
               name: call.name,
-              kind: info?.kind ?? (isAgent ? 'network' : isSkill || isAsk ? 'read' : 'unknown'),
+              kind: info?.kind ?? (isSkill || isAsk ? 'read' : 'unknown'),
               sessionId: sessionId ?? '',
               model: modelName,
             },
@@ -1545,19 +1077,9 @@ export function createTurn(
         if (preHook.blocked) {
           blocked = true
           output = copy.toolHookBlocked(call.name, preHook.output)
-        } else if (isAgent) {
-          output = yield* runAgentGroup(call.args, context.signal, {
-            definitions: agentDefinitions,
-            sources: list,
-            skills,
-            hooks,
-            copy,
-            ...(payload.effort === undefined ? {} : { effort: payload.effort }),
-            modelName,
-            onUsage: (usage) => {
-              turnOutputTokens += usage.outputTokens
-            },
-          })
+        } else if (toolVisibility === 'none') {
+          blocked = true
+          output = copy.denied(`当前模式（${activeMode?.name ?? 'chat'}）不开放工具调用`)
         } else if (isSkill) {
           const args = call.args as { name?: unknown }
           const name = typeof args.name === 'string' ? args.name : ''
@@ -1597,6 +1119,9 @@ export function createTurn(
           }
         } else if (info === undefined) {
           output = copy.unknownTool(call.name)
+        } else if (toolVisibility === 'read' && info.kind !== 'read') {
+          blocked = true
+          output = copy.denied(`当前模式（${activeMode?.name ?? ''}）仅允许只读工具`)
         } else {
           const approvalContext = [
             `用户请求：${userText.slice(0, 1200)}`,
@@ -1753,13 +1278,68 @@ export function createTurn(
     return { storage: typeof info?.storage === 'string' ? info.storage : null }
   }
 
-  function skills(): Array<{ readonly name: string; readonly description: string }> {
-    return loadSkills().map(({ name, description }) => ({ name, description }))
+  function skills(): Array<{
+    readonly name: string
+    readonly description: string
+    readonly body: string
+    readonly enabled: boolean
+  }> {
+    const state = loadExtensionState()
+    return loadSkills().map(({ name, description, body }) => ({
+      name,
+      description,
+      body,
+      enabled: state.skills[name] !== false,
+    }))
   }
 
-  function hooks(): { readonly config: Record<string, readonly { readonly matcher?: string; readonly command: string }[]>; readonly warnings: readonly string[] } {
+  function hooks(): {
+    readonly config: Record<string, readonly { readonly matcher?: string; readonly command: string }[]>
+    readonly warnings: readonly string[]
+    readonly entries: Array<{
+      readonly id: string
+      readonly event: string
+      readonly matcher?: string
+      readonly command: string
+      readonly enabled: boolean
+    }>
+  } {
     const loaded = loadHooks()
-    return { config: loaded.config, warnings: loaded.warnings }
+    const state = loadExtensionState()
+    return {
+      config: loaded.config,
+      warnings: loaded.warnings,
+      entries: hookEntries(loaded).map((entry) => ({
+        ...entry,
+        enabled: state.hooks[entry.id] !== false,
+      })),
+    }
+  }
+
+  function setSkillEnabled(input: { readonly name?: unknown; readonly enabled?: unknown }): {
+    readonly updated: boolean
+    readonly name: string
+    readonly enabled: boolean
+  } {
+    const name = typeof input.name === 'string' ? input.name.trim() : ''
+    const enabled = input.enabled === true
+    if (name.length === 0) return { updated: false, name, enabled }
+    const state = loadExtensionState()
+    saveExtensionState(setExtensionEnabled(state, 'skills', name, enabled), extensionStateFile())
+    return { updated: true, name, enabled }
+  }
+
+  function setHookEnabled(input: { readonly id?: unknown; readonly enabled?: unknown }): {
+    readonly updated: boolean
+    readonly id: string
+    readonly enabled: boolean
+  } {
+    const id = typeof input.id === 'string' ? input.id.trim() : ''
+    const enabled = input.enabled === true
+    if (id.length === 0) return { updated: false, id, enabled }
+    const state = loadExtensionState()
+    saveExtensionState(setExtensionEnabled(state, 'hooks', id, enabled), extensionStateFile())
+    return { updated: true, id, enabled }
   }
 
   return {
@@ -1781,7 +1361,7 @@ export function createTurn(
     setWorkspace,
     skills,
     hooks,
-    agents: agentList,
-    cancelAgent: cancelAgentRecord,
+    setSkillEnabled,
+    setHookEnabled,
   }
 }

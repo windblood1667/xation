@@ -11,7 +11,7 @@
 - 微内核（Go）+ 插件 SDK（TypeScript）
 - 默认插件：对话循环、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略、设置、引导、诊断、后台任务等（源码默认回声模型，发行组合使用 OpenAI 兼容模型；Anthropic、树形会话、用量日历等可选）
 - 端到端可用：输入一句话，回答流式逐字出现
-- 真模型插件：`plugins-official/model-openai`（OpenAI 兼容流式）与 `plugins-official/model-anthropic`（Anthropic）
+- 真模型插件：`plugins/model-openai`（OpenAI 兼容流式）与 `plugins/model-anthropic`（Anthropic）
 - 体检 25 段，全绿
 
 ## 跑起来
@@ -127,7 +127,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **结构化文件工具**：文件插件提供 `read`、`edit`、`write`、`list`、`glob`、`grep`、`rewind`、`worktree` 与 LSP 工具。修改已有文件时优先做精确局部替换；搜索不会沿符号链接跑出工作区。
 - **联网工具**：独立插件提供 `web_fetch` 和 `web_search`，分别抓取网页并转成可读文本、搜索标题/链接/摘要；它们属于联网工具，受权限模式与审批约束。
 - **图片输入**：`/attach <路径|clipboard>` 把图片附加到下一条消息；OpenAI 兼容模型会转换成 `image_url` 数据块，Anthropic 会转换成 base64 图片块。图片随用户消息写入会话记录，恢复会话后可继续发送给模型；格式按真实文件字节校验，不依赖扩展名。
-- **子代理**：模型可以调用内置 `agent` 工具，把独立任务交给隔离子代理；子代理能使用工作区工具、不写主会话记录。传 `tasks` 可并行执行；角色定义放在 `~/.xation/agents/*.md` 或项目内 `.xation/agents/*.md`，可用 `tools` 限制工具。终端实时显示名称、状态和最近进度，`/agents` 可查看并单独取消。
+- **子代理**：由独立插件 `tool-agent` 提供 `agent` 工具（经 `tool-hub` 聚合），把独立任务交给隔离子代理；子代理能使用工作区工具、不写主会话记录。传 `tasks` 可并行执行；角色定义放在 `~/.xation/agents/*.md` 或项目内 `.xation/agents/*.md`，可用 `tools` 限制工具、`model` 指定模型，调用时也可用 `model` 参数覆盖（使用当前 `chat-model` 提供者支持的模型名）。子代理需要交互审批的工具会被拒绝并说明原因；`/agents` 可查看任务并单独取消。
 - **模型提问**：模型可以调用内置 `ask` 工具提供选项并等待用户回答；界面显示 `> 选项` 列表和 `_Write your answer here...` 输入行，↑↓ 选择、←→ 移动光标、Enter 提交、鼠标可点。配置和回答不再在主聊天输入框里输入。
 - **技能**：在 `~/.xation/skills/<名字>/SKILL.md` 或项目内 `.xation/skills/<名字>/SKILL.md` 放说明，模型按需通过 `skill` 工具加载正文。
 - **自定义命令**：在 `~/.xation/commands/*.md` 或项目内 `.xation/commands/*.md` 放 markdown；`$ARGUMENTS` 会被替换，未知斜杠命令会当作普通输入交给模型。
@@ -259,15 +259,15 @@ node tools/build-plugin.mjs session-tree
 
 ## 用真模型
 
-同一个能力只允许一个实现：把 `plugins-official/model-openai` 放进 `plugins/`，移走 `plugins/model-echo`，然后：
+同一个能力只允许一个实现：运行时插件目录里 `model-openai` 与 `model-echo` 二选一，默认发行组合已经按 `tools/default-plugins.json` 选中 `plugins/model-openai`。构建并启动发行组合：
 
 ```bash
-./tools/go.sh -C kernel build -o /tmp/xation-kernel ./cmd/xation
+sh tools/build-dist.sh
 
 XATION_BASE_URL=https://api.example.com/v1 \
 XATION_API_KEY=sk-... \
 XATION_MODEL=your-model \
-/tmp/xation-kernel boot --runtime node --console channel-terminal plugins
+dist/xation/xation
 ```
 
 ## 打包
@@ -289,8 +289,7 @@ macOS 构建会自动做 **ad-hoc 签名**（`codesign -s -`），不需要 Appl
 ```
 kernel/             Go 内核：装载、排序、拉起、监督、登记
 sdk/                插件 SDK：握手、分帧、流式、取消、一次性令牌
-plugins/            默认插件（发布时打包成自包含模块）
-plugins-official/   源码仓库里的可选实现（Anthropic 等），发布时选择需要的打进 .xation/plugins
+plugins/            所有第一方插件源码（发布时按 tools/default-plugins.json 选择默认组合并打包成自包含模块）
 插件内 contracts/   每个插件自带的配套契约：消息形状、行为说明与一致性断言
 docs/               设计文档、计划、插件写作指南
 examples/           插件模板

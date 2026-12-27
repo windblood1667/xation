@@ -2,7 +2,7 @@ import type { ViewMessage, ViewState } from './store.ts'
 import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
-import type { LayoutBox, LayoutNode, LayoutResult, LayoutTheme } from './layout.ts'
+import type { LayoutBox, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme } from './layout.ts'
 import { computeLayout, layoutNaturalHeight, renderLayoutTemplate } from './layout.ts'
 import { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 import { formatDuration, formatTokens, paintMetricText } from './format.ts'
@@ -102,8 +102,8 @@ interface ScrollbarMetrics {
   readonly thumbStart: number
 }
 
-const ENTER_FULLSCREEN = '\x1b[?1049h\x1b[?25l'
-const LEAVE_FULLSCREEN = '\x1b[?25h\x1b[?1049l'
+const ENTER_FULLSCREEN = '\x1b[?1049h\x1b[?2004h\x1b[?25l'
+const LEAVE_FULLSCREEN = '\x1b[?25h\x1b[?2004l\x1b[?1049l'
 const WRAP_OFF = '\x1b[?7l'
 const WRAP_ON = '\x1b[?7h'
 const MOUSE_ON = '\x1b[?1003h\x1b[?1006h'
@@ -151,12 +151,12 @@ function paintBand(text: string, width: number, theme: Theme, focused: boolean):
   return (focused ? theme.selection : theme.surface)(`${text}${padding}`)
 }
 
-function rolePrefix(message: ViewMessage, theme: Theme): string {
+function rolePrefix(message: ViewMessage, theme: Theme, style?: LayoutStyle): string {
   switch (message.role) {
     case 'user':
-      return theme.cyan('> ')
+      return theme.cyan(style?.userPrefix ?? '> ')
     case 'assistant':
-      return theme.accent('· ')
+      return theme.accent(style?.assistantPrefix ?? '· ')
     case 'thinking':
       return theme.faint('│ ')
     case 'tool':
@@ -164,7 +164,9 @@ function rolePrefix(message: ViewMessage, theme: Theme): string {
     case 'agent':
       return theme.cyan('◇ ')
     case 'worked':
-      return `${theme.faint('└ ')}${theme.accent('◆ ')}`
+      return style?.workedPrefix !== undefined
+        ? theme.accent(style.workedPrefix)
+        : `${theme.faint('└ ')}${theme.accent('◆ ')}`
     case 'interrupted':
       return `${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}`
     case 'system':
@@ -393,7 +395,7 @@ export function createRenderer(
 
   function inputLine(state: ViewState, width: number, cursorVisible = true, promptOverride?: string): string {
     const prompt = promptOverride ?? layout.prompt
-    const text = state.input
+    const text = state.input.replace(/\r\n/g, '\n').replace(/[\r\n]/g, '↵')
     const room = Math.max(1, width - textWidth(prompt) - 2)
     const cursor = clamp(state.cursor, 0, text.length)
 
@@ -766,7 +768,7 @@ export function createRenderer(
     const insets = cached?.insets ?? []
     if (!cached) state.messages.forEach((message, index) => {
       if (index > 0) body.push('')
-      const prefix = rolePrefix(message, theme)
+      const prefix = rolePrefix(message, theme, themeLayout.style)
       const paint =
         message.role === 'system' && (message.tone ?? 'info') === 'info'
           ? (line: string) =>
@@ -887,8 +889,9 @@ export function createRenderer(
   }
 
   function composerHeight(state: ViewState): number {
-    if (state.ask === null) return 3
-    return (state.ask.keepInput === true ? 3 : 0) + 1
+    const rows = themeLayout.style?.composer === 'prompt' ? 2 : 3
+    if (state.ask === null || state.ask.keepInput === true) return rows
+    return 1
   }
 
   function preparePanel(
@@ -1157,6 +1160,33 @@ export function createRenderer(
     measure: () => 1,
     render: (state, box) => {
       const width = componentWidth(box)
+      if (themeLayout.style?.modeHint === true) {
+        const mode = state.status.mode
+        let label = '⏸ manual mode on · shift+tab to cycle'
+        let paint = theme.muted
+        if (mode === 'acceptEdits') {
+          label = '⏵⏵ accept edits on · shift+tab to cycle'
+          paint = theme.purple
+        } else if (mode === 'plan') {
+          label = '⏸ plan mode on · shift+tab to cycle'
+          paint = theme.greencyan
+        } else if (mode === 'auto') {
+          label = '⏵ auto mode on · shift+tab to cycle'
+          paint = theme.accent
+        } else if (mode === 'chat') {
+          label = '● chat mode on · shift+tab to cycle'
+          paint = theme.cyan
+        }
+        const text = truncate(label, Math.max(1, width - 2))
+        const line = ` ${paint(text)}`
+        statusHits = {
+          row: box.y + 1,
+          mode: { start: box.x + 1, end: box.x + 1 + textWidth(text) },
+          model: null,
+          effort: null,
+        }
+        return [line]
+      }
       const status = buildStatus(state, width)
       statusHits = {
         row: box.y + 1,
@@ -1266,11 +1296,11 @@ export function createRenderer(
   }
 
   function renderComposerComponent(state: ViewState, box: LayoutBox): string[] {
+    const style = themeLayout.style
     const width = componentWidth(box)
     const editorial = theme.editorial && width >= 36 && terminal.rows >= 12
-    const inset = width >= 64 ? 3 : 1
-    const space = ' '.repeat(inset)
-    const measure = width - 2 * inset
+    const composerStyle = style?.composer ?? (editorial ? 'rules' : 'box')
+    const ruleChar = style?.ruleChar ?? '─'
     const modal = state.modal
     const ask = state.ask
     const keepInput = ask?.keepInput === true
@@ -1278,23 +1308,51 @@ export function createRenderer(
     if (ask === null || keepInput) {
       inputRow = box.y + 2
       const active = !modal && !ask && state.focusCard < 0
-      const innerWidth = Math.max(0, width - 2)
-      if (editorial) {
-        const saved = layout.prompt
+      const saved = style?.prompt ?? layout.prompt
+      if (composerStyle === 'divider') {
+        const prompt = saved === 'Enter >' ? '> ' : saved
+        inputInset = box.x + textWidth(prompt)
+        const rule = theme.muted(ruleChar.repeat(width))
+        lines.push(rule)
+        lines.push(inputLine(state, width, active, theme.bold(prompt)))
+        lines.push(rule)
+      } else if (composerStyle === 'prompt') {
+        const prompt = saved === 'Enter >' ? '> ' : saved
+        inputInset = box.x + textWidth(prompt)
+        lines.push(theme.faint(ruleChar.repeat(width)))
+        lines.push(inputLine(state, width, active, prompt))
+      } else if (composerStyle === 'box') {
+        const innerWidth = Math.max(0, width - 2)
+        const prompt = saved === 'Enter >' ? '> ' : saved
+        inputInset = box.x + 1 + textWidth(prompt)
+        const borderPaint = active ? theme.accent : theme.muted
+        lines.push(borderPaint(`╭${ruleChar.repeat(innerWidth)}╮`))
+        lines.push(`${borderPaint('│')}${inputLine(state, innerWidth, active, prompt)}${borderPaint('│')}`)
+        lines.push(borderPaint(`╰${ruleChar.repeat(innerWidth)}╯`))
+      } else if (composerStyle === 'minimal') {
+        const inset = width >= 64 ? 1 : 0
+        const space = ' '.repeat(inset)
+        const measure = Math.max(0, width - 2 * inset)
+        const prompt = saved === 'Enter >' ? '> ' : saved
+        inputInset = box.x + inset + textWidth(prompt)
+        const topRule = space + theme.accent(ruleChar.repeat(measure))
+        const bottomRule = space + theme.faint(ruleChar.repeat(measure))
+        lines.push(topRule)
+        lines.push(space + theme.surface(inputLine(state, measure, active, prompt)))
+        lines.push(bottomRule)
+      } else {
+        const inset = width >= 64 ? 3 : 1
+        const space = ' '.repeat(inset)
+        const measure = width - 2 * inset
         const prompt = saved === '> ' || saved === 'Enter >' ? '' : saved
         inputInset = box.x + inset + textWidth(prompt)
-        const inputRule = space + theme.accent('─'.repeat(measure))
+        const inputRule = space + theme.accent(ruleChar.repeat(measure))
         lines.push(inputRule)
         lines.push(space + inputLine(state, measure, active, prompt))
         lines.push(inputRule)
-      } else {
-        inputInset = box.x + 1 + textWidth(layout.prompt)
-        lines.push(theme.muted(`╭${'─'.repeat(innerWidth)}╮`))
-        lines.push(`${theme.muted('│')}${inputLine(state, innerWidth, active, layout.prompt)}${theme.muted('│')}`)
-        lines.push(theme.muted(`╰${'─'.repeat(innerWidth)}╯`))
       }
     }
-    if (ask !== null) lines.push('')
+    if (ask !== null && !keepInput) lines.push('')
     return lines
   }
 
@@ -1303,6 +1361,16 @@ export function createRenderer(
     readonly insets: number[]
     readonly spans: Array<{ id: string; start: number; end: number }>
     readonly ends: Array<{ lines: number; spans: number; treeOpen: boolean }>
+    readonly treeOpen: boolean
+  }
+
+  function timelineAgentOpener(width: number, editorial: boolean, margin: number): string {
+    const labels = copyFor(layout.language).timeline
+    const inset = width >= 64 ? 3 : 1
+    const space = ' '.repeat(inset)
+    return editorial
+      ? space + theme.accent(padToWidth(labels.agent, margin - inset)) + theme.accent('◆ ')
+      : theme.accent(padToWidth(labels.agent, margin)) + theme.accent('◆ ')
   }
 
   function buildTimelineBody(
@@ -1315,7 +1383,11 @@ export function createRenderer(
     useCache = true,
   ): TimelineBody {
     const copy = copyFor(layout.language)
-    const inset = width >= 64 ? 3 : 1
+    const style = themeLayout.style
+    const streamTimeline = style?.timelineStyle === 'stream'
+    const bannerStyle = style?.banner ?? (editorial ? 'editorial' : 'minimal')
+    const ruleChar = style?.ruleChar ?? '─'
+    const inset = streamTimeline ? (width >= 64 ? 1 : 0) : (width >= 64 ? 3 : 1)
     const space = ' '.repeat(inset)
     const measure = width - 2 * inset
     const modal = state.modal
@@ -1344,19 +1416,75 @@ export function createRenderer(
     }
     let treeOpen = last?.treeOpen ?? false
     const agentOpener = (margin: number): string =>
-      editorial
-        ? space + theme.accent(padToWidth(copy.timeline.agent, margin - inset)) + theme.accent('◆ ')
-        : theme.accent(padToWidth(copy.timeline.agent, margin)) + theme.accent('◆ ')
-    if (editorial && layout.banner && empty && !modal) {
-      const entry = (label: string, value: string): string =>
-        space + theme.accent(padToWidth(label, 11)) + truncate(value, Math.max(1, measure - 11))
-      body.push('', entry(copy.empty.project, state.cwd || '.'),
-        entry(copy.empty.model, state.status.model || copy.empty.notConfigured),
-        entry(copy.empty.plugins, String(state.plugins.length)), '')
-      if (baseHeight + bodyGap >= 12) {
-        body.push(entry(copy.empty.start, copy.empty.startHint),
-          entry(copy.empty.appearance, copy.empty.appearanceHint),
-          entry(copy.empty.sessions, copy.empty.sessionsHint), '')
+      timelineAgentOpener(width, editorial, margin)
+    if (editorial && layout.banner && empty && !modal && bannerStyle !== 'off') {
+      if (bannerStyle === 'mascot') {
+        const title = style?.bannerTitle ?? 'Claude Code'
+        const art = [
+          ' ▐▛███▜▌ ',
+          '▝▜█████▛▘',
+          '  ▘▘ ▝▝  ',
+        ]
+        const modelText = state.status.model || copy.empty.notConfigured
+        const modelLine = state.effort !== null
+          ? `${modelText} with ${state.effort} effort`
+          : modelText
+        const info = [
+          theme.bold(title),
+          theme.muted(truncate(modelLine, Math.max(1, measure - 13))),
+          theme.muted(truncate(state.cwd || '.', Math.max(1, measure - 13))),
+        ]
+        body.push('')
+        for (let i = 0; i < art.length; i += 1) {
+          body.push(`${space}${theme.accent(art[i] ?? '')}   ${info[i] ?? ''}`)
+        }
+        body.push('')
+      } else if (bannerStyle === 'card') {
+        const cardWidth = Math.min(measure, 72)
+        const inner = Math.max(10, cardWidth - 4)
+        const title = style?.bannerTitle ?? 'xation'
+        const topLabel = ` ${title} `
+        const topFill = Math.max(0, cardWidth - 3 - textWidth(topLabel))
+        const row = (text: string): string =>
+          `${space}${theme.accent('│')} ${padToWidth(truncate(text, inner), inner)} ${theme.accent('│')}`
+        const kv = (label: string, value: string): string =>
+          row(`${padToWidth(label, 10)}${truncate(value, Math.max(1, inner - 10))}`)
+        body.push(
+          '',
+          `${space}${theme.accent('╭' + ruleChar)}${theme.bold(theme.accent(topLabel))}${theme.accent(ruleChar.repeat(topFill) + '╮')}`,
+          kv(copy.empty.project, state.cwd || '.'),
+          kv(copy.empty.model, state.status.model || copy.empty.notConfigured),
+          kv(copy.empty.plugins, String(state.plugins.length)),
+          `${space}${theme.accent('╰' + ruleChar.repeat(Math.max(0, cardWidth - 2)) + '╯')}`,
+          '',
+        )
+        if (baseHeight + bodyGap >= 14) {
+          body.push(
+            `${space}${theme.faint(truncate(copy.empty.startHint, measure))}`,
+            '',
+          )
+        }
+      } else if (bannerStyle === 'minimal') {
+        const title = style?.bannerTitle ?? 'xation'
+        const bar = theme.accent('▍ ')
+        body.push(
+          '',
+          `${space}${bar}${theme.bold(theme.accent(title))}`,
+          `${space}${bar}${theme.muted(truncate(state.status.model || copy.empty.notConfigured, Math.max(1, measure - 2)))}`,
+          `${space}${bar}${theme.faint(truncate(state.cwd || '.', Math.max(1, measure - 2)))}`,
+          '',
+        )
+      } else {
+        const entry = (label: string, value: string): string =>
+          space + theme.accent(padToWidth(label, 11)) + truncate(value, Math.max(1, measure - 11))
+        body.push('', entry(copy.empty.project, state.cwd || '.'),
+          entry(copy.empty.model, state.status.model || copy.empty.notConfigured),
+          entry(copy.empty.plugins, String(state.plugins.length)), '')
+        if (baseHeight + bodyGap >= 12) {
+          body.push(entry(copy.empty.start, copy.empty.startHint),
+            entry(copy.empty.appearance, copy.empty.appearanceHint),
+            entry(copy.empty.sessions, copy.empty.sessionsHint), '')
+        }
       }
     }
     if (!editorial && state.messages.length === 0 && layout.banner) {
@@ -1365,6 +1493,19 @@ export function createRenderer(
       const renderMessage = (message: ViewMessage, index: number): void => {
         if (message.role === 'user') treeOpen = false
         if (message.role === 'worked') {
+          if (streamTimeline) {
+            if (index > 0) appendBody('', Infinity)
+            const marker = rolePrefix(message, theme, style)
+            const prefix = `${space}${marker}`
+            const firstInset = textWidth(stripAnsi(prefix))
+            const available = Math.max(4, width - firstInset - inset)
+            const paint = (line: string): string => paintMetricText(line, theme, theme.faint)
+            wrap(message.text, available).forEach((line, lineIndex) => {
+              appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${' '.repeat(firstInset)}${paint(line)}`, firstInset)
+            })
+            treeOpen = false
+            return
+          }
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
           const available = Math.max(4, width - margin - 4 - (editorial ? inset : 0))
@@ -1382,6 +1523,18 @@ export function createRenderer(
           return
         }
         if (message.role === 'interrupted') {
+          if (streamTimeline) {
+            if (index > 0) appendBody('', Infinity)
+            const prefix = `${space}${theme.accent(`${INTERRUPTED_ICON} `)}`
+            const firstInset = textWidth(stripAnsi(prefix))
+            const available = Math.max(4, width - firstInset - inset)
+            const paint = (line: string): string => paintMetricText(line, theme, theme.faint)
+            wrap(message.text, available).forEach((line, lineIndex) => {
+              appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${' '.repeat(firstInset)}${paint(line)}`, firstInset)
+            })
+            treeOpen = false
+            return
+          }
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
           const available = Math.max(4, width - margin - 4 - (editorial ? inset : 0))
@@ -1426,7 +1579,7 @@ export function createRenderer(
           const margin = width >= 64 ? 9 : 0
           const indent = editorial && margin > 0 ? space : ''
           const rail = `${indent}  `
-          const marker = rolePrefix(message, theme)
+          const marker = rolePrefix(message, theme, style)
           const prefix = `${indent}${marker}`
           const firstInset = textWidth(stripAnsi(prefix))
           const available = Math.max(2, width - firstInset - (editorial ? inset : 0))
@@ -1441,17 +1594,17 @@ export function createRenderer(
         }
         const node = message.role !== 'user'
         const chain = node && treeOpen
-        const margin = width >= 64 ? 9 : 0
+        const margin = streamTimeline ? 0 : (width >= 64 ? 9 : 0)
         const gutter = ' '.repeat(margin)
-        const rail = gutter + (node ? theme.faint('│ ') : '  ')
-        const opensAgent = node && !chain && margin > 0
+        const rail = streamTimeline ? `${space}  ` : gutter + (node ? theme.faint('│ ') : '  ')
+        const opensAgent = !streamTimeline && node && !chain && margin > 0
         if (node) treeOpen = true
         if (opensAgent) {
           if (index > 0 && layout.spacing === 1) body.push('')
           appendBody(agentOpener(margin), Infinity)
           if (layout.spacing === 1) appendBody(rail, Infinity)
         } else if (index > 0 && layout.spacing === 1) {
-          appendBody(chain ? rail : '', Infinity)
+          appendBody(chain && !streamTimeline ? rail : '', Infinity)
         }
         const label = message.role === 'user' ? copy.timeline.user : ''
         const marker =
@@ -1463,10 +1616,12 @@ export function createRenderer(
                     ? '├ '
                     : '◇ ',
               )
-            : rolePrefix(message, theme)
+            : rolePrefix(message, theme, style)
         const prefix = editorial && margin
           ? space + theme.accent(padToWidth(label, margin - inset)) + (message.role === 'user' ? '  ' : marker)
-          : theme.accent(padToWidth(margin ? label : '', margin)) + marker
+          : streamTimeline
+            ? space + marker
+            : theme.accent(padToWidth(margin ? label : '', margin)) + marker
         const firstInset = textWidth(stripAnsi(prefix))
         const railInset = margin + PREFIX_WIDTH
         const available = Math.max(2, width - Math.max(firstInset, railInset) - (editorial ? inset : 0))
@@ -1580,7 +1735,7 @@ export function createRenderer(
         expand: state.expandTools, expanded: state.expandedCards, body, insets, spans, ends,
       }
     }
-    return { body, insets, spans, ends }
+    return { body, insets, spans, ends, treeOpen }
   }
 
   function renderTranscriptComponent(state: ViewState, box: LayoutBox): string[] {
@@ -1593,21 +1748,37 @@ export function createRenderer(
     const bodyGap = state.messages.length > 0 ? 1 : 0
     const backHeight = state.scroll > 0 && modal === null && ask === null ? 1 : 0
     const baseHeight = box.height + backHeight
-    const { body, insets, spans } = buildTimelineBody(
+    const { body, insets, spans, treeOpen } = buildTimelineBody(
       state, width, editorial, reverse, baseHeight, bodyGap,
     )
     const appendBody = (line: string, insetValue: number): void => {
       insets[body.length] = insetValue
       body.push(line)
     }
+    const style = themeLayout.style
+    const streamTimeline = style?.timelineStyle === 'stream'
+    const inset = streamTimeline ? (width >= 64 ? 1 : 0) : (width >= 64 ? 3 : 1)
+    const space = ' '.repeat(inset)
+    const transientMargin = streamTimeline ? 0 : (width >= 64 ? 9 : 0)
+    const appendTransientOpener = (): void => {
+      if (streamTimeline || treeOpen || transientMargin === 0) return
+      if (state.messages.length > 0 && layout.spacing === 1) appendBody('', Infinity)
+      appendBody(timelineAgentOpener(width, editorial, transientMargin), Infinity)
+    }
     if (state.compaction !== null) {
-      const margin = width >= 64 ? 9 : 0
-      const gutter = ' '.repeat(margin)
-      appendBody(`${gutter}${theme.faint('│')}`, Infinity)
-      appendBody(`${gutter}${theme.faint('└ ')}${compactionLine(state, width - margin - 2)}`, Infinity)
+      if (streamTimeline) {
+        if (state.messages.length > 0) appendBody('', Infinity)
+        appendBody(`${space}${compactionLine(state, Math.max(4, width - inset))}`, Infinity)
+      } else {
+        const margin = transientMargin
+        const gutter = ' '.repeat(margin)
+        appendTransientOpener()
+        appendBody(`${gutter}${theme.faint('│')}`, Infinity)
+        appendBody(`${gutter}${theme.faint('└ ')}${compactionLine(state, width - margin - 2)}`, Infinity)
+      }
     } else if (state.busy) {
-      const frames = ['-', '\\', '|', '/']
-      const frame = frames[Math.floor(state.status.elapsedMs / 1000) % frames.length] ?? '-'
+      const frames = style?.spinnerFrames ?? (streamTimeline ? ['·', '✢', '✳', '✶', '✻', '✽'] : ['-', '\\', '|', '/'])
+      const frame = frames[Math.floor(state.status.elapsedMs / 160) % frames.length] ?? frames[0] ?? '·'
       const working = fillFormat(layout.workingFormat, {
         time: formatDuration(state.status.elapsedMs),
         tokens: formatTokens(state.status.tokens),
@@ -1619,14 +1790,24 @@ export function createRenderer(
             band: 3,
           })
         : working
-      const margin = width >= 64 ? 9 : 0
-      const gutter = ' '.repeat(margin)
-      appendBody(`${gutter}${theme.faint('│')}`, Infinity)
-      appendBody(`${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`, margin + 4)
+      if (streamTimeline) {
+        if (state.messages.length > 0) appendBody('', Infinity)
+        appendBody(`${space}${theme.accent(frame)} ${painted}`, inset + 2)
+      } else {
+        const margin = transientMargin
+        const gutter = ' '.repeat(margin)
+        appendTransientOpener()
+        appendBody(`${gutter}${theme.faint('│')}`, Infinity)
+        appendBody(`${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`, margin + 4)
+      }
     }
     if (notice?.area === 'tree' && !modal && !ask && !state.scroll) {
-      const margin = width >= 64 ? 9 : 0
-      appendBody(' '.repeat(margin) + theme.faint('└ ') + theme.accent(truncate(notice.text, Math.max(1, width - margin - 2))), Infinity)
+      if (streamTimeline) {
+        appendBody(`${space}${theme.accent(truncate(notice.text, Math.max(1, width - inset)))}`, Infinity)
+      } else {
+        const margin = width >= 64 ? 9 : 0
+        appendBody(' '.repeat(margin) + theme.faint('└ ') + theme.accent(truncate(notice.text, Math.max(1, width - margin - 2))), Infinity)
+      }
     }
     const previewMax = Math.max(0, body.length - baseHeight)
     maxWheelScroll = previewMax === 0 ? 0 : body.length - Math.max(1, baseHeight - 1)
@@ -1950,11 +2131,23 @@ export function createRenderer(
     return canvas.slice(0, height)
   }
 
-  function classicTransientLines(state: ViewState, width: number, includeNotice: boolean): string[] {
+  function classicTransientLines(
+    state: ViewState,
+    width: number,
+    includeNotice: boolean,
+    treeOpen: boolean,
+  ): string[] {
     const lines: string[] = []
     const margin = width >= 64 ? 9 : 0
     const gutter = ' '.repeat(margin)
+    const editorial = theme.editorial && width >= 36 && terminal.rows >= 12
+    const appendOpener = (): void => {
+      if (treeOpen || margin === 0) return
+      if (state.messages.length > 0 && layout.spacing === 1) lines.push('')
+      lines.push(timelineAgentOpener(width, editorial, margin))
+    }
     if (state.compaction !== null) {
+      appendOpener()
       lines.push(
         `${gutter}${theme.faint('│')}`,
         `${gutter}${theme.faint('└ ')}${compactionLine(state, width - margin - 2)}`,
@@ -1973,6 +2166,7 @@ export function createRenderer(
             band: 3,
           })
         : working
+      appendOpener()
       lines.push(
         `${gutter}${theme.faint('│')}`,
         `${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`,
@@ -2000,6 +2194,7 @@ export function createRenderer(
     const editorial = theme.editorial && columns >= 36 && rows >= 12
     let committedDesired: string[] = []
     let liveTranscript: string[] = []
+    let treeOpen = false
     if (state.setup === null && !state.transcript) {
       const built = buildTimelineBody(
         state,
@@ -2009,6 +2204,7 @@ export function createRenderer(
         rows,
         state.messages.length > 0 ? 1 : 0,
       )
+      treeOpen = built.treeOpen
       if (state.messages.length === 0) {
         classicCommittedCount = 0
         classicCommittedIds = []
@@ -2103,7 +2299,7 @@ export function createRenderer(
         : chrome
       const tail = [
         ...liveTranscript,
-        ...classicTransientLines(state, columns, !noticePlaced),
+        ...classicTransientLines(state, columns, !noticePlaced, treeOpen),
       ]
       const room = Math.max(0, maxLive - chromeLines.length)
       const visibleTail = tail.length > room ? tail.slice(tail.length - room) : tail

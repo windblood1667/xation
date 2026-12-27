@@ -12,17 +12,10 @@ if (!name) {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const home = path.resolve(homeArg ?? process.env['XATION_HOME'] ?? path.join(os.homedir(), '.xation'))
-const candidates = [
-  path.join(root, 'plugins', name),
-  path.join(root, 'plugins-official', name),
-]
-const source = candidates.find((candidate) =>
-  fs.existsSync(path.join(candidate, 'manifest.json')),
-)
-
-if (source === undefined) {
+const source = path.join(root, 'plugins', name)
+if (!fs.existsSync(path.join(source, 'manifest.json'))) {
   console.error(
-    `找不到插件 ${name}。下一步：确认 plugins/ 或 plugins-official/ 下有同名目录和 manifest.json`,
+    `找不到插件 ${name}。下一步：确认 plugins/ 下有同名目录和 manifest.json`,
   )
   process.exit(2)
 }
@@ -47,6 +40,11 @@ fs.writeFileSync(path.join(target, 'manifest.json'), `${JSON.stringify(manifest,
 for (const extra of ['system.default.md', 'tui.json', 'tui.schema.json']) {
   const from = path.join(source, extra)
   if (fs.existsSync(from)) fs.copyFileSync(from, path.join(target, extra))
+}
+
+const themes = path.join(source, 'themes')
+if (fs.existsSync(themes)) {
+  fs.cpSync(themes, path.join(target, 'themes'), { recursive: true })
 }
 
 console.log(`已构建 ${name} → ${target}`)

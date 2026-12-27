@@ -7,11 +7,48 @@ const DEFAULT_FETCH_CHARS = 20_000
 const MAX_FETCH_CHARS = 100_000
 const DEFAULT_SEARCH_LIMIT = 5
 const MAX_SEARCH_LIMIT = 10
+const MAX_REDIRECTS = 5
 
 export interface WebOptions {
   readonly fetchImpl?: typeof fetch
   readonly timeoutMs?: number
   readonly searchUrl?: string
+}
+
+function isPrivateIpv4(hostname: string): boolean {
+  const parts = hostname.split('.')
+  if (parts.length !== 4) return false
+  const octets = parts.map((part) => (/^\d+$/.test(part) ? Number(part) : NaN))
+  if (octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return false
+  const [a = -1, b = -1] = octets
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  return false
+}
+
+function isBlockedHostname(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (isPrivateIpv4(host)) return true
+  if (host === '::' || host === '::1') return true
+  if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true
+  if (host.startsWith('::ffff:')) {
+    const mapped = host.slice('::ffff:'.length)
+    if (isPrivateIpv4(mapped)) return true
+    const hexParts = mapped.split(':')
+    if (hexParts.length === 2) {
+      const high = Number.parseInt(hexParts[0] ?? '', 16)
+      const low = Number.parseInt(hexParts[1] ?? '', 16)
+      if (Number.isInteger(high) && Number.isInteger(low)) {
+        const ipv4 = `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`
+        if (isPrivateIpv4(ipv4)) return true
+      }
+    }
+  }
+  return false
 }
 
 function parseUrl(raw: string, label: string): URL {
@@ -27,6 +64,9 @@ function parseUrl(raw: string, label: string): URL {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`${label}只支持 http 或 https：${url.protocol}。下一步：换成网页地址`)
+  }
+  if (isBlockedHostname(url.hostname)) {
+    throw new Error(`${label}拒绝访问本机或内网地址：${url.hostname}。下一步：换成公网 http 或 https 地址`)
   }
   return url
 }
@@ -80,21 +120,37 @@ export function createWebTools(options: WebOptions = {}): Tools {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const response = await fetchImpl(url, {
-        method: 'GET',
-        headers: {
-          accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5',
-          'user-agent': 'Xation/0.0 (+https://xation.dev)',
-        },
-        signal: controller.signal,
-      })
-      const body = await readLimited(response, MAX_RESPONSE_BYTES)
-      if (!response.ok) {
-        throw new Error(
-          `${label}失败（${response.status}）。下一步：检查地址是否可访问，或稍后重试`,
-        )
+      let current = url
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+        const response = await fetchImpl(current, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5',
+            'user-agent': 'Xation/0.0 (+https://xation.dev)',
+          },
+          signal: controller.signal,
+        })
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location')
+          if (location === null || location.length === 0) {
+            throw new Error(`${label}跳转缺少目标地址。下一步：换一个直接可访问的地址`)
+          }
+          if (hop === MAX_REDIRECTS) {
+            throw new Error(`${label}跳转次数过多。下一步：使用最终地址重试`)
+          }
+          current = parseUrl(new URL(location, current).href, label)
+          continue
+        }
+        const body = await readLimited(response, MAX_RESPONSE_BYTES)
+        if (!response.ok) {
+          throw new Error(
+            `${label}失败（${response.status}）。下一步：检查地址是否可访问，或稍后重试`,
+          )
+        }
+        return { response, body }
       }
-      return { response, body }
+      throw new Error(`${label}跳转次数过多。下一步：使用最终地址重试`)
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error(`${label}超时（${timeoutMs}ms）。下一步：检查网络或缩短响应内容`)

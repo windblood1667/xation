@@ -27,6 +27,7 @@ plugins/hello/
 
 - `provides`：我提供什么能力、什么版本；同一个能力同一时间只能有一个实现。
 - `requires`：我需要什么能力、什么版本范围；启动时版本不满足会直接拒绝。
+- `optionalRequires`：可选能力；有提供者就绑定并参与排序，没有就跳过，消费者用 `runtime.has(能力名)` 或 `available()` 判断。
 
 ## 入口
 
@@ -107,6 +108,10 @@ await settings.call('register', {
 ```
 
 `kind` 支持 `boolean` / `choice` / `text` / `secret`。频道插件会把注册项拼进 `/config`，值仍然通过 `settings.get` / `settings.all` 读取；没有注册的键不会出现在界面里。
+
+## 注册界面组件
+
+插件需要把自己的内容放进终端布局时，声明 `optionalRequires` 中的 `ui` 能力，并携带 `contracts/ui/` 副本。用 `ui.call('registerComponent', ...)` 注册组件、用 `registerVariable` 注册可引用变量；终端主题按组件标识引用，点击动作经 `ui.invoke` 回到所属插件。完整约定与示例见 [terminal-themes.md](terminal-themes.md)。
 
 ## 装上
 

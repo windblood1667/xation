@@ -105,6 +105,7 @@ export interface ViewState {
   readonly modal: ViewModal | null
   readonly plugins: readonly string[]
   readonly cwd: string
+  readonly sessionName: string
   readonly contextPct: number | null
   readonly contextDangerAt: number
   readonly effort: string | null
@@ -165,6 +166,7 @@ export type ViewEvent =
   | { readonly type: 'modal'; readonly modal: ViewModal | null }
   | { readonly type: 'plugins'; readonly plugins: readonly string[] }
   | { readonly type: 'cwd'; readonly text: string }
+  | { readonly type: 'session'; readonly name: string }
   | {
       readonly type: 'usage'
       readonly inputTokens: number
@@ -198,6 +200,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     modal: null,
     plugins: [],
     cwd: '',
+    sessionName: '',
     contextPct: null,
     contextDangerAt: CONTEXT_LIMIT_PERCENT,
     effort: null,
@@ -394,6 +397,8 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, plugins: event.plugins }
     case 'cwd':
       return { ...state, cwd: event.text }
+    case 'session':
+      return { ...state, sessionName: event.name }
     case 'usage':
       return {
         ...state,

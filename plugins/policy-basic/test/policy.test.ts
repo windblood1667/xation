@@ -166,3 +166,10 @@ test('未知模式被拒绝并给出可选值', () => {
   const policy = createPolicy('manual', () => EMPTY_RULES)
   assert.throws(() => policy.setMode('yolo'), /下一步/)
 })
+
+test('deny 策略拒绝所有工具调用，包括只读操作', async () => {
+  const policy = createPolicy('deny', () => ({ allow: ['read', 'write'], ask: [], deny: [] }))
+  assert.equal((await policy.decide({ tool: { name: 'read', kind: 'read' } })).decision, 'deny')
+  assert.equal((await policy.decide({ tool: { name: 'write', kind: 'edit' } })).decision, 'deny')
+  assert.equal((await policy.decide({ tool: { name: 'run', kind: 'execute' } })).decision, 'deny')
+})

@@ -90,3 +90,39 @@ test('stream 显式设置超时仍然生效', async (t) => {
     }
   }, (error: unknown) => error instanceof Error && error.name === 'TimeoutError')
 })
+
+function encodeFrame(message: Record<string, unknown>): Buffer {
+  const payload = Buffer.from(JSON.stringify(message), 'utf8')
+  const header = Buffer.alloc(4)
+  header.writeUInt32BE(payload.length, 0)
+  return Buffer.concat([header, payload])
+}
+
+test('单个读块包含大量流式帧时完整送达，不误判为背压断开', async (t) => {
+  const stub = await startStubServer(t)
+  const client = createClient('channel-terminal', 'chat-loop', async () => stub.binding, () => {})
+  t.after(() => client.close())
+
+  const total = 1200
+  const received: string[] = []
+  const reading = (async () => {
+    for await (const value of client.stream('turn', { text: 'hi' })) {
+      received.push(String((value as { readonly text?: unknown }).text ?? ''))
+    }
+  })()
+  await until(() => stub.requests.length === 1)
+  const request = stub.requests[0]
+  const socket = stub.sockets[0]
+  assert.ok(request !== undefined && socket !== undefined)
+  const id = request['id']
+  const frames: Buffer[] = []
+  for (let index = 0; index < total; index++) {
+    frames.push(encodeFrame({ type: 'stream', id, payload: { type: 'text', text: `c${index}` } }))
+  }
+  frames.push(encodeFrame({ type: 'end', id }))
+  socket.write(Buffer.concat(frames))
+  await reading
+  assert.equal(received.length, total)
+  assert.equal(received[0], 'c0')
+  assert.equal(received[total - 1], `c${total - 1}`)
+})

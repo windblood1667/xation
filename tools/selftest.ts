@@ -27,13 +27,13 @@ const stages: readonly Stage[] = [
   { name: 'test:contracts', command: 'node tools/test-contracts.ts' },
   {
     name: 'test:plugins',
-    command: 'node --test sdk/test/*.test.ts tui/test/*.test.ts plugins/*/test/*.test.ts plugins-official/*/test/*.test.ts',
+    command: 'node --test sdk/test/*.test.ts tui/test/*.test.ts plugins/*/test/*.test.ts',
   },
   { name: 'test:fault', command: 'sh tools/go.sh -C kernel test -count=1 -run TestFault -v ./...' },
   {
     name: 'test:security',
     command:
-      'node --test plugins/tool-fs/test/security.test.ts plugins-official/model-openai/test/security.test.ts',
+      'node --test plugins/tool-fs/test/security.test.ts plugins/model-openai/test/security.test.ts',
   },
   { name: 'test:swap', command: 'sh tools/smoke-swap.sh' },
   { name: 'test:session', command: 'sh tools/smoke-session.sh' },

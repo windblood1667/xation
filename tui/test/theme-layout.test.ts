@@ -1,0 +1,336 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createRenderer } from '../src/render.ts'
+import { MARGIN_DARK_COLORS } from '../src/theme.ts'
+import { applyEvent, initialState } from '../src/store.ts'
+import { parseLayoutTheme } from '../src/layout.ts'
+import { stripAnsi } from '../src/wrap.ts'
+
+function terminal(columns: number, rows: number): {
+  write(text: string): void
+  output(): string
+  readonly columns: number
+  readonly rows: number
+} {
+  let buffer = ''
+  return {
+    write(text: string) { buffer += text },
+    output: () => buffer,
+    columns,
+    rows,
+  }
+}
+
+function rowsOf(output: string, count: number): string[] {
+  const result = Array.from({ length: count }, () => '')
+  const pattern = /\x1b\[(\d+);1H\x1b\[K([^\x1b]*)/g
+  for (const match of output.matchAll(pattern)) {
+    const row = Number(match[1]) - 1
+    if (row >= 0 && row < count) result[row] = stripAnsi(match[2] ?? '')
+  }
+  return result
+}
+
+const COLS = {
+  width: 100,
+  rows: 20,
+}
+
+test('layout theme can place the composer above the transcript', () => {
+  const out = terminal(COLS.width, COLS.rows)
+  const renderer = createRenderer(out, {
+    color: false,
+    colors: MARGIN_DARK_COLORS,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'top',
+      root: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'composer', height: 'auto' },
+          { type: 'component', component: 'transcript', grow: 1 },
+          { type: 'component', component: 'statusline', height: 1 },
+        ],
+      },
+    }),
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'world' })
+  renderer.render(state)
+  const rows = rowsOf(out.output(), COLS.rows)
+  assert.ok(rows.slice(0, 3).some((row) => row.includes('─')), rows.slice(0, 4).join('\n'))
+  const messageRow = rows.findIndex((row) => row.includes('hello'))
+  assert.ok(messageRow >= 3, rows.join('\n'))
+})
+
+test('layout theme can place the composer in a right column', () => {
+  const out = terminal(COLS.width, COLS.rows)
+  const renderer = createRenderer(out, {
+    color: false,
+    colors: MARGIN_DARK_COLORS,
+    layout: { language: 'en' },
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'right',
+      root: {
+        type: 'row',
+        children: [
+          {
+            type: 'column',
+            grow: 1,
+            children: [
+              { type: 'component', component: 'transcript', grow: 1 },
+              { type: 'component', component: 'statusline', height: 1 },
+            ],
+          },
+          { type: 'component', component: 'composer', width: 30, height: 'auto' },
+        ],
+      },
+    }),
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: 'left side message' })
+  state = applyEvent(state, { type: 'status', status: { mode: 'auto', model: 'm' } })
+  renderer.render(state)
+  const rows = rowsOf(out.output(), COLS.rows)
+  const inputRow = rows.findIndex((row) => row.slice(70).includes('>'))
+  assert.ok(inputRow >= 0, rows.join('\n'))
+  const statusRow = rows.findIndex((row) => row.includes('auto'))
+  assert.ok(statusRow >= 0)
+  assert.equal(renderer.hit(2, statusRow + 1), 'mode')
+})
+
+test('layout lines resolve session and plugin variables with fill', () => {
+  const out = terminal(60, 6)
+  const renderer = createRenderer(out, {
+    color: false,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'line',
+      root: {
+        type: 'column',
+        children: [
+          { type: 'line', template: '{session} {fill} {jobs.running}', height: 1 },
+          { type: 'component', component: 'composer', grow: 1 },
+        ],
+      },
+    }),
+  })
+  renderer.setVariables({ 'jobs.running': '2 running' })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'session', name: 'Storage review' })
+  renderer.render(state)
+  const first = rowsOf(out.output(), 6)[0] ?? ''
+  assert.ok(first.startsWith('Storage review'))
+  assert.ok(first.trimEnd().endsWith('2 running'))
+})
+
+test('layout split switches the composition when the terminal is narrow', () => {
+  const layout = parseLayoutTheme({
+    version: 1,
+    name: 'responsive',
+    root: {
+      type: 'split',
+      when: { minWidth: 90 },
+      wide: {
+        type: 'row',
+        children: [
+          { type: 'component', component: 'transcript', grow: 1 },
+          { type: 'component', component: 'composer', width: 30 },
+        ],
+      },
+      narrow: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'composer', height: 'auto' },
+          { type: 'component', component: 'transcript', grow: 1 },
+        ],
+      },
+    },
+  })
+  for (const [columns, rightSide] of [[100, true], [70, false]] as const) {
+    const out = terminal(columns, 12)
+    const renderer = createRenderer(out, { color: false, layout: { language: 'en' }, themeLayout: layout })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, { type: 'user', text: 'message' })
+    renderer.render(state)
+    const rows = rowsOf(out.output(), 12)
+    const inputRow = rows.findIndex((row) => row.includes('│>'))
+    assert.ok(inputRow >= 0, rows.join('\n'))
+    assert.equal((rows[inputRow]?.indexOf('│>') ?? 0) > 50, rightSide, rows.join('\n'))
+  }
+})
+
+test('transcript direction reverse puts the newest turn at the top', () => {
+  const out = terminal(80, 18)
+  const renderer = createRenderer(out, {
+    color: false,
+    colors: MARGIN_DARK_COLORS,
+    layout: { language: 'en' },
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'reverse',
+      root: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'transcript', grow: 1, direction: 'reverse' },
+          { type: 'component', component: 'composer', height: 'auto' },
+        ],
+      },
+    }),
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'user', text: 'FIRST-TURN' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'first answer' })
+  state = applyEvent(state, { type: 'user', text: 'SECOND-TURN' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a2', text: 'second answer' })
+  renderer.render(state)
+  const content = rowsOf(out.output(), 18).join('\n')
+  assert.ok(content.indexOf('SECOND-TURN') < content.indexOf('FIRST-TURN'), content)
+})
+
+test('registered components render their own content and action hit regions', () => {
+  const out = terminal(70, 12)
+  const renderer = createRenderer(out, {
+    color: false,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'contribution',
+      root: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'demo.jobs', height: 'auto' },
+          { type: 'component', component: 'composer', grow: 1 },
+        ],
+      },
+    }),
+  })
+  renderer.setComponents([{
+    id: 'demo.jobs',
+    title: 'Jobs',
+    body: 'one task running',
+    actions: [{ id: 'stop', label: 'Stop' }],
+  }])
+  renderer.render(initialState('fullscreen'))
+  const rows = rowsOf(out.output(), 12)
+  const actionRow = rows.findIndex((row) => row.includes('[Stop]')) + 1
+  assert.ok(actionRow > 0, rows.join('\n'))
+  const column = (rows[actionRow - 1]?.indexOf('[Stop]') ?? 0) + 1
+  assert.deepEqual(renderer.hitComponent(column, actionRow), {
+    componentId: 'demo.jobs',
+    actionId: 'stop',
+  })
+})
+
+test('plugin-contributed text and variables cannot inject terminal control sequences', () => {
+  const out = terminal(70, 8)
+  const renderer = createRenderer(out, {
+    color: false,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'safe',
+      root: {
+        type: 'column',
+        children: [
+          { type: 'line', template: '{demo.value} {fill}', height: 1 },
+          { type: 'component', component: 'demo.panel', height: 'auto' },
+          { type: 'component', component: 'composer', grow: 1 },
+        ],
+      },
+    }),
+  })
+  renderer.setVariables({ 'demo.value': 'safe\x1b[31mred' })
+  renderer.setComponents([{
+    id: 'demo.panel',
+    title: '\x1b[31mTitle',
+    body: 'body\x1b[32mgreen',
+    actions: [{ id: 'run', label: '\x1b[31mRun' }],
+  }])
+  renderer.render(initialState('fullscreen'))
+  const rendered = out.output()
+  assert.ok(!rendered.includes('\x1b[31m'))
+  assert.ok(!rendered.includes('\x1b[32m'))
+  assert.ok(stripAnsi(rendered).includes('[Run]'))
+})
+
+test('theme notification component replaces the legacy overlay position', () => {
+  const out = terminal(60, 8)
+  const renderer = createRenderer(out, {
+    color: false,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'notice',
+      root: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'notification', height: 'auto' },
+          { type: 'component', component: 'composer', grow: 1 },
+        ],
+      },
+    }),
+  })
+  renderer.render(initialState('fullscreen'))
+  renderer.notify('saved to disk', 'status')
+  assert.equal((out.output().match(/✓ saved to disk/g) ?? []).length, 1)
+})
+
+test('theme style tokens render box composer, card banner, and stream prefixes', () => {
+  const out = terminal(80, 18)
+  const renderer = createRenderer(out, {
+    color: false,
+    colors: MARGIN_DARK_COLORS,
+    layout: { language: 'en', banner: true },
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'claude-style',
+      style: {
+        composer: 'box',
+        prompt: '❯ ',
+        banner: 'card',
+        bannerTitle: 'Claude Code',
+        timelineStyle: 'stream',
+        userPrefix: '❯ ',
+        assistantPrefix: '● ',
+        workedPrefix: '✻ ',
+      },
+      root: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'transcript', grow: 1 },
+          { type: 'component', component: 'composer', height: 'auto' },
+        ],
+      },
+    }),
+  })
+  let state = initialState('fullscreen')
+  renderer.render(state)
+  const emptyText = rowsOf(out.output(), 18).join('\n')
+  assert.match(emptyText, /╭─ Claude Code/)
+  assert.match(emptyText, /╰─+╯/)
+  assert.match(emptyText, /│❯/)
+
+  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'world' })
+  renderer.render(state)
+  const chatText = rowsOf(out.output(), 18).join('\n')
+  assert.match(chatText, /❯ hello/)
+  assert.match(chatText, /● world/)
+})
+
+test('theme style rejects invalid composer value', () => {
+  assert.throws(
+    () =>
+      parseLayoutTheme({
+        version: 1,
+        name: 'bad-style',
+        style: { composer: 'invalid' },
+        root: {
+          type: 'column',
+          children: [{ type: 'component', component: 'composer', grow: 1 }],
+        },
+      }),
+    /Invalid theme layout/,
+  )
+})

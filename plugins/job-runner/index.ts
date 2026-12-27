@@ -1,9 +1,20 @@
 import { serve } from '../../sdk/src/index.ts'
+import type { Client } from '../../sdk/src/index.ts'
 import { createJobs } from './jobs.ts'
+import type { UiActionRequest } from './contracts/ui/types.ts'
 
-const jobs = createJobs(process.env['XATION_WORKSPACE'] ?? process.cwd())
+let ui: Client | null = null
 
-await serve({
+function reportUiError(error: unknown): void {
+  process.stderr.write(`job-runner UI: ${error instanceof Error ? error.message : String(error)}\n`)
+}
+
+const jobs = createJobs(
+  process.env['XATION_WORKSPACE'] ?? process.cwd(),
+  () => { void publishUi().catch(reportUiError) },
+)
+
+const runtime = await serve({
   name: 'job-runner',
   version: '0.0.1',
   provides: { jobs: '1.0.0' },
@@ -17,3 +28,52 @@ await serve({
     currentWorkspace: () => ({ workspace: jobs.currentWorkspace() }),
   },
 })
+
+ui = runtime.has('ui') ? runtime.client('ui') : null
+const UI_OWNER = 'job-runner'
+const UI_COMPONENT = 'job-runner.jobs'
+
+async function publishUi(): Promise<void> {
+  if (ui === null) return
+  const all = jobs.list()
+  const running = all.filter((job) => job.status === 'running').length
+  const body =
+    all.length === 0
+      ? 'No jobs in this workspace'
+      : all.slice(-3).map((job) => `${job.id}  ${job.status}  ${job.command.slice(0, 48)}`).join('\n')
+  await ui.call('registerComponent', {
+    owner: UI_OWNER,
+    component: {
+      id: UI_COMPONENT,
+      title: 'Background jobs',
+      body,
+      actions: running > 0 ? [{ id: 'stop-latest', label: 'Stop latest' }] : [],
+    },
+  })
+  await ui.call('registerVariable', {
+    owner: UI_OWNER,
+    variable: { id: 'job-runner.running', value: String(running) },
+  })
+}
+
+if (ui !== null) {
+  void publishUi().catch(reportUiError)
+  void (async () => {
+    try {
+      for await (const value of ui.stream(
+        'watchOwner',
+        { owner: UI_OWNER },
+        { timeoutMs: 2_000_000_000 },
+      )) {
+        const request = value as UiActionRequest
+        if (request.componentId !== UI_COMPONENT || request.actionId !== 'stop-latest') continue
+        const latest = jobs.list().find((job) => job.status === 'running')
+        if (latest !== undefined) jobs.stop(latest.id)
+        else await publishUi()
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return
+      reportUiError(error)
+    }
+  })()
+}

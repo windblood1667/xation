@@ -22,8 +22,9 @@ mkdir -p "$PLUGINS"
 cp -R "$ROOT/sdk" "$WS/sdk"
 cp -R "$ROOT/tui" "$WS/tui"
 
-for plugin in "$ROOT"/plugins/*; do
-  cp -R "$plugin" "$PLUGINS/$(basename "$plugin")"
+. "$ROOT/tools/plugin-sets.sh"
+for plugin in $OFFLINE_PLUGINS; do
+  cp -R "$ROOT/plugins/$plugin" "$PLUGINS/$plugin"
 done
 cp -R "$ROOT/examples/hello" "$PLUGINS/hello"
 

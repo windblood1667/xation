@@ -11,7 +11,9 @@ import { createReviewer } from './review.ts'
 
 function initialMode(): Mode {
   const value = process.env['XATION_MODE']
-  return value === 'acceptEdits' || value === 'plan' || value === 'auto' ? value : 'manual'
+  return value === 'acceptEdits' || value === 'plan' || value === 'auto' || value === 'deny'
+    ? value
+    : 'manual'
 }
 
 function parseToolKind(value: unknown): ToolKind | undefined {

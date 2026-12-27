@@ -22,7 +22,6 @@
     "tools/**/*.ts",
     "sdk/**/*.ts",
     "tui/**/*.ts",
-    "plugins/**/*.ts",
-    "plugins-official/**/*.ts"
+    "plugins/**/*.ts"
   ]
 }

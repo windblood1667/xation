@@ -10,8 +10,6 @@ test('主循环英文界面提示不包含中文', () => {
     copy.compactNoWindow,
     copy.compactSummarized(copy.compactSourceUsage, 3),
     copy.toolHookBlocked('write', 'exit 2'),
-    copy.subagentMissingTask,
-    copy.subagentNoAnswer,
     copy.skillMissing('demo', 'read'),
     copy.askMissingQuestion,
     copy.askCancelled,

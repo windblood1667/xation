@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "top-input",
+  "palette": "margin-dark",
+  "root": {
+    "type": "split",
+    "when": { "minWidth": 76 },
+    "wide": {
+      "type": "column",
+      "children": [
+        { "type": "component", "component": "composer", "height": "auto" },
+        { "type": "component", "component": "message-gap", "height": "auto" },
+        {
+          "type": "row",
+          "grow": 1,
+          "children": [
+            { "type": "component", "component": "transcript", "grow": 1, "direction": "forward" },
+            { "type": "component", "component": "panel", "width": 36, "height": "auto" }
+          ]
+        },
+        { "type": "component", "component": "statusline", "height": 1 },
+        { "type": "component", "component": "shortcuts", "height": 1 }
+      ]
+    },
+    "narrow": {
+      "type": "column",
+      "children": [
+        { "type": "component", "component": "composer", "height": "auto" },
+        { "type": "component", "component": "transcript", "grow": 1, "direction": "forward" },
+        { "type": "component", "component": "statusline", "height": 1 }
+      ]
+    }
+  }
+}

@@ -41,3 +41,15 @@ test('jobs: 切换工作区后新任务在新目录运行', async () => {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('jobs: 启动、停止和自然结束都会通知界面刷新', async () => {
+  let changes = 0
+  const jobs = createJobs(process.cwd(), () => { changes += 1 })
+  const started = jobs.start(`"${process.execPath}" -e "process.exit(0)"`)
+  await jobs.wait(started.id)
+  assert.ok(changes >= 2)
+  const long = jobs.start(`"${process.execPath}" -e "setTimeout(()=>{},5000)"`)
+  assert.equal(jobs.stop(long.id), true)
+  await jobs.wait(long.id)
+  assert.ok(changes >= 4)
+})

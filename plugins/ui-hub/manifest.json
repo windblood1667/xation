@@ -1,0 +1,6 @@
+{
+  "name": "ui-hub",
+  "version": "0.0.1",
+  "main": "index.ts",
+  "provides": { "ui": "1.0.0" }
+}

@@ -29,7 +29,7 @@ function append(target: string[], chunk: string): void {
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES)
 }
 
-export function createJobs(workspace: string) {
+export function createJobs(workspace: string, onChange?: () => void) {
   const jobs = new Map<string, Job>()
   const completions = new Map<string, Promise<JobSummary>>()
   let next = 1
@@ -74,12 +74,14 @@ export function createJobs(workspace: string) {
         child.on('close', (code) => {
           if (job.status !== 'stopped') job.status = code === 0 ? 'done' : 'failed'
           job.exitCode = code
+          onChange?.()
           resolve(summary(job))
         })
       })
       completions.set(id, completion)
 
       jobs.set(id, job)
+      onChange?.()
       return summary(job)
     },
 
@@ -111,11 +113,13 @@ export function createJobs(workspace: string) {
       if (job.status !== 'running') return false
       job.child.kill()
       job.status = 'stopped'
+      onChange?.()
       return true
     },
 
     setWorkspace(next: string) {
       root = path.resolve(next)
+      onChange?.()
       return { workspace: root }
     },
 

@@ -55,6 +55,16 @@ function isCsiFinal(code: number): boolean {
   return code >= 0x40 && code <= 0x7e
 }
 
+const PASTE_START = '\x1b[200~'
+const PASTE_END = '\x1b[201~'
+
+function normalizePaste(raw: string): string {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
+}
+
 export function parseKeyChunk(input: string, final = false): ParsedKeyChunk {
   const characters = Array.from(input)
   const keys: Key[] = []
@@ -62,6 +72,21 @@ export function parseKeyChunk(input: string, final = false): ParsedKeyChunk {
   let index = 0
   while (index < characters.length) {
     const rest = characters.slice(index).join('')
+
+    if (rest.startsWith(PASTE_START)) {
+      const end = rest.indexOf(PASTE_END, PASTE_START.length)
+      if (end < 0) {
+        if (!final) return { keys, pending: rest }
+        const body = normalizePaste(rest.slice(PASTE_START.length))
+        if (body.length > 0) keys.push({ type: 'text', text: body })
+        return { keys, pending: '' }
+      }
+      const body = normalizePaste(rest.slice(PASTE_START.length, end))
+      if (body.length > 0) keys.push({ type: 'text', text: body })
+      index += Array.from(rest.slice(0, end + PASTE_END.length)).length
+      continue
+    }
+
     const mouse = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(rest)
 
     if (mouse !== null) {

@@ -1,5 +1,7 @@
 # plugagent MVP 实施计划：让模型说出第一句话
 
+> 状态：已归档历史计划（2026-12-07）。其中的 `packages/` 目录结构、阶段数等已被后续实现取代；当前以 `README.md`、`AGENTS.md`、`CLAUDE.md` 为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用真实架构（微内核 + 三个插件）跑通一次端到端对话：用户输入一句话，终端上逐字出现模型的回答。

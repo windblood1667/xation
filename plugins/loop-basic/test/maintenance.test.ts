@@ -93,6 +93,7 @@ test('clear: 清空当前对话并换一个新会话 id', async () => {
   assert.notEqual(cleared.id, before.id)
   assert.equal(loop.history().length, 0)
   assert.equal((await loop.info()).messages, 0)
+  assert.equal((await loop.info()).turns, 0)
 })
 
 test('compact: 手动压缩后返回丢弃数量并保留最近消息', async () => {
@@ -105,6 +106,7 @@ test('compact: 手动压缩后返回丢弃数量并保留最近消息', async ()
   const result = await loop.compact()
   assert.ok(result.dropped > 0)
   assert.ok(result.messages < before)
+  assert.equal((await loop.info()).turns, 8)
   assert.equal(loop.history()[0]?.role, 'system')
   assert.equal(result.summarized, true)
 })

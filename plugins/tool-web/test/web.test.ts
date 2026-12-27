@@ -97,3 +97,36 @@ test('web_search: 空查询被拒绝', async () => {
     /需要关键词/,
   )
 })
+
+test('web_fetch: 拒绝本机与内网地址', async () => {
+  const tools = createWebTools()
+  for (const url of [
+    'http://127.0.0.1:8080/secret',
+    'http://localhost/admin',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.1/internal',
+    'http://192.168.1.1/',
+    'http://[::1]:3000/',
+  ]) {
+    await assert.rejects(
+      async () => tools.call({ name: 'web_fetch', args: { url } }),
+      /本机或内网/,
+    )
+  }
+})
+
+test('web_fetch: 拒绝跳转到内网地址', async () => {
+  const tools = createWebTools({
+    fetchImpl: fakeFetch(
+      () =>
+        new Response('', {
+          status: 302,
+          headers: { location: 'http://127.0.0.1:9999/secret' },
+        }),
+    ),
+  })
+  await assert.rejects(
+    async () => tools.call({ name: 'web_fetch', args: { url: 'https://example.test/redirect' } }),
+    /本机或内网/,
+  )
+})
