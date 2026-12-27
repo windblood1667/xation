@@ -15,6 +15,7 @@ export interface Hub {
   setWorkspace(path: string): Promise<{ workspace: string; warnings: readonly string[] }>
   sources(): Promise<readonly { readonly name: string; readonly info: unknown }[]>
   reloadSource(name: string): Promise<unknown>
+  invalidate(): void
   describe(): {
     readonly capability: string
     readonly version: string
@@ -24,7 +25,9 @@ export interface Hub {
   }
 }
 
-export function createHub(sources: readonly SourceClient[]): Hub {
+export function createHub(sources: readonly SourceClient[] | (() => readonly SourceClient[])): Hub {
+  const currentSources = (): readonly SourceClient[] =>
+    typeof sources === 'function' ? sources() : sources
   let cached: { descriptors: readonly ToolDescriptor[]; byName: Map<string, SourceClient> } | null = null
   let errors: string[] = []
 
@@ -32,8 +35,9 @@ export function createHub(sources: readonly SourceClient[]): Hub {
     descriptors: readonly ToolDescriptor[]
     byName: Map<string, SourceClient>
   }> {
+    const active = currentSources()
     const results = await Promise.allSettled(
-      sources.map(async (source) => ({ source, tools: await source.list() })),
+      active.map(async (source) => ({ source, tools: await source.list() })),
     )
     const descriptors: ToolDescriptor[] = []
     const byName = new Map<string, SourceClient>()
@@ -87,10 +91,11 @@ export function createHub(sources: readonly SourceClient[]): Hub {
     },
 
     async setWorkspace(path) {
+      const active = currentSources()
       const warnings: string[] = []
       let succeeded = 0
 
-      for (const source of sources) {
+      for (const source of active) {
         if (source.setWorkspace === undefined) continue
         try {
           const result = await source.setWorkspace(path)
@@ -104,7 +109,7 @@ export function createHub(sources: readonly SourceClient[]): Hub {
       }
 
       cached = null
-      if (sources.length > 0 && succeeded === 0) {
+      if (active.length > 0 && succeeded === 0) {
         throw new Error(
           `所有工具来源都切换失败：${warnings.join('；')}。下一步：检查工具插件状态`,
         )
@@ -114,8 +119,9 @@ export function createHub(sources: readonly SourceClient[]): Hub {
     },
 
     async sources() {
+      const active = currentSources()
       return Promise.all(
-        sources.map(async (source) => {
+        active.map(async (source) => {
           if (source.describe === undefined) return { name: source.name, info: null }
           try {
             return { name: source.name, info: await source.describe() }
@@ -130,7 +136,7 @@ export function createHub(sources: readonly SourceClient[]): Hub {
     },
 
     async reloadSource(name) {
-      const source = sources.find((entry) => entry.name === name)
+      const source = currentSources().find((entry) => entry.name === name)
       if (source === undefined) {
         throw new Error(`没有这个工具来源：${name}。下一步：先查看工具来源列表`)
       }
@@ -141,11 +147,15 @@ export function createHub(sources: readonly SourceClient[]): Hub {
       return source.reload()
     },
 
+    invalidate() {
+      cached = null
+    },
+
     describe() {
       return {
         capability: 'tool',
         version: '1.0.0',
-        sources: sources.map((source) => source.name),
+        sources: currentSources().map((source) => source.name),
         tools: cached?.descriptors.map((tool) => tool.name) ?? [],
         errors,
       }

@@ -40,3 +40,73 @@ fi
 BLOCKED=$(printf '执行命令\n' | XATION_MODE=auto XATION_AUTO_PROVIDER=ask XATION_WORKSPACE="$WORKSPACE" XATION_SESSION_DIR="$WORK/sessions" "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
 printf '%s' "$BLOCKED" | grep -q 'Denied:'
 printf '需要审批而管道无法交互时，命令被拒绝\n'
+
+OPEN_ASSEMBLY="$WORK/open-assembly"
+mkdir -p "$OPEN_ASSEMBLY/tool-custom" "$OPEN_ASSEMBLY/model-custom"
+for plugin in policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-hub loop-basic job-runner channel-terminal; do
+  ln -s "$ROOT/plugins/$plugin" "$OPEN_ASSEMBLY/$plugin"
+done
+
+cat > "$OPEN_ASSEMBLY/tool-custom/manifest.json" <<'EOF'
+{"name":"tool-custom","version":"0.0.1","main":"index.ts","provides":{"tool-custom":"1.0.0"},"optionalRequires":{"tool":"^1.0.0"}}
+EOF
+cat > "$OPEN_ASSEMBLY/tool-custom/index.ts" <<'EOF'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
+
+await serve({
+  name: 'tool-custom',
+  version: '0.0.1',
+  provides: { 'tool-custom': '1.0.0' },
+  optionalRequires: { tool: '^1.0.0' },
+  methods: {
+    list: () => [{ name: 'custom_ping', kind: 'read', description: 'third-party ping', parameters: { type: 'object' } }],
+    call: (payload) => {
+      const name = String((payload as { name?: unknown } | null)?.name ?? '')
+      if (name !== 'custom_ping') throw new Error(`未知工具：${name}。下一步：检查 list`)
+      return 'pong-from-thirdparty'
+    },
+    describe: () => ({ capability: 'tool-custom', sourceKind: 'custom', version: '1.0.0', tools: ['custom_ping'] }),
+  },
+  async onReady(runtime) {
+    if (!runtime.has('tool')) return
+    await attachToHub(
+      runtime.client('tool'),
+      { name: 'tool-custom', owner: 'tool-custom', binding: runtime.binding() },
+      'tool-custom',
+    )
+  },
+})
+EOF
+
+cat > "$OPEN_ASSEMBLY/model-custom/manifest.json" <<'EOF'
+{"name":"model-custom","version":"0.0.1","main":"index.ts","provides":{"chat-model":"1.0.0"}}
+EOF
+cat > "$OPEN_ASSEMBLY/model-custom/index.ts" <<'EOF'
+import { serve } from '../../sdk/src/index.ts'
+
+await serve({
+  name: 'model-custom',
+  version: '0.0.1',
+  provides: { 'chat-model': '1.0.0' },
+  methods: {
+    async *stream(payload) {
+      const request = payload as { messages: Array<{ role: string; content: string }> }
+      const last = request.messages.at(-1)
+      if (last?.role === 'tool') {
+        yield { type: 'text', text: `第三方返回：${last.content}` }
+        yield { type: 'usage', inputTokens: 1, outputTokens: 1, contextWindow: 8192 }
+        yield { type: 'done', reason: 'stop' }
+        return
+      }
+      yield { type: 'tool_call', call: { id: 'custom-1', name: 'custom_ping', args: {} } }
+      yield { type: 'done', reason: 'tool_calls' }
+    },
+    describe: () => ({ model: 'fake-custom', contextWindow: 8192 }),
+  },
+})
+EOF
+
+CUSTOM_OUT=$(printf '测第三方工具\n' | XATION_MODE=auto XATION_AUTO_PROVIDER=allow-all XATION_WORKSPACE="$WORKSPACE" XATION_SESSION_DIR="$WORK/custom-sessions" "$BIN" boot --runtime node --console channel-terminal "$OPEN_ASSEMBLY" 2>&1)
+printf '%s\n' "$CUSTOM_OUT"
+printf '%s' "$CUSTOM_OUT" | grep -q '第三方返回：pong-from-thirdparty'
+printf '开放登记：未知第三方工具插件零改动接入 tool-hub 并被调用成功\n'

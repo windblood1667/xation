@@ -1,4 +1,4 @@
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 import { createLspBridge } from './lsp.ts'
 import { createTools } from './tools.ts'
 import type { ToolCall } from './tools.ts'
@@ -14,6 +14,7 @@ await serve({
   name: 'tool-fs',
   version: '0.0.1',
   provides: { 'tool-fs': '1.1.0' },
+  optionalRequires: { tool: '^1.0.0' },
   methods: {
     list: () => tools.list(),
     call: (payload) => tools.call(payload as ToolCall),
@@ -33,5 +34,13 @@ await serve({
       workspace: tools.currentWorkspace(),
       tools: tools.list().map((tool) => tool.name),
     }),
+  },
+  async onReady(runtime) {
+    if (!runtime.has('tool')) return
+    await attachToHub(
+      runtime.client('tool'),
+      { name: 'tool-fs', owner: 'tool-fs', binding: runtime.binding() },
+      'tool-fs',
+    )
   },
 })

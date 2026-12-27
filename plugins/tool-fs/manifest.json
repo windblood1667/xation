@@ -2,5 +2,6 @@
   "name": "tool-fs",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "tool-fs": "1.1.0" }
+  "provides": { "tool-fs": "1.1.0" },
+  "optionalRequires": { "tool": "^1.0.0" }
 }

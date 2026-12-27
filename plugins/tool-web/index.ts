@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 import type { ToolCall } from './contracts/tool/types.ts'
 import { createWebTools } from './web.ts'
 
@@ -11,6 +11,7 @@ await serve({
   name: 'tool-web',
   version: '0.1.0',
   provides: { 'tool-web': '1.0.0' },
+  optionalRequires: { tool: '^1.0.0' },
   methods: {
     list: () => tools.list(),
     call: (payload) => tools.call(payload as ToolCall),
@@ -28,5 +29,13 @@ await serve({
       version: '1.0.0',
       tools: tools.list().map((tool) => tool.name),
     }),
+  },
+  async onReady(runtime) {
+    if (!runtime.has('tool')) return
+    await attachToHub(
+      runtime.client('tool'),
+      { name: 'tool-web', owner: 'tool-web', binding: runtime.binding() },
+      'tool-web',
+    )
   },
 })

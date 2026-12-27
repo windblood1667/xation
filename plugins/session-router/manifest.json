@@ -2,10 +2,5 @@
   "name": "session-router",
   "version": "0.1.0",
   "main": "index.ts",
-  "provides": { "session": "1.0.0" },
-  "optionalRequires": {
-    "session-jsonl": "^1.0.0",
-    "session-tree": "^1.0.0",
-    "session-memory": "^1.0.0"
-  }
+  "provides": { "session": "1.0.0" }
 }

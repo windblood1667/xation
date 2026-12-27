@@ -2,6 +2,8 @@ import path from 'node:path'
 
 import { serve, xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
+import { createBackendRegistry } from './registry.ts'
+import type { AttachedBackend } from './registry.ts'
 import { createRouter } from './router.ts'
 import type { Backend, BackendSession, Router } from './types.ts'
 
@@ -11,8 +13,8 @@ const indexFile =
     ? path.join(xationHome(), 'session-index.json')
     : path.join(process.env['XATION_SESSION_DIR'], 'session-index.json'))
 
-function clientBackend(name: string, client: Client): Backend {
-  return {
+function clientBackend(name: string, client: Client): AttachedBackend {
+  const backend: Backend = {
     name,
     async append(input) {
       return (await client.call('append', input)) as { seq: number }
@@ -30,58 +32,32 @@ function clientBackend(name: string, client: Client): Backend {
       return (await client.call('remove', input)) as { removed: boolean }
     },
   }
+  return { backend, close: () => client.close() }
+}
+
+const registry = createBackendRegistry((name, binding) =>
+  clientBackend(name, runtime.peer(`session-${name}`, binding)),
+)
+
+function currentRouter(): Router {
+  return createRouter({ indexFile, backends: registry.backends() })
 }
 
 const runtime = await serve({
   name: 'session-router',
   version: '0.1.0',
   provides: { session: '1.0.0' },
-  optionalRequires: {
-    'session-jsonl': '^1.0.0',
-    'session-tree': '^1.0.0',
-    'session-memory': '^1.0.0',
-  },
   methods: {
-    append: async (payload) => {
-      const router = await currentRouter()
-      return router.append(payload as Parameters<Router['append']>[0])
-    },
-    load: async (payload) => {
-      const router = await currentRouter()
-      return router.load(payload as Parameters<Router['load']>[0])
-    },
-    latest: async () => (await currentRouter()).latest(),
-    list: async () => (await currentRouter()).list(),
-    create: async (payload) => {
-      const router = await currentRouter()
-      return router.create(payload as Parameters<Router['create']>[0])
-    },
-    backends: async () => (await currentRouter()).backends(),
-    storageOf: async (payload) => {
-      const router = await currentRouter()
-      return router.storageOf(payload as Parameters<Router['storageOf']>[0])
-    },
-    convert: async (payload) => {
-      const router = await currentRouter()
-      return router.convert(payload as Parameters<Router['convert']>[0])
-    },
-    remove: async (payload) => {
-      const router = await currentRouter()
-      return router.remove(payload as Parameters<Router['remove']>[0])
-    },
-    describe: async () => (await currentRouter()).describe(),
+    attach: (payload, context) => registry.attach(payload, context.signal),
+    append: (payload) => currentRouter().append(payload as Parameters<Router['append']>[0]),
+    load: (payload) => currentRouter().load(payload as Parameters<Router['load']>[0]),
+    latest: () => currentRouter().latest(),
+    list: () => currentRouter().list(),
+    create: (payload) => currentRouter().create(payload as Parameters<Router['create']>[0]),
+    backends: () => currentRouter().backends(),
+    storageOf: (payload) => currentRouter().storageOf(payload as Parameters<Router['storageOf']>[0]),
+    convert: (payload) => currentRouter().convert(payload as Parameters<Router['convert']>[0]),
+    remove: (payload) => currentRouter().remove(payload as Parameters<Router['remove']>[0]),
+    describe: () => currentRouter().describe(),
   },
 })
-
-const optional: ReadonlyArray<readonly [string, string]> = [
-  ['jsonl', 'session-jsonl'],
-  ['tree', 'session-tree'],
-  ['memory', 'session-memory'],
-]
-async function currentRouter(): Promise<Router> {
-  const backends: Backend[] = []
-  for (const [name, capability] of optional) {
-    if (await runtime.available(capability)) backends.push(clientBackend(name, runtime.client(capability)))
-  }
-  return createRouter({ indexFile, backends })
-}

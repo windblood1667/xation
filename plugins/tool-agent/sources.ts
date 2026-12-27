@@ -121,3 +121,41 @@ export function createToolSources(specs: readonly ToolSourceSpec[]): ToolSources
     },
   }
 }
+
+export function createHubToolSources(
+  toolClient: Client,
+  exclude: readonly string[] = ['agent'],
+): ToolSources {
+  const excluded = new Set(exclude)
+
+  return {
+    names: () => ['tool'],
+
+    async list() {
+      const descriptors = (await toolClient.call('list', {}, { idempotent: true })) as readonly ToolDescriptor[]
+      return descriptors.filter((tool) => !excluded.has(tool.name))
+    },
+
+    async call(name, args, signal) {
+      signal?.throwIfAborted()
+      if (excluded.has(name)) {
+        throw new Error(`子代理不能调用 ${name}。下一步：直接使用其他工作区工具`)
+      }
+      return (await toolClient.call(
+        'call',
+        { name, args },
+        signal === undefined ? {} : { signal },
+      )) as string
+    },
+
+    async setWorkspace(path) {
+      // tool-hub 会向全部工具来源广播 setWorkspace，这里不能反向调用以免无限递归。
+      return { workspace: path, warnings: [] }
+    },
+
+    async describe() {
+      // tool-hub.sources() 会调用本插件的 describe，这里不能反向调用以免死锁。
+      return []
+    },
+  }
+}

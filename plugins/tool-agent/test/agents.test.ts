@@ -398,3 +398,37 @@ test('子代理：缺少任务或未知角色给出可操作的提示', async ()
   assert.match(await service.run({}), /task/)
   assert.match(await service.run({ task: 'x', name: 'missing' }), /missing/)
 })
+
+test('子代理：经 tool-hub 消费工具时自动过滤自身、透传第三方工具且不递归回调', async () => {
+  const { createHubToolSources } = await import('../sources.ts')
+  const calls: Array<{ method: string; payload: unknown }> = []
+  const fakeHub: Client = {
+    async call(method, payload) {
+      calls.push({ method, payload })
+      if (method === 'list') {
+        return [
+          { name: 'read', kind: 'read', description: '读', parameters: {} },
+          { name: 'custom_ping', kind: 'read', description: '第三方', parameters: {} },
+          { name: 'agent', kind: 'read', description: '子代理', parameters: {} },
+        ]
+      }
+      if (method === 'call') return 'pong'
+      throw new Error(`不应调用 ${method}。下一步：检查递归保护`)
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+
+  const hubSources = createHubToolSources(fakeHub)
+  assert.deepEqual(
+    (await hubSources.list()).map((entry) => entry.name),
+    ['read', 'custom_ping'],
+  )
+  assert.equal(await hubSources.call('custom_ping', {}), 'pong')
+  await assert.rejects(() => hubSources.call('agent', {}), /子代理不能调用 agent/)
+  assert.deepEqual(await hubSources.setWorkspace('/tmp/ws'), { workspace: '/tmp/ws', warnings: [] })
+  assert.deepEqual(await hubSources.describe(), [])
+  assert.equal(calls.some((entry) => entry.method === 'setWorkspace' || entry.method === 'sources'), false)
+})

@@ -53,7 +53,7 @@ export function createRouter(options: RouterOptions): Router {
   function defaultStorage(): string {
     const name = defaultName()
     if (name.length === 0) {
-      throw new Error('没有安装会话存储插件。下一步：安装 session-jsonl 或 session-tree')
+      throw new Error('没有安装会话存储插件。下一步：安装至少一个会话存储插件')
     }
     return name
   }

@@ -1,4 +1,4 @@
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 import { createCommandTool } from './tool.ts'
 import type { ToolCall } from './contracts/tool/types.ts'
 
@@ -8,6 +8,7 @@ await serve({
   name: 'tool-cmd',
   version: '0.0.1',
   provides: { 'tool-cmd': '1.1.0' },
+  optionalRequires: { tool: '^1.0.0' },
   methods: {
     list: () => tool.list(),
     call: (payload) => tool.call(payload as ToolCall),
@@ -21,5 +22,13 @@ await serve({
       workspace: tool.currentWorkspace(),
       tools: tool.list().map((entry) => entry.name),
     }),
+  },
+  async onReady(runtime) {
+    if (!runtime.has('tool')) return
+    await attachToHub(
+      runtime.client('tool'),
+      { name: 'tool-cmd', owner: 'tool-cmd', binding: runtime.binding() },
+      'tool-cmd',
+    )
   },
 })

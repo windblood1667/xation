@@ -29,6 +29,7 @@ interface Checkpoint {
   readonly absolute: string
   readonly content: string
   readonly at: number
+  readonly seq?: number
 }
 
 function inside(workspace: string, target: string): string {
@@ -72,6 +73,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
     options.directory ??
     process.env['XATION_CHECKPOINT_DIR'] ??
     path.join(xationHome(), 'checkpoints')
+  let checkpointSeq = 0
 
   function checkpointFolder(target: string): string {
     const hash = crypto.createHash('sha256').update(target).digest('hex').slice(0, 16)
@@ -88,14 +90,19 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
     const folder = checkpointFolder(target)
     fs.mkdirSync(folder, { recursive: true })
 
+    const seq = ++checkpointSeq
     const record: Checkpoint = {
       path: path.relative(workspace, target),
       absolute: target,
       content,
       at: options.now?.() ?? Date.now(),
+      seq,
     }
     fs.writeFileSync(
-      path.join(folder, `${record.at}-${Math.random().toString(16).slice(2, 8)}.json`),
+      path.join(
+        folder,
+        `${record.at}-${String(seq).padStart(6, '0')}-${Math.random().toString(16).slice(2, 8)}.json`,
+      ),
       JSON.stringify(record),
       'utf8',
     )
@@ -136,7 +143,11 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
     for (const record of allCheckpoints()) {
       if (record.at <= at) continue
       const current = firstAfter.get(record.absolute)
-      if (current === undefined || record.at < current.at) {
+      if (
+        current === undefined ||
+        record.at < current.at ||
+        (record.at === current.at && (record.seq ?? 0) < (current.seq ?? 0))
+      ) {
         firstAfter.set(record.absolute, record)
       }
     }
@@ -173,7 +184,13 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           ) as Checkpoint
           if (!record.absolute.startsWith(workspace + path.sep)) continue
           if (target !== undefined && record.absolute !== target) continue
-          if (best === null || record.at > best.at) best = record
+          if (
+            best === null ||
+            record.at > best.at ||
+            (record.at === best.at && (record.seq ?? 0) > (best.seq ?? 0))
+          ) {
+            best = record
+          }
         } catch {
           // 坏掉的检查点跳过，不影响其余记录
         }

@@ -134,3 +134,66 @@ test('工具聚合：reloadSource 调用来源的 reload', async () => {
   assert.equal(reloads, 1)
   await assert.rejects(() => hub.reloadSource('missing'), /没有这个工具来源/)
 })
+
+test('工具登记簿：支持未知第三方来源动态登记、冲突拒绝、同主替换和断线清理', async () => {
+  const { createToolSourceRegistry } = await import('../registry.ts')
+  let invalidations = 0
+  const closed: string[] = []
+  let makeCount = 0
+
+  const registry = createToolSourceRegistry(
+    (name, binding) => {
+      const id = ++makeCount
+      const label = `${name}#${id}@${binding.token}`
+      return {
+        source: source(name, [tool(`${name}_op_${id}`)]),
+        close: () => {
+          closed.push(label)
+        },
+      }
+    },
+    () => {
+      invalidations += 1
+    },
+  )
+  const hub = createHub(() => registry.sources())
+  hub.invalidate = () => {
+    invalidations += 1
+  }
+
+  const c1 = new AbortController()
+  const gen1 = registry.attach(
+    { name: 'tool-custom', owner: 'plugin-a', binding: { address: 'a.sock', token: 't1' } },
+    c1.signal,
+  )
+  const it1 = gen1[Symbol.asyncIterator]()
+  const ack1 = await it1.next()
+  assert.deepEqual(ack1.value, { registered: true, name: 'tool-custom' })
+  assert.deepEqual((await hub.list()).map((t) => t.name), ['tool-custom_op_1'])
+
+  const genConflict = registry.attach(
+    { name: 'tool-custom', owner: 'plugin-b', binding: { address: 'b.sock', token: 't2' } },
+    new AbortController().signal,
+  )
+  await assert.rejects(() => genConflict[Symbol.asyncIterator]().next(), /已被 plugin-a 占用/)
+
+  const c2 = new AbortController()
+  const gen2 = registry.attach(
+    { name: 'tool-custom', owner: 'plugin-a', binding: { address: 'a2.sock', token: 't3' } },
+    c2.signal,
+  )
+  const it2 = gen2[Symbol.asyncIterator]()
+  await it2.next()
+  assert.deepEqual(closed, ['tool-custom#1@t1'])
+  assert.deepEqual((await hub.list()).map((t) => t.name), ['tool-custom_op_2'])
+
+  c1.abort()
+  await it1.next()
+  assert.deepEqual((await hub.list()).map((t) => t.name), ['tool-custom_op_2'])
+
+  c2.abort()
+  await it2.next()
+  assert.deepEqual(await hub.list(), [])
+  assert.ok(closed.includes('tool-custom#2@t3'))
+  assert.ok(invalidations >= 3)
+})

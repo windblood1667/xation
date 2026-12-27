@@ -32,6 +32,7 @@ export interface PluginDefinition {
   readonly requires?: Record<string, string>
   readonly optionalRequires?: Record<string, string>
   readonly methods: Record<string, Handler>
+  readonly onReady?: (runtime: Runtime) => Promise<void> | void
 }
 
 export interface Client {
@@ -48,6 +49,8 @@ export interface CallOptions {
 
 export interface Runtime {
   client(capability: string): Client
+  peer(contract: string, binding: Binding): Client
+  binding(): Binding
   has(capability: string): boolean
   available(capability: string, signal?: AbortSignal): Promise<boolean>
   close(): void
@@ -104,15 +107,16 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
   token.current = String(welcome['token'] ?? '')
   const bindings = (welcome['bindings'] ?? {}) as Record<string, Binding>
   const clients = new Map<string, Client>()
+  const peerClients = new Set<Client>()
   const queries = new Map<string, (reply: Message | null) => void>()
   const discovery = welcome['method'] === 'resolve'
   let seq = 0
   let closed = false
-  if (discovery) writeFrame(control, { type: 'ready' })
+  let readySent = false
 
   async function lookup(name: string, signal?: AbortSignal): Promise<Binding | undefined> {
     signal?.throwIfAborted()
-    if (!discovery) return bindings[name]
+    if (!discovery || !readySent) return bindings[name]
     if (closed || queries.size >= 256) throw new Error('宿主查询不可用。下一步：检查进程状态')
     const id = String(++seq)
     let resolve!: (reply: Message | null) => void
@@ -140,10 +144,64 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
     closed = true
     for (const resolve of queries.values()) resolve(null)
     for (const client of clients.values()) client.close()
+    for (const peerClient of peerClients) peerClient.close()
+    peerClients.clear()
     control.destroy()
     server.close()
     removeSocket(address)
   }
+
+  let auditSink: Client | undefined
+  function audit(endpoint: Client | undefined, event: Record<string, unknown>): void {
+    if (!closed && auditSink && auditSink !== endpoint) {
+      void auditSink.call('publish', { topic: 'rpc.lifecycle', payload: event }, { timeoutMs: 1500 })
+        .catch(() => process.stderr.write('调用审计投递失败。下一步：检查事件插件\n'))
+    }
+  }
+
+  function client(capability: string): Client {
+    const cached = clients.get(capability)
+    if (cached) return cached
+    if (!bindings[capability] && !definition.optionalRequires?.[capability]) {
+      throw new Error(`没有绑定到能力 ${capability}。下一步：检查清单里的 requires`)
+    }
+    const endpoint = createClient(definition.name, capability, signal => lookup(capability, signal), event => {
+      audit(endpoint, event)
+    })
+    clients.set(capability, endpoint)
+    return endpoint
+  }
+
+  function peer(contract: string, target: Binding): Client {
+    const endpoint = createClient(definition.name, contract, async () => target, event => {
+      audit(endpoint, event)
+    })
+    peerClients.add(endpoint)
+    return endpoint
+  }
+
+  if (definition.requires?.['events']) auditSink = client('events')
+
+  const runtime: Runtime = {
+    client,
+    peer,
+    binding: () => ({ address, token: token.current }),
+    has: name => Boolean(bindings[name]),
+    available: async (name, signal) => Boolean(await lookup(name, signal)),
+    close,
+  }
+
+  if (definition.onReady !== undefined) {
+    try {
+      await definition.onReady(runtime)
+    } catch (error) {
+      close()
+      throw error
+    }
+  }
+
+  readySent = true
+  if (discovery) writeFrame(control, { type: 'ready' })
 
   void (async () => {
     for (;;) {
@@ -157,24 +215,33 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
     }
   })()
 
-  let auditSink: Client | undefined
-  function client(capability: string): Client {
-    const cached = clients.get(capability)
-    if (cached) return cached
-    if (!bindings[capability] && !definition.optionalRequires?.[capability]) {
-      throw new Error(`没有绑定到能力 ${capability}。下一步：检查清单里的 requires`)
-    }
-    const endpoint = createClient(definition.name, capability, signal => lookup(capability, signal), event => {
-      if (!closed && auditSink && auditSink !== endpoint) {
-        void auditSink.call('publish', { topic: 'rpc.lifecycle', payload: event }, { timeoutMs: 1500 })
-          .catch(() => process.stderr.write('调用审计投递失败。下一步：检查事件插件\n'))
-      }
-    })
-    clients.set(capability, endpoint)
-    return endpoint
+  return runtime
+}
+
+export async function attachToHub(
+  client: Client,
+  payload: Record<string, unknown>,
+  label: string,
+): Promise<void> {
+  const stream = client.stream('attach', payload, { timeoutMs: 0 })
+  const iterator = stream[Symbol.asyncIterator]()
+  const first = await iterator.next()
+  if (first.done) {
+    throw new Error(`${label} 注册到聚合中心失败。下一步：检查聚合插件状态`)
   }
-  if (definition.requires?.['events']) auditSink = client('events')
-  return { client, has: name => Boolean(bindings[name]), available: async (name, signal) => Boolean(await lookup(name, signal)), close }
+
+  void (async () => {
+    try {
+      while (!(await iterator.next()).done) {
+        // 保持长连接在线，服务端据此感知提供者存活
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return
+      process.stderr.write(
+        `${label} 聚合连接中断：${error instanceof Error ? error.message : String(error)}\n`,
+      )
+    }
+  })()
 }
 
 function handleConnection(

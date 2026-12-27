@@ -1,31 +1,26 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { serve } from '../../sdk/src/index.ts'
-import { createToolSources } from './sources.ts'
-import type { ToolSourceSpec } from './sources.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
+import { createHubToolSources, createToolSources } from './sources.ts'
+import type { ToolSources } from './sources.ts'
 import { createAgentTools, createSubagents } from './subagents.ts'
 
-const SOURCE_CAPABILITIES = ['tool-fs', 'tool-cmd', 'tool-web', 'tool-mcp'] as const
-
 let subagents: ReturnType<typeof createSubagents> | undefined
-let sources: ReturnType<typeof createToolSources> | undefined
+let sources: ToolSources | undefined
 
 function current(): ReturnType<typeof createSubagents> {
   if (subagents === undefined) throw new Error('子代理还没装配完成。下一步：确认宿主已启动')
   return subagents
 }
 
-const runtime = await serve({
+await serve({
   name: 'tool-agent',
   version: '0.0.1',
   provides: { 'tool-agent': '1.0.0', subagent: '1.0.0' },
   requires: { 'chat-model': '^1.0.0', policy: '^1.0.0' },
   optionalRequires: {
-    'tool-fs': '^1.1.0',
-    'tool-cmd': '^1.1.0',
-    'tool-web': '^1.0.0',
-    'tool-mcp': '^1.0.0',
+    tool: '^1.0.0',
     events: '^1.0.0',
     session: '^1.0.0',
   },
@@ -60,12 +55,11 @@ const runtime = await serve({
       return { workspace: target, warnings: result.warnings }
     },
     currentWorkspace: () => ({ workspace: process.env['XATION_WORKSPACE'] ?? process.cwd() }),
-    describe: async () => ({
+    describe: () => ({
       capability: 'tool-agent',
       sourceKind: 'agent',
       version: '1.0.0',
       tools: ['agent'],
-      sources: sources?.names() ?? [],
     }),
     agents: () => current().agents(),
     cancelAgent: (payload) => {
@@ -75,23 +69,28 @@ const runtime = await serve({
       )
     },
   },
-})
+  async onReady(runtime) {
+    sources = runtime.has('tool')
+      ? createHubToolSources(runtime.client('tool'))
+      : createToolSources([])
+    const events = runtime.has('events') ? runtime.client('events') : undefined
+    const session = runtime.has('session') ? runtime.client('session') : undefined
 
-const specs: ToolSourceSpec[] = []
-for (const capability of SOURCE_CAPABILITIES) {
-  if (await runtime.available(capability)) {
-    specs.push({ name: capability, client: runtime.client(capability) })
-  }
-}
-sources = createToolSources(specs)
-const events = runtime.has('events') ? runtime.client('events') : undefined
-const session = runtime.has('session') ? runtime.client('session') : undefined
+    subagents = createSubagents({
+      model: runtime.client('chat-model'),
+      sources,
+      policy: runtime.client('policy'),
+      ...(events === undefined ? {} : { events }),
+      ...(session === undefined ? {} : { session }),
+      workspace: () => process.env['XATION_WORKSPACE'] ?? process.cwd(),
+    })
 
-subagents = createSubagents({
-  model: runtime.client('chat-model'),
-  sources,
-  policy: runtime.client('policy'),
-  ...(events === undefined ? {} : { events }),
-  ...(session === undefined ? {} : { session }),
-  workspace: () => process.env['XATION_WORKSPACE'] ?? process.cwd(),
+    if (runtime.has('tool')) {
+      await attachToHub(
+        runtime.client('tool'),
+        { name: 'tool-agent', owner: 'tool-agent', binding: runtime.binding() },
+        'tool-agent',
+      )
+    }
+  },
 })

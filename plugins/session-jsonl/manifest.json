@@ -2,5 +2,6 @@
   "name": "session-jsonl",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "session-jsonl": "1.0.0" }
+  "provides": { "session-jsonl": "1.0.0" },
+  "optionalRequires": { "session": "^1.0.0" }
 }

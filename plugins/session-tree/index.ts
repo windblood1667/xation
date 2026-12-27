@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import { serve, xationHome } from '../../sdk/src/index.ts'
+import { attachToHub, serve, xationHome } from '../../sdk/src/index.ts'
 import type { SessionRecord } from './contracts/session/types.ts'
 import { createSessionStore } from './store.ts'
 
@@ -12,6 +12,7 @@ await serve({
   name: 'session-tree',
   version: '0.1.0',
   provides: { 'session-tree': '1.0.0' },
+  optionalRequires: { session: '^1.0.0' },
   methods: {
     append: (payload) => {
       const input = (payload ?? {}) as { sessionId?: unknown; record?: SessionRecord }
@@ -57,5 +58,13 @@ await serve({
       const input = (payload ?? {}) as { sessionId?: unknown }
       return store.remove({ sessionId: String(input.sessionId ?? '') })
     },
+  },
+  async onReady(runtime) {
+    if (!runtime.has('session')) return
+    await attachToHub(
+      runtime.client('session'),
+      { name: 'tree', owner: 'session-tree', binding: runtime.binding() },
+      'session-tree',
+    )
   },
 })

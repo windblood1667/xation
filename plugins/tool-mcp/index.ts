@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import type { ToolCall } from './contracts/tool/types.ts'
 import { DEFAULT_MCP_FILES_LABEL, resolveConfigFiles } from './files.ts'
@@ -39,7 +39,7 @@ const runtime = await serve({
   name: 'tool-mcp',
   version: '0.1.0',
   provides: { 'tool-mcp': '1.0.0' },
-  optionalRequires: { settings: '^1.0.0' },
+  optionalRequires: { settings: '^1.0.0', tool: '^1.0.0' },
   methods: {
     list: async () => (await ready).tools,
     call: async (payload) => {
@@ -70,6 +70,14 @@ const runtime = await serve({
       await bridge.restart(await mcpOptions())
       return { capability: 'tool-mcp', sourceKind: 'mcp', version: '1.0.0', ...bridge.describe() }
     },
+  },
+  async onReady(rt) {
+    if (!rt.has('tool')) return
+    await attachToHub(
+      rt.client('tool'),
+      { name: 'tool-mcp', owner: 'tool-mcp', binding: rt.binding() },
+      'tool-mcp',
+    )
   },
 })
 

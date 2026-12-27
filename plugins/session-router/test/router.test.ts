@@ -302,3 +302,78 @@ test('路由：后端重启后清理索引里的失效会话', async () => {
   assert.equal(await restarted.latest(), null)
   assert.deepEqual(await restarted.list(), [])
 })
+
+test('后端登记簿：支持未知第三方后端动态登记、冲突拒绝、断线清理及会话读写转换', async () => {
+  const { createBackendRegistry } = await import('../registry.ts')
+  const context = setup()
+  const closed: string[] = []
+  const store = new Map<string, Backend>([
+    ['jsonl', context.jsonl],
+    ['custom', memoryBackend('custom')],
+  ])
+
+  const registry = createBackendRegistry((name, binding) => {
+    const backend = store.get(name)
+    assert.ok(backend !== undefined)
+    const token = binding.token
+    return {
+      backend,
+      close: () => {
+        closed.push(`${name}@${token}`)
+      },
+    }
+  })
+
+  const cJsonl = new AbortController()
+  const itJsonl = registry
+    .attach(
+      { name: 'jsonl', owner: 'plugin-jsonl', binding: { address: 'j.sock', token: 'tj' } },
+      cJsonl.signal,
+    )[Symbol.asyncIterator]()
+  await itJsonl.next()
+
+  const cCustom = new AbortController()
+  const itCustom = registry
+    .attach(
+      { name: 'custom', owner: 'plugin-custom', binding: { address: 'c.sock', token: 'tc' } },
+      cCustom.signal,
+    )[Symbol.asyncIterator]()
+  const ack = await itCustom.next()
+  assert.deepEqual(ack.value, { registered: true, name: 'custom' })
+
+  const conflict = registry
+    .attach(
+      { name: 'custom', owner: 'plugin-other', binding: { address: 'o.sock', token: 'to' } },
+      new AbortController().signal,
+    )[Symbol.asyncIterator]()
+  await assert.rejects(() => conflict.next(), /已被 plugin-custom 占用/)
+
+  const router = () =>
+    createRouter({
+      indexFile: context.indexFile,
+      backends: registry.backends(),
+      now: () => context.clock.value,
+      random: () => 'ext123',
+    })
+
+  assert.deepEqual(router().backends(), { available: ['custom', 'jsonl'], default: 'jsonl' })
+  const created = await router().create({ storage: 'custom' })
+  await router().append({
+    sessionId: created.id,
+    record: { role: 'user', content: '第三方存储', at: 10 },
+  })
+  assert.equal((await router().load({ sessionId: created.id }))?.records[0]?.content, '第三方存储')
+  const converted = await router().convert({ sessionId: created.id, storage: 'jsonl' })
+  assert.equal(converted.from, 'custom')
+  assert.equal(converted.to, 'jsonl')
+  assert.equal(converted.converted, true)
+
+  cCustom.abort()
+  await itCustom.next()
+  assert.deepEqual(router().backends(), { available: ['jsonl'], default: 'jsonl' })
+  assert.deepEqual(closed, ['custom@tc'])
+
+  cJsonl.abort()
+  await itJsonl.next()
+  assert.deepEqual(router().backends(), { available: [], default: '' })
+})
