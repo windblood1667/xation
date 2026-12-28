@@ -7,21 +7,21 @@
 ## 现状
 
 - 微内核（Go）+ 插件 SDK（TypeScript）
-- 默认插件：对话循环、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略、设置、引导、诊断、后台任务等（源码默认回声模型，发行组合使用 OpenAI 兼容模型；Anthropic、树形会话、用量日历等可选）
+- 默认插件：对话循环、开放式模型路由（`model-router`）、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略、设置、引导、诊断、后台任务等（发行组合默认 OpenAI 兼容模型；Anthropic、回声模型、树形会话、用量日历等可选或通过全家桶预设同时启用）
 - 端到端可用：输入一句话，回答流式逐字出现
-- 真模型插件：`plugins/model-openai`（OpenAI 兼容流式）与 `plugins/model-anthropic`（Anthropic）
-- 体检 25 段，全绿
+- 模型后端插件：`plugins/model-openai`（OpenAI 兼容流式）、`plugins/model-anthropic`（Anthropic）与 `plugins/model-echo`（离线回声），通过 `plugins/model-router` 开放式主动登记并支持多协议共存切换
+- 体检 26 段，全绿
 
 ## 跑起来
 
-需要 Node 24+ 和 Go 1.27+（macOS/Linux 的 Go 放 `.toolchain`，Windows 放 `.toolchain-win`）。
+需要 Node 24+ 和 Go 1.27+（macOS/Linux 的 Go 放 `.toolchain`，Windows 放 `.toolchain-win`；若系统为 Go 1.24+，`tools/go.sh` 会保留默认校验库并自动下载校验 Go 1.27 工具链）。
 
 ```bash
 pnpm install      # macOS / Linux
 npm install       # Windows（pnpm 在该文件系统上建符号链接会失败）
 
 pnpm demo         # 离线，回声模型；不联网不花钱
-pnpm selftest     # 25 段体检
+pnpm selftest     # 26 段体检
 ```
 
 Windows 上用 `npm run demo` / `npm run selftest`；`selftest` 会自动找到 Git Bash 的 `sh`，不需要手动改 PATH。
@@ -257,7 +257,14 @@ node tools/build-plugin.mjs session-tree
 
 ## 用真模型
 
-同一个能力只允许一个实现：运行时插件目录里 `model-openai` 与 `model-echo` 二选一，默认发行组合已经按 `tools/default-plugins.json` 选中 `plugins/model-openai`。构建并启动发行组合：
+`model-router` 作为开放式模型路由门面，允许 `model-openai`、`model-anthropic`、`model-echo`（及第三方模型后端）各自以独立能力名同时安装并按协议切换：
+
+- 默认发行组合（`standard`）安装 `model-router` + `model-openai`。
+- `anthropic` 预设安装 `model-router` + `model-anthropic`。
+- `full` 全家桶预设同时安装 `model-router` + `model-openai` + `model-anthropic` + `model-echo` + `session-tree` + `usage-calendar`。
+- `echo` 预设安装 `model-router` + `model-echo`，并预置离线 `settings.json`，免 API key 直接试玩。
+
+构建并启动默认发行组合：
 
 ```bash
 sh tools/build-dist.sh
@@ -268,19 +275,25 @@ XATION_MODEL=your-model \
 dist/xation/xation
 ```
 
+也可在连接表单的「协议」字段（左右键或空格循环）或 `/model protocol <协议>` 中切换已安装后端的协议；`XATION_MODEL_PROTOCOL` 可在启动时固定协议。
+
 ## 打包
 
 ```bash
-sh tools/build-dist.sh        # 只生成当前平台：dist/xation
-sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
-dist/xation/xation            # 直接跑：内核、运行时、插件、用户数据都在 .xation/
+sh tools/build-dist.sh                                                          # 当前平台标准版：dist/xation
+XATION_PRESET=full sh tools/build-dist.sh                                       # 当前平台指定预设（standard/anthropic/full/echo）
+XATION_PRESETS=all XATION_VERSION=0.1.0 XATION_ARCHIVE=1 sh tools/build-dist-all.sh  # 四平台 × 四套预设 + 可选插件包 + SHA256SUMS.txt
 ```
 
-发行目录只有内核和 `.xation/` 模板。首次运行会把模板里缺失的部分初始化到 `~/.xation/`（运行时、插件、配置、会话都在这里）；之后安装目录只用于启动。可用 `XATION_HOME` 指定别的数据根（便携模式）。复制文件夹即安装；用户数据在 `~/.xation`，卸载安装目录不会删除它。
+发行目录只有内核、`LICENSE` 和 `.xation/` 模板。首次运行会把模板里缺失的部分初始化到 `~/.xation/`（运行时、插件、配置、会话都在这里）；之后安装目录只用于启动。可用 `XATION_HOME` 指定别的数据根（便携模式）。复制文件夹即安装；用户数据在 `~/.xation`，卸载安装目录不会删除它。
 
-`build-dist-all.sh` 会下载对应平台的 Node 运行时，产出 `dist/xation-win`（PE32+ x64）和 `dist/xation-linux`（ELF x64）。这两份只验证了产物格式与目录结构；Windows / Linux 的实机运行需要对应系统。
+`build-dist-all.sh` 支持 `linux-x64`、`windows-x64`、`darwin-arm64`、`darwin-x64` 四个平台（可用 `XATION_TARGETS` 指定子集），自动下载对应平台的 Node 运行时并交叉编译 `CGO_ENABLED=0` 内核。`XATION_ARCHIVE=1` 会额外在 `dist/archives/` 生成全部整合包、独立可选插件包 `xation-plugins-v<版本>.zip` 以及 `SHA256SUMS.txt`。
 
-macOS 构建会自动做 **ad-hoc 签名**（`codesign -s -`），不需要 Apple 开发者账号，本机可直接运行；如果分发给别人下载，首次打开需要右键打开，或 `xattr -dr com.apple.quarantine`。
+当前预览版二进制**未做正式代码签名**：
+
+- **macOS**：构建时会自动做 ad-hoc 签名（`codesign -s -`）；下载解压后首次打开前执行 `xattr -dr com.apple.quarantine ./xation` 即可放行。
+- **Windows**：若 SmartScreen 弹出提示，点击「更多信息 → 仍要运行」。
+- 建议先用 `SHA256SUMS.txt` 校验压缩包哈希。
 
 ## 结构
 

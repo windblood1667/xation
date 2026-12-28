@@ -72,11 +72,11 @@ form input {flex:1;min-width:0;border:0;background:transparent;caret-color:var(-
 form input:focus {outline:none}
 input::placeholder {color:var(--muted)}
 form button {width:32px;background:var(--tint);color:var(--accent);border-radius:6px}
-.commands,.systems {gap:8px;font:14px var(--mono);color:var(--muted)}
-.commands {padding:18px 28px;flex-wrap:wrap}
+.commands,.systems,.presets {gap:8px;font:14px var(--mono);color:var(--muted);display:flex;align-items:center;flex-wrap:wrap}
+.commands {padding:18px 28px}
 .commands span {margin-left:auto;font-size:12px}
-.commands button,.systems button,.snippet button {padding:6px 10px;border-radius:6px}
-.commands button:hover,.commands [aria-pressed=true],.systems [aria-pressed=true],.systems button:hover,.snippet button:hover {background:var(--tint);color:var(--accent)}
+.commands button,.systems button,.presets button,.snippet button {padding:6px 10px;border-radius:6px}
+.commands button:hover,.commands [aria-pressed=true],.systems [aria-pressed=true],.systems button:hover,.presets [aria-pressed=true],.presets button:hover,.snippet button:hover {background:var(--tint);color:var(--accent)}
 .section {padding:115px 5% 94px;border-bottom:1px solid var(--line)}
 h2 {font-size:clamp(42px,5vw,72px);margin:23px 0 40px}
 .grid {display:grid;grid-template-columns:1fr 1.55fr;gap:9%;align-items:center}
@@ -87,11 +87,15 @@ h2 {font-size:clamp(42px,5vw,72px);margin:23px 0 40px}
 code {font-family:var(--mono);color:var(--accent)}
 h3 {font-size:30px;letter-spacing:-.04em;font-weight:500;margin:13px 0}
 #guide p {max-width:670px}
-.systems {margin:32px 0 12px}
-.snippet {background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:18px 24px}
+.presets {margin:32px 0 10px}
+#preset-note {font-size:15px;margin-bottom:20px}
+.systems {margin:0 0 18px}
+.download-row {margin:0 0 14px;display:flex;flex-wrap:wrap;gap:12px}
+.snippet {background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:18px 24px;overflow-x:auto}
 .snippet code {white-space:pre}
 #requirement {font-size:14px;margin-top:12px}
-footer {padding:30px 0;font-size:14px}
+footer {padding:30px 0;font-size:14px;gap:16px;flex-wrap:wrap}
+.footer-links {display:flex;align-items:center;gap:22px;flex-wrap:wrap;color:var(--muted)}
 #intro,#intro::backdrop {background:transparent}
 #intro {position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none}
 #intro canvas {display:block;width:100%;height:100%}

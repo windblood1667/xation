@@ -1,28 +1,28 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Compose a local-first coding agent from independent plugins. Explore the terminal, swap components and try the offline demo.">
-  <title>Xation — A modular agent harness</title>
-  <link rel="icon" href="mark.svg">
-  <script src="theme.js"></script>
-  <link rel="stylesheet" href="maple.css">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="site.js"></script>
-  <script defer src="motion.js"></script>
-  <script defer src="intro.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Xation — Your agent. Your way.</title>
+<meta name="description" content="A local-first agent harness where models, tools, memory, and even the loop are plugins.">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="preload" href="Maple-LICENSE.txt" as="fetch" crossorigin>
+<link rel="stylesheet" href="maple.css">
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
+<script src="motion.js" defer></script>
+<script src="intro.js" defer></script>
+<script src="site.js" defer></script>
 </head>
 <body id="top">
-<dialog id="intro" aria-label="Xation brand film: Light, Live, Life">
-  <canvas aria-hidden="true"></canvas><button type="button">Skip intro ↗</button>
-</dialog>
+<dialog id="intro" aria-label="Xation intro animation"><canvas aria-hidden="true"></canvas><button type="button">Skip intro</button></dialog>
 <header class="bar wrap">
   <a class="brand" href="#top" aria-label="Xation home">
     <svg class="brand-mark" viewBox="-1 -1 108 108" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M0 0 26 0 46 26 30 45Z M0 106 26 106 46 80 30 61Z M106 0 80 0 60 26 76 45Z M106 106 80 106 60 80 76 61Z M53 27 79 53 53 79 27 53Z M-1 53 15 46 23 53 15 60Z M83 53 91 46 107 53 91 60Z M53 38.7 38.7 53 53 67.3 67.3 53Z"/></svg>
     <span class="brand-word">Xation</span>
   </a>
-  <nav><a href="#terminal">Playground</a><a href="#plugins">Architecture</a><a href="#guide">Quickstart</a></nav>
+  <nav><a href="#terminal">Playground</a><a href="#plugins">Architecture</a><a href="#guide">Download</a><a href="https://github.com/windblood1667/xation" rel="noopener">GitHub</a></nav>
   <div class="preferences" role="group" aria-label="Color theme">
     <button data-mode="light" aria-label="Light" title="Light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
     <button data-mode="dark" aria-label="Dark" title="Dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></svg></button>
@@ -35,7 +35,7 @@
     <div class="eyebrow"><img src="mark.svg" width="19" alt=""> Local-first agent harness</div>
     <h1>Your agent<span>.</span> <br>Your <em>way.</em></h1>
     <p>Swap models, connect tools, even replace the agent loop. <br>Run it all from one terminal.</p>
-    <div class="actions"><a class="primary" href="#guide">Get started <span>→</span></a><button id="replay"><svg viewBox="0 0 20 20"><path d="M5 3 16 10 5 17Z"/></svg>Play intro</button></div>
+    <div class="actions"><a class="primary" href="#guide">Download v0.1.0 <span>→</span></a><button id="replay"><svg viewBox="0 0 20 20"><path d="M5 3 16 10 5 17Z"/></svg>Play intro</button></div>
   </section>
   <section class="terminal" id="terminal" aria-label="Interactive terminal preview">
     <div class="toolbar"><span class="dots" aria-hidden="true">● ● ●</span><span>~/studio &nbsp; / &nbsp; xation</span><small>DEMO</small></div>
@@ -57,10 +57,26 @@
     </div>
   </section>
   <section class="wrap section" id="guide">
-    <div class="eyebrow">02 &nbsp; / &nbsp; Quickstart</div>
-    <h2>Start with an echo<span>.</span></h2>
-    <p>From a local checkout, install dependencies with Node.js 24+ and Go 1.27+. The demo then runs offline, without a model key.</p>
-    <div class="systems"><button>macOS / Linux</button><button>Windows</button></div>
+    <div class="eyebrow">02 &nbsp; / &nbsp; Download &amp; Quickstart</div>
+    <h2>Pick a preset<span>.</span></h2>
+    <p>Download a v0.1.0 preview bundle with the Node.js runtime included, or run directly from a source checkout.</p>
+    <div class="presets" role="group" aria-label="Release preset">
+      <button data-preset="standard">Standard</button>
+      <button data-preset="anthropic">Anthropic</button>
+      <button data-preset="full">Full</button>
+      <button data-preset="echo">Offline Echo</button>
+    </div>
+    <p id="preset-note" aria-live="polite"></p>
+    <div class="systems" role="group" aria-label="Platform">
+      <button data-platform="darwin-arm64">macOS (Apple Silicon)</button>
+      <button data-platform="darwin-x64">macOS (Intel)</button>
+      <button data-platform="linux-x64">Linux (x64)</button>
+      <button data-platform="windows-x64">Windows (x64)</button>
+      <button data-platform="source">From source</button>
+    </div>
+    <div class="download-row">
+      <a class="primary" id="download" href="https://github.com/windblood1667/xation/releases/latest" rel="noopener">Releases <span>→</span></a>
+    </div>
     <div class="snippet"><code></code><button id="copy">Copy</button></div>
     <p id="requirement"></p>
   </section>
@@ -68,6 +84,6 @@
 <footer class="wrap"><a class="brand footer-brand" href="#top" aria-label="Xation home">
   <svg class="brand-mark" viewBox="-1 -1 108 108" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M0 0 26 0 46 26 30 45Z M0 106 26 106 46 80 30 61Z M106 0 80 0 60 26 76 45Z M106 106 80 106 60 80 76 61Z M53 27 79 53 53 79 27 53Z M-1 53 15 46 23 53 15 60Z M83 53 91 46 107 53 91 60Z M53 38.7 38.7 53 53 67.3 67.3 53Z"/></svg>
   <span class="brand-word">Xation</span>
-</a><a href="#top">Back to top ↑</a></footer>
+</a><div class="footer-links"><a href="https://github.com/windblood1667/xation" rel="noopener">GitHub</a><a href="https://github.com/windblood1667/xation/releases/latest" rel="noopener">Releases</a><a href="https://github.com/windblood1667/xation/blob/main/LICENSE" rel="noopener">MITNC-1.1</a><a href="#top">Back to top ↑</a></div></footer>
 </body>
 </html>
