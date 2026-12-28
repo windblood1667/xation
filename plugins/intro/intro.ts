@@ -29,6 +29,8 @@ export interface Preset {
 
 const CUSTOM: Preset = { id: 'custom', label: '', baseUrl: '', model: '' }
 
+const PROTOCOL_ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/
+
 function presetProtocol(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const normalized = value.trim().toLowerCase()
@@ -36,8 +38,7 @@ function presetProtocol(value: unknown): string | undefined {
     return 'chat-completions'
   }
   if (normalized === 'response' || normalized === 'responses') return 'responses'
-  if (normalized === 'auto') return 'auto'
-  return undefined
+  return PROTOCOL_ID.test(normalized) ? normalized : undefined
 }
 
 function providersFile(): string {

@@ -214,12 +214,16 @@ test('直接输入模型名会区分切换、提供商选择、重名和新模�
   assert.equal(resolveModelQuery(profiles, 'new-model').kind, 'new')
 })
 
-test('协议名接受常见写法，未知值不会被当成有效协议', () => {
+test('协议名接受常见别名与合法开放标识，非法名称返回 null', () => {
   assert.equal(normalizeModelProtocol('auto'), 'auto')
   assert.equal(normalizeModelProtocol('chat'), 'chat-completions')
   assert.equal(normalizeModelProtocol('chat_completions'), 'chat-completions')
   assert.equal(normalizeModelProtocol('responses'), 'responses')
-  assert.equal(normalizeModelProtocol('grpc'), null)
+  assert.equal(normalizeModelProtocol('anthropic'), 'anthropic')
+  assert.equal(normalizeModelProtocol('custom-proto'), 'custom-proto')
+  assert.equal(normalizeModelProtocol(''), null)
+  assert.equal(normalizeModelProtocol('bad protocol!'), null)
+  assert.equal(normalizeModelProtocol('-invalid'), null)
 })
 
 test('活动连接的协议可来自环境变量或保存的设置', () => {

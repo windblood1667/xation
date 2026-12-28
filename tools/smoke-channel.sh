@@ -15,7 +15,7 @@ trap 'rm -f "$BIN"; rm -rf "$WORK"' EXIT
 
 ASSEMBLY="$WORK/assembly"
 mkdir -p "$ASSEMBLY"
-for plugin in model-echo policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub; do
+for plugin in model-router model-echo policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 ln -s "$ROOT/plugins/channel-headless" "$ASSEMBLY/channel-headless"

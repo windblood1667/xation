@@ -16,6 +16,7 @@
   "loop-basic",
   "policy-basic",
   "mode-file",
+  "model-router",
   "model-openai",
   "market-local",
   "model-registry",

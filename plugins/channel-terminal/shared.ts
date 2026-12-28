@@ -175,6 +175,7 @@ export const EMPTY_MODEL_STATE: ModelRegistryState = {
   pinned: false,
   effort: null,
   effortLevels: ['auto', 'low', 'medium', 'high'],
+  availableProtocols: [],
 }
 
 export function currentWorkspacePath(): string {

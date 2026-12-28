@@ -1,6 +1,6 @@
 import type { EffortLevel } from './contracts/chat-model/types.ts'
 
-export type ModelProtocol = 'auto' | 'chat-completions' | 'responses'
+export type ModelProtocol = string
 
 export const DEFAULT_MODEL_PROTOCOL: ModelProtocol = 'auto'
 
@@ -39,6 +39,7 @@ export interface ModelRegistryState {
   readonly pinned: boolean
   readonly effort: EffortLevel | null
   readonly effortLevels: readonly EffortLevel[]
+  readonly availableProtocols: readonly string[]
 }
 
 export type ModelQueryResolution =
@@ -56,6 +57,8 @@ export const EMPTY_MODEL_PROFILE: ModelProfile = {
   verified: false,
 }
 
+const PROTOCOL_ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/
+
 export function normalizeModelProtocol(value: string | undefined): ModelProtocol | null {
   const normalized = (value ?? '').trim().toLowerCase()
   if (normalized === 'auto') return 'auto'
@@ -63,7 +66,7 @@ export function normalizeModelProtocol(value: string | undefined): ModelProtocol
     return 'chat-completions'
   }
   if (normalized === 'responses' || normalized === 'response') return 'responses'
-  return null
+  return PROTOCOL_ID.test(normalized) ? normalized : null
 }
 
 export function profileLabel(profile: ModelProfile): string {
@@ -195,6 +198,7 @@ export function initialModelSnapshot(
     pinned,
     effort,
     effortLevels: ['auto', 'low', 'medium', 'high'],
+    availableProtocols: [],
   }
 }
 

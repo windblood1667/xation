@@ -1,5 +1,6 @@
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 import type { Runtime } from '../../sdk/src/index.ts'
+import { discoverAnthropicModels } from './discover.ts'
 import { createModel } from './model.ts'
 import { resolveAnthropicOptions } from './options.ts'
 import type { ModelRequest } from './contracts/chat-model/types.ts'
@@ -40,8 +41,8 @@ async function currentModel(): Promise<ReturnType<typeof createModel>> {
 await serve({
   name: 'model-anthropic',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
-  optionalRequires: { settings: '^1.0.0' },
+  provides: { 'model-anthropic': '1.0.0' },
+  optionalRequires: { settings: '^1.0.0', 'chat-model': '^1.0.0' },
   methods: {
     stream: async function* (payload, context) {
       const client = await currentModel()
@@ -51,8 +52,27 @@ await serve({
       const client = await currentModel()
       return client.describe?.() ?? { model: '' }
     },
+    discover: (payload, context) => {
+      const input = (payload ?? {}) as { baseUrl?: unknown; apiKey?: unknown }
+      return discoverAnthropicModels(
+        String(input.baseUrl ?? ''),
+        String(input.apiKey ?? ''),
+        context.signal,
+      )
+    },
   },
-  onReady(runtime) {
+  async onReady(runtime) {
     activeRuntime = runtime
+    if (!runtime.has('chat-model')) return
+    await attachToHub(
+      runtime.client('chat-model'),
+      {
+        name: 'anthropic',
+        owner: 'model-anthropic',
+        protocols: ['anthropic'],
+        binding: runtime.binding(),
+      },
+      'model-anthropic',
+    )
   },
 })

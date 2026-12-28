@@ -55,6 +55,8 @@ const EMPTY_PROFILE: ModelProfile = {
   verified: false,
 }
 
+const DEFAULT_PROTOCOLS: readonly string[] = ['auto', 'chat-completions', 'responses']
+
 export interface ModelRegistryState {
   readonly providers: readonly Provider[]
   readonly profiles: readonly ModelProfile[]
@@ -65,6 +67,7 @@ export interface ModelRegistryState {
   readonly pinned: boolean
   readonly effort: EffortLevel | null
   readonly effortLevels: readonly EffortLevel[]
+  readonly availableProtocols: readonly string[]
 }
 
 export interface ModelRegistryOptions {
@@ -86,6 +89,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
   let sessionOverride: ModelProfile | null = null
   let effort: EffortLevel | null = null
   let effortLevels: EffortLevel[] = effortChoices(undefined)
+  let availableProtocols: string[] = [...DEFAULT_PROTOCOLS]
   let initialized = false
 
   function isPinned(): boolean {
@@ -115,6 +119,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
       pinned: isPinned(),
       effort,
       effortLevels,
+      availableProtocols: [...availableProtocols],
     }
   }
 
@@ -122,6 +127,25 @@ export function createModelRegistry(options: ModelRegistryOptions) {
     for (const item of items) {
       await options.settings.call('set', { key: item.key, value: item.value })
     }
+  }
+
+  async function refreshBackends(): Promise<readonly string[]> {
+    try {
+      const info = (await options.model.call('backends', {})) as { protocols?: unknown } | null
+      if (info !== null && typeof info === 'object' && Array.isArray(info.protocols)) {
+        const next = info.protocols
+          .map((item) => normalizeModelProtocol(item))
+          .filter((item): item is string => item !== null)
+        const unique = [...new Set(next)]
+        availableProtocols = unique.length > 0 ? unique : [...DEFAULT_PROTOCOLS]
+      } else {
+        availableProtocols = [...DEFAULT_PROTOCOLS]
+      }
+    } catch {
+      // 旧模型插件没有 backends；回退到默认协议清单
+      availableProtocols = [...DEFAULT_PROTOCOLS]
+    }
+    return availableProtocols
   }
 
   async function refreshEfforts(): Promise<EffortLevel[]> {
@@ -148,6 +172,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
     activeProfile = activeModelProfile(stored, env, profiles)
     baseProfile = activeProfile
     sessionOverride = null
+    await refreshBackends()
     await refreshEfforts()
     initialized = true
   }
@@ -253,6 +278,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
   return {
     async state(): Promise<ModelRegistryState> {
       await ensureLoaded()
+      await refreshBackends()
       return snapshot()
     },
 
@@ -320,9 +346,31 @@ export function createModelRegistry(options: ModelRegistryOptions) {
     },
 
     async discover(
-      input: { baseUrl: string; apiKey: string },
+      input: { baseUrl: string; apiKey: string; protocol?: string },
       signal: AbortSignal,
     ): Promise<string[]> {
+      try {
+        const result = (await options.model.call(
+          'discover',
+          {
+            baseUrl: input.baseUrl,
+            apiKey: input.apiKey,
+            ...(input.protocol ? { protocol: input.protocol } : {}),
+          },
+          { signal },
+        )) as { supported?: unknown; models?: unknown } | null
+        if (
+          result !== null &&
+          typeof result === 'object' &&
+          result.supported === true &&
+          Array.isArray(result.models)
+        ) {
+          return result.models.filter((item): item is string => typeof item === 'string')
+        }
+      } catch {
+        // 旧模型插件或不支持 discover 的后端；回退到通用 /models 拉取
+        signal.throwIfAborted()
+      }
       return discoverModels(input.baseUrl, input.apiKey, signal)
     },
 
@@ -349,8 +397,11 @@ export function createModelRegistry(options: ModelRegistryOptions) {
 
     async setProtocol(value: string): Promise<{ ok: boolean; protocol?: string; state: ModelRegistryState }> {
       await ensureLoaded()
+      await refreshBackends()
       const protocol = normalizeModelProtocol(value)
-      if (protocol === null) return { ok: false, state: snapshot() }
+      if (protocol === null || !availableProtocols.includes(protocol)) {
+        return { ok: false, state: snapshot() }
+      }
       if (activeProfile.baseUrl.length === 0 || activeProfile.model.length === 0) {
         return { ok: false, state: snapshot() }
       }

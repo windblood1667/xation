@@ -384,7 +384,10 @@ export function runInteractive(shared: SharedState): void {
         await ensureModelState(shared)
         ctx.set({
           type: 'system',
-          text: ctx.copy().command.currentProtocol(shared.modelState.active.protocol),
+          text: ctx.copy().command.currentProtocol(
+            shared.modelState.active.protocol,
+            shared.modelState.availableProtocols,
+          ),
         })
         return
       }
