@@ -18,6 +18,12 @@ const EN = {
   denied: (reason: string) => `Denied: ${reason}`,
   approvalUnavailable: (agent: string, tool: string, reason: string) =>
     `Subagent ${agent} cannot ask for interactive approval for ${tool} (${reason}). Next step: allow the tool in policy rules or switch mode`,
+  agentApprovalDenied: (agent: string, tool: string) =>
+    `Subagent ${agent} was denied permission to run ${tool}.`,
+  agentMaxSteps: (agent: string, limit: number) =>
+    `Subagent ${agent} stopped after reaching maxSteps (${limit}).`,
+  agentCircuitBroken: (agent: string, count: number, detail: string) =>
+    `Subagent ${agent} stopped after ${count} consecutive identical tool failures (${detail}). Next step: inspect the error and adjust the task`,
   toolHookBlocked: (name: string, output: string) =>
     `hook blocked ${name}: ${output}`,
   toolFailed: (error: string) => `Tool failed: ${error}`,
@@ -39,6 +45,10 @@ const ZH_CN: typeof EN = {
   denied: (reason) => `已拒绝：${reason}`,
   approvalUnavailable: (agent, tool, reason) =>
     `子代理 ${agent} 无法为 ${tool} 弹出交互审批（${reason}）。下一步：在权限规则中放行该工具或切换模式`,
+  agentApprovalDenied: (agent, tool) => `用户拒绝了子代理 ${agent} 调用 ${tool}。`,
+  agentMaxSteps: (agent, limit) => `子代理 ${agent} 已达到角色步数上限（${limit} 步）并安全停止。`,
+  agentCircuitBroken: (agent, count, detail) =>
+    `子代理 ${agent} 连续 ${count} 次遇到相同工具错误已触发熔断（${detail}）。下一步：检查报错原因并调整任务`,
   toolHookBlocked: (name, output) => `hook 阻止了 ${name}：${output}`,
   toolFailed: (error) => `工具执行失败：${error}`,
 }

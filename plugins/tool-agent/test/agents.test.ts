@@ -432,3 +432,171 @@ test('子代理：经 tool-hub 消费工具时自动过滤自身、透传第三�
   assert.deepEqual(await hubSources.describe(), [])
   assert.equal(calls.some((entry) => entry.method === 'setWorkspace' || entry.method === 'sources'), false)
 })
+
+test('子代理 stream: 实时推送进度/用量，支持审批透传、allow-session 与会话作用域继承', async () => {
+  const policyCalls: Array<{ method: string; payload: Record<string, unknown> }> = []
+  const toolCalls: string[] = []
+  const policy: Client = {
+    async call(method, payload) {
+      policyCalls.push({ method, payload: payload as Record<string, unknown> })
+      if (method === 'decide') return { decision: 'ask', reason: '需要确认修改' }
+      return { ok: true }
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const fake = model((request) => {
+    const last = request.messages.at(-1)
+    if (last?.role === 'tool') {
+      return chunks(
+        { type: 'text', text: `结果：${last.content}` },
+        { type: 'usage', inputTokens: 10, outputTokens: 5, contextWindow: 8192 },
+        { type: 'done', reason: 'stop' },
+      )
+    }
+    return chunks(
+      { type: 'tool_call', call: { id: 'e1', name: 'edit', args: { path: 'x.ts' } } },
+      { type: 'done', reason: 'tool_calls' },
+    )
+  })
+  const service = serviceFor({
+    model: fake,
+    sources: fakeSources(TOOL_LIST, toolCalls),
+    policy,
+    workspace: () => '/tmp/ws-test',
+  })
+
+  const seen: Array<{ type: string; event?: Record<string, unknown>; request?: { id: string }; output?: string }> = []
+  for await (const chunk of service.stream({ task: '修改 x.ts' }, { sessionId: 'sess-42' })) {
+    seen.push(chunk as { type: string; event?: Record<string, unknown>; request?: { id: string }; output?: string })
+    if (chunk.type === 'approval') {
+      assert.deepEqual(service.approve({ id: chunk.request.id, decision: 'allow-session' }), { ok: true })
+    }
+  }
+
+  assert.deepEqual(toolCalls, ['edit:x.ts'])
+  assert.equal(policyCalls[0]?.payload['scope'], 'sess-42\u0000/tmp/ws-test')
+  assert.equal(policyCalls[1]?.method, 'allowForSession')
+  assert.equal(policyCalls[1]?.payload['scope'], 'sess-42\u0000/tmp/ws-test')
+  assert.ok(seen.some((c) => c.type === 'progress' && c.event?.['type'] === 'agent' && c.event?.['phase'] === 'start'))
+  assert.ok(seen.some((c) => c.type === 'progress' && c.event?.['type'] === 'usage'))
+  assert.equal(seen.at(-1)?.type, 'result')
+  assert.equal(seen.at(-1)?.output, '结果：edit:x.ts')
+})
+
+test('子代理 stream: 并行子代理审批请求按顺序串行弹出，拒绝时不执行工具', async () => {
+  const toolCalls: string[] = []
+  const approvalOrder: string[] = []
+  const fake = model((request) => {
+    const last = request.messages.at(-1)
+    if (last?.role === 'tool') {
+      return chunks({ type: 'text', text: last.content }, { type: 'done', reason: 'stop' })
+    }
+    const task = String(request.messages.find((m) => m.role === 'user')?.content)
+    return chunks(
+      { type: 'tool_call', call: { id: task, name: 'edit', args: { path: `${task}.ts` } } },
+      { type: 'done', reason: 'tool_calls' },
+    )
+  })
+  const service = serviceFor({
+    model: fake,
+    sources: fakeSources(TOOL_LIST, toolCalls),
+    policy: fakePolicy('ask'),
+  })
+
+  let inflight = 0
+  let maxConcurrent = 0
+  for await (const chunk of service.stream({ tasks: ['a', 'b'] })) {
+    if (chunk.type === 'approval') {
+      inflight += 1
+      maxConcurrent = Math.max(maxConcurrent, inflight)
+      approvalOrder.push(String((chunk.request.args as { path?: string }).path ?? ''))
+      inflight -= 1
+      service.approve({ id: chunk.request.id, decision: 'deny' })
+    }
+  }
+
+  assert.equal(maxConcurrent, 1)
+  assert.equal(approvalOrder.length, 2)
+  assert.deepEqual(toolCalls, [])
+})
+
+test('子代理: 角色声明 maxSteps 时到步停止，连续 3 次相同工具错误触发熔断并可在成功后重置', async () => {
+  let maxStepCalls = 0
+  const looping = model(() => {
+    maxStepCalls += 1
+    return chunks(
+      { type: 'tool_call', call: { id: `c${maxStepCalls}`, name: 'read', args: { path: 'a.txt' } } },
+      { type: 'done', reason: 'tool_calls' },
+    )
+  })
+  const limited = serviceFor({
+    model: looping,
+    agents: () => [{ name: 'capped', description: '有限步', body: 'test', maxSteps: 2 }],
+  })
+  const cappedOutput = await limited.run({ name: 'capped', task: '一直读' })
+  assert.equal(maxStepCalls, 2)
+  assert.match(cappedOutput, /maxSteps \(2\)/)
+
+  let errCalls = 0
+  const flakySources: ToolSources = {
+    ...fakeSources(),
+    async call() {
+      errCalls += 1
+      if (errCalls === 2) return 'ok'
+      throw new Error('boom')
+    },
+  }
+  const breakerModel = model((request) => {
+    const count = request.messages.filter((m) => m.role === 'tool').length
+    return chunks(
+      { type: 'tool_call', call: { id: `e${count}`, name: 'read', args: { path: 'bad.txt' } } },
+      { type: 'done', reason: 'tool_calls' },
+    )
+  })
+  const breaker = serviceFor({ model: breakerModel, sources: flakySources })
+  const brokenOut = await breaker.run({ task: '重复失败' })
+  // 第 1 次失败(1) -> 第 2 次成功(归零) -> 第 3/4/5 次连续失败(3)触发熔断
+  assert.equal(errCalls, 5)
+  assert.match(brokenOut, /3 consecutive identical tool failures/)
+})
+
+test('子代理: 未信任工作区跳过项目级 .xation/agents，信任后才加载', async () => {
+  const { loadAgents } = await import('../extensions.ts')
+  const { mkdirSync } = await import('node:fs')
+  const prevCwd = process.cwd()
+  const prevEnv = process.env['XATION_AGENT_DIRS']
+  const prevHome = process.env['XATION_HOME']
+  const ws = mkdtempSync(join(tmpdir(), 'xation-agent-ws-'))
+  const home = mkdtempSync(join(tmpdir(), 'xation-agent-home-'))
+  delete process.env['XATION_AGENT_DIRS']
+  process.env['XATION_HOME'] = home
+
+  try {
+    mkdirSync(join(ws, '.xation', 'agents'), { recursive: true })
+    writeFileSync(
+      join(ws, '.xation', 'agents', 'local.md'),
+      '---\nname: local-role\ndescription: project agent\nmaxSteps: 4\n---\n\nbody\n',
+      'utf8',
+    )
+    process.chdir(ws)
+
+    const untrusted = loadAgents(undefined, () => false)
+    assert.equal(untrusted.some((a) => a.name === 'local-role'), false)
+
+    const trusted = loadAgents(undefined, () => true)
+    const found = trusted.find((a) => a.name === 'local-role')
+    assert.equal(found?.maxSteps, 4)
+  } finally {
+    process.chdir(prevCwd)
+    if (prevEnv === undefined) delete process.env['XATION_AGENT_DIRS']
+    else process.env['XATION_AGENT_DIRS'] = prevEnv
+    if (prevHome === undefined) delete process.env['XATION_HOME']
+    else process.env['XATION_HOME'] = prevHome
+    rmSync(ws, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+

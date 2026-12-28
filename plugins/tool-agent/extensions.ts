@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { xationHome } from '../../sdk/src/index.ts'
+import { isTrusted } from './trust.ts'
 
 export interface Skill {
   readonly name: string
@@ -21,14 +22,24 @@ export interface AgentDefinition {
   readonly body: string
   readonly tools?: readonly string[]
   readonly model?: string
+  readonly maxSteps?: number
 }
 
-function roots(envName: string, sub: string): string[] {
+function roots(
+  envName: string,
+  sub: string,
+  trusted?: (directory: string) => boolean,
+): string[] {
   const configured = process.env[envName]
   if (configured !== undefined && configured.length > 0) {
     return configured.split(path.delimiter).filter((entry) => entry.length > 0)
   }
-  return [path.join(xationHome(), sub), path.join(process.cwd(), '.xation', sub)]
+  const cwd = process.cwd()
+  const dirs = [path.join(xationHome(), sub)]
+  if (trusted === undefined || trusted(cwd)) {
+    dirs.push(path.join(cwd, '.xation', sub))
+  }
+  return dirs
 }
 
 function parseFile(text: string): ParsedFile {
@@ -114,11 +125,13 @@ function agentFile(directory: string, entry: fs.Dirent): string | null {
 }
 
 export function loadAgents(
-  directories: string[] = roots('XATION_AGENT_DIRS', 'agents'),
+  directories?: string[],
+  trusted: (directory: string) => boolean = isTrusted,
 ): AgentDefinition[] {
+  const dirs = directories ?? roots('XATION_AGENT_DIRS', 'agents', trusted)
   const agents = new Map<string, AgentDefinition>([[GENERAL_AGENT.name, GENERAL_AGENT]])
 
-  for (const directory of directories) {
+  for (const directory of dirs) {
     let entries: fs.Dirent[]
     try {
       entries = fs.readdirSync(directory, { withFileTypes: true })
@@ -140,12 +153,22 @@ export function loadAgents(
         .map((item) => item.trim())
         .filter((item) => item.length > 0)
       const model = (parsed.meta['model'] ?? '').trim()
+      const rawMaxSteps = parsed.meta['maxSteps'] ?? parsed.meta['max_steps'] ?? ''
+      const parsedMaxSteps = Number(rawMaxSteps)
+      const maxSteps =
+        rawMaxSteps.trim().length > 0 &&
+        Number.isFinite(parsedMaxSteps) &&
+        Number.isInteger(parsedMaxSteps) &&
+        parsedMaxSteps >= 1
+          ? parsedMaxSteps
+          : undefined
       agents.set(name, {
         name,
         description: parsed.description ?? parsed.body.split('\n')[0] ?? '',
         body: parsed.body,
         ...(tools.length === 0 ? {} : { tools }),
         ...(model.length === 0 ? {} : { model }),
+        ...(maxSteps === undefined ? {} : { maxSteps }),
       })
     }
   }

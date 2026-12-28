@@ -4,7 +4,12 @@ import type {
   ModelChunk,
   ToolCall,
 } from './contracts/chat-model/types.ts'
-import type { ToolDescriptor } from './contracts/tool/types.ts'
+import type {
+  ToolApprovalRequest,
+  ToolChunk,
+  ToolDescriptor,
+  ToolStreamOptions,
+} from './contracts/tool/types.ts'
 import { subagentCopy } from './copy.ts'
 import type { SubagentCopy, SubagentLanguage } from './copy.ts'
 import { loadExtensionState } from './extension-state.ts'
@@ -15,6 +20,53 @@ import type { LoadedHooks } from './hooks.ts'
 import type { ToolSources } from './sources.ts'
 
 const MAX_AGENT_RECORDS = 50
+const MAX_CONSECUTIVE_TOOL_ERRORS = 3
+
+function createAsyncQueue<T>() {
+  const values: T[] = []
+  const waiters: Array<{
+    resolve: (result: IteratorResult<T>) => void
+    reject: (error: unknown) => void
+  }> = []
+  let ended = false
+  let failure: { error: unknown } | null = null
+
+  return {
+    push(value: T): void {
+      if (ended || failure !== null) return
+      const waiter = waiters.shift()
+      if (waiter !== undefined) {
+        waiter.resolve({ value, done: false })
+        return
+      }
+      values.push(value)
+    },
+    fail(error: unknown): void {
+      if (ended || failure !== null) return
+      failure = { error }
+      while (waiters.length > 0) waiters.shift()?.reject(error)
+    },
+    close(): void {
+      if (ended || failure !== null) return
+      ended = true
+      while (waiters.length > 0) waiters.shift()?.resolve({ value: undefined, done: true })
+    },
+    next(): Promise<IteratorResult<T>> {
+      const item = values.shift()
+      if (item !== undefined) return Promise.resolve({ value: item, done: false })
+      if (failure !== null) {
+        const err = failure.error
+        failure = null
+        ended = true
+        return Promise.reject(err)
+      }
+      if (ended) return Promise.resolve({ value: undefined, done: true })
+      return new Promise<IteratorResult<T>>((resolve, reject) => {
+        waiters.push({ resolve, reject })
+      })
+    },
+  }
+}
 
 interface Verdict {
   readonly decision: 'allow' | 'deny' | 'ask'
@@ -64,16 +116,28 @@ export interface SubagentDeps {
 export interface Subagents {
   descriptor(): ToolDescriptor
   run(rawArgs: unknown, signal?: AbortSignal): Promise<string>
+  stream(rawArgs: unknown, options?: ToolStreamOptions): AsyncIterable<ToolChunk>
+  approve(input: { readonly id: string; readonly decision: string }): { readonly ok: boolean }
   agents(): AgentRecordView[]
   cancel(input: { readonly id?: string }): { readonly cancelled: number }
 }
 
 export interface AgentTools {
   list(): readonly ToolDescriptor[]
-  call(call: {
-    readonly name: string
-    readonly args: Record<string, unknown>
-  }): Promise<string>
+  call(
+    call: {
+      readonly name: string
+      readonly args: Record<string, unknown>
+    },
+    options?: ToolStreamOptions,
+  ): Promise<string>
+  stream(
+    call: {
+      readonly name: string
+      readonly args: Record<string, unknown>
+    },
+    options?: ToolStreamOptions,
+  ): AsyncIterable<ToolChunk>
 }
 
 function enabledSkills(): Skill[] {
@@ -104,7 +168,7 @@ function agentDescriptor(definitions: readonly AgentDefinition[]): ToolDescripto
   return {
     name: 'agent',
     kind: 'read',
-    description: `启动能使用工作区工具的隔离子代理；可用角色：${agentRoles(definitions)}。传 tasks 可并行执行多个任务，可用 model 覆盖模型`,
+    description: `启动能使用工作区工具的隔离子代理；可用角色：${agentRoles(definitions)}。传 tasks 可并行执行多个任务，可用 model 覆盖模型（支持 提供商/模型 跨档案路由）`,
     parameters: {
       type: 'object',
       properties: {
@@ -120,7 +184,7 @@ function agentDescriptor(definitions: readonly AgentDefinition[]): ToolDescripto
         },
         model: {
           type: 'string',
-          description: '子代理使用的模型名；省略时用角色定义的模型，再省略则跟随当前模型',
+          description: '子代理使用的模型名或 提供商/模型；省略时用角色定义的模型，再省略则跟随当前模型',
         },
       },
     },
@@ -167,10 +231,52 @@ function agentDescriptors(
 
 export function createSubagents(deps: SubagentDeps): Subagents {
   const records = new Map<string, AgentRecord>()
+  const pendingApprovals = new Map<string, (decision: string) => void>()
+  let approvalChain: Promise<void> = Promise.resolve()
   let counter = 0
 
   function copyFor(): SubagentCopy {
     return subagentCopy(deps.language?.() ?? 'en')
+  }
+
+  function requestSerializedApproval(
+    request: ToolApprovalRequest,
+    emitApproval: (req: ToolApprovalRequest) => void,
+    signal: AbortSignal,
+  ): Promise<string> {
+    return new Promise<string>((resolve) => {
+      const execute = async (): Promise<void> => {
+        if (signal.aborted) {
+          resolve('deny')
+          return
+        }
+        await new Promise<void>((done) => {
+          let settled = false
+          const finish = (decision: string): void => {
+            if (settled) return
+            settled = true
+            pendingApprovals.delete(request.id)
+            signal.removeEventListener('abort', onAbort)
+            resolve(decision)
+            done()
+          }
+          const onAbort = (): void => finish('deny')
+          pendingApprovals.set(request.id, finish)
+          signal.addEventListener('abort', onAbort, { once: true })
+          emitApproval(request)
+        })
+      }
+      approvalChain = approvalChain.then(execute, execute).catch(() => {
+        // 单个审批中断不应阻塞后续排队的子代理审批
+      })
+    })
+  }
+
+  function approve(input: { readonly id: string; readonly decision: string }): { readonly ok: boolean } {
+    const resolve = pendingApprovals.get(input.id)
+    if (resolve === undefined) return { ok: false }
+    resolve(input.decision)
+    return { ok: true }
   }
 
   function prune(): void {
@@ -272,7 +378,12 @@ export function createSubagents(deps: SubagentDeps): Subagents {
       readonly hooks: LoadedHooks
       readonly copy: SubagentCopy
       readonly modelOverride?: string
+      readonly sessionId?: string
       readonly emit: (event: unknown) => void
+      readonly requestApproval?: (
+        request: ToolApprovalRequest,
+        signal: AbortSignal,
+      ) => Promise<string>
     },
   ): Promise<string> {
     const controller = new AbortController()
@@ -295,7 +406,11 @@ export function createSubagents(deps: SubagentDeps): Subagents {
       { role: 'user', content: task },
     ]
     const usedModel = options.modelOverride ?? (await describedModel(options.copy))
-    const sessionId = await currentSessionId()
+    const sessionId =
+      options.sessionId !== undefined && options.sessionId.length > 0
+        ? options.sessionId
+        : await currentSessionId()
+    const policyScope = `${sessionId}\u0000${deps.workspace()}`
 
     options.emit({
       type: 'agent',
@@ -308,10 +423,16 @@ export function createSubagents(deps: SubagentDeps): Subagents {
     let answer = ''
     let status: AgentRecord['status'] = 'done'
     let step = 0
+    let lastErrorSignature = ''
+    let consecutiveErrors = 0
 
     try {
       while (true) {
         if (controller.signal.aborted) break
+        if (definition.maxSteps !== undefined && step >= definition.maxSteps) {
+          answer = options.copy.agentMaxSteps(definition.name, definition.maxSteps)
+          break
+        }
         step += 1
         record.steps = step
         let stepAnswer = ''
@@ -383,8 +504,14 @@ export function createSubagents(deps: SubagentDeps): Subagents {
           toolCalls: calls,
         })
 
+        let stepCalls = 0
+        let stepFailures = 0
+        const stepSignatures: string[] = []
+
         for (const call of calls) {
           if (controller.signal.aborted) break
+          stepCalls += 1
+          let failed = false
           let output = ''
           const callArgs =
             call.args !== null &&
@@ -401,40 +528,81 @@ export function createSubagents(deps: SubagentDeps): Subagents {
           })
 
           if (preHook.blocked) {
+            failed = true
             output = options.copy.toolHookBlocked(call.name, preHook.output)
           } else if (call.name === 'skill') {
             const skillName = String(callArgs['name'] ?? '')
             const skill = options.skills.find((entry) => entry.name === skillName)
-            output =
-              skill === undefined
-                ? options.copy.skillMissing(
-                    skillName,
-                    options.skills.map((entry) => entry.name).join(', '),
-                  )
-                : skill.body
+            if (skill === undefined) {
+              failed = true
+              output = options.copy.skillMissing(
+                skillName,
+                options.skills.map((entry) => entry.name).join(', '),
+              )
+            } else {
+              output = skill.body
+            }
           } else {
             const info = options.sources.find((entry) => entry.name === call.name)
             if (info === undefined) {
+              failed = true
               output = options.copy.unknownTool(call.name)
             } else if (!allowed) {
+              failed = true
               output = options.copy.agentToolNotAllowed(definition.name, call.name)
             } else {
               const verdict = (await deps.policy.call('decide', {
                 tool: { name: call.name, kind: info.kind },
                 args: callArgs,
                 context: `子代理 ${definition.name} 的任务：${task.slice(0, 1200)}`,
-                scope: `\u0000${deps.workspace()}`,
+                scope: policyScope,
               })) as Verdict
 
               let permitted = verdict.decision === 'allow'
               if (verdict.decision === 'deny') {
+                failed = true
                 output = options.copy.denied(verdict.reason)
               } else if (verdict.decision === 'ask') {
-                output = options.copy.approvalUnavailable(
-                  definition.name,
-                  call.name,
-                  verdict.reason,
-                )
+                if (options.requestApproval !== undefined) {
+                  const approvalId = `sub-approval-${Date.now()}-${++counter}-${Math.random().toString(16).slice(2, 6)}`
+                  const decision = await options.requestApproval(
+                    {
+                      id: approvalId,
+                      tool: call.name,
+                      kind: info.kind,
+                      args: callArgs,
+                      reason: verdict.reason,
+                      agent: definition.name,
+                    },
+                    controller.signal,
+                  )
+                  if (controller.signal.aborted) break
+                  if (decision === 'allow' || decision === 'allow-session') {
+                    if (decision === 'allow-session') {
+                      try {
+                        await deps.policy.call('allowForSession', {
+                          name: call.name,
+                          kind: info.kind,
+                          args: callArgs,
+                          scope: policyScope,
+                        })
+                      } catch {
+                        // 本会话授权写入失败时仅放行本次调用，避免阻断用户已同意的操作
+                      }
+                    }
+                    permitted = true
+                  } else {
+                    failed = true
+                    output = options.copy.agentApprovalDenied(definition.name, call.name)
+                  }
+                } else {
+                  failed = true
+                  output = options.copy.approvalUnavailable(
+                    definition.name,
+                    call.name,
+                    verdict.reason,
+                  )
+                }
               }
 
               if (controller.signal.aborted) break
@@ -444,12 +612,18 @@ export function createSubagents(deps: SubagentDeps): Subagents {
                     await deps.sources.call(call.name, callArgs, controller.signal),
                   )
                 } catch (error) {
+                  failed = true
                   output = options.copy.toolFailed(
                     error instanceof Error ? error.message : String(error),
                   )
                 }
               }
             }
+          }
+
+          if (failed) {
+            stepFailures += 1
+            stepSignatures.push(`${call.name}:${output.slice(0, 160)}`)
           }
 
           if (!preHook.blocked) {
@@ -476,6 +650,29 @@ export function createSubagents(deps: SubagentDeps): Subagents {
             toolCallId: call.id,
             toolName: call.name,
           })
+        }
+
+        if (controller.signal.aborted) break
+        if (stepCalls > 0 && stepFailures === stepCalls) {
+          const signature = stepSignatures.join('|')
+          if (signature === lastErrorSignature) {
+            consecutiveErrors += 1
+          } else {
+            lastErrorSignature = signature
+            consecutiveErrors = 1
+          }
+          if (consecutiveErrors >= MAX_CONSECUTIVE_TOOL_ERRORS) {
+            status = 'failed'
+            answer = options.copy.agentCircuitBroken(
+              definition.name,
+              MAX_CONSECUTIVE_TOOL_ERRORS,
+              lastErrorSignature,
+            )
+            break
+          }
+        } else if (stepCalls > 0) {
+          consecutiveErrors = 0
+          lastErrorSignature = ''
         }
       }
 
@@ -512,9 +709,14 @@ export function createSubagents(deps: SubagentDeps): Subagents {
     return answer.trim().length > 0 ? answer : options.copy.subagentNoAnswer
   }
 
-  async function run(rawArgs: unknown, parentSignal?: AbortSignal): Promise<string> {
-    const copy = copyFor()
-    const signal = parentSignal ?? new AbortController().signal
+  function parseInvocation(rawArgs: unknown, copy: SubagentCopy):
+    | { readonly ok: false; readonly message: string }
+    | {
+        readonly ok: true
+        readonly definition: AgentDefinition
+        readonly tasks: readonly string[]
+        readonly modelOverride?: string
+      } {
     const args =
       rawArgs !== null && typeof rawArgs === 'object'
         ? (rawArgs as { task?: unknown; tasks?: unknown; name?: unknown; model?: unknown })
@@ -526,10 +728,13 @@ export function createSubagents(deps: SubagentDeps): Subagents {
     const definitions = deps.agents?.() ?? loadAgents()
     const definition = definitions.find((entry) => entry.name === requestedName)
     if (definition === undefined) {
-      return copy.agentUnknown(
-        requestedName,
-        definitions.map((entry) => entry.name).join(', '),
-      )
+      return {
+        ok: false,
+        message: copy.agentUnknown(
+          requestedName,
+          definitions.map((entry) => entry.name).join(', '),
+        ),
+      }
     }
 
     const tasks: string[] = []
@@ -541,25 +746,39 @@ export function createSubagents(deps: SubagentDeps): Subagents {
         if (typeof value === 'string' && value.trim().length > 0) tasks.push(value.trim())
       }
     }
-    if (tasks.length === 0) return copy.subagentMissingTask
+    if (tasks.length === 0) return { ok: false, message: copy.subagentMissingTask }
 
     const requestedModel =
       typeof args.model === 'string' && args.model.trim().length > 0
         ? args.model.trim()
         : undefined
     const modelOverride = requestedModel ?? definition.model
+    return {
+      ok: true,
+      definition,
+      tasks,
+      ...(modelOverride === undefined ? {} : { modelOverride }),
+    }
+  }
+
+  async function run(rawArgs: unknown, parentSignal?: AbortSignal): Promise<string> {
+    const copy = copyFor()
+    const signal = parentSignal ?? new AbortController().signal
+    const parsed = parseInvocation(rawArgs, copy)
+    if (!parsed.ok) return parsed.message
+
     const sources = await deps.sources.list()
     const skills = deps.skills?.() ?? enabledSkills()
     const hooks = deps.hooks?.() ?? enabledHooks()
 
     const outputs = await Promise.all(
-      tasks.map((task) =>
-        runAgentTask(definition, task, signal, {
+      parsed.tasks.map((task) =>
+        runAgentTask(parsed.definition, task, signal, {
           sources,
           skills,
           hooks,
           copy,
-          ...(modelOverride === undefined ? {} : { modelOverride }),
+          ...(parsed.modelOverride === undefined ? {} : { modelOverride: parsed.modelOverride }),
           emit: (event) => deps.onEvent?.(event),
         }),
       ),
@@ -569,9 +788,82 @@ export function createSubagents(deps: SubagentDeps): Subagents {
     return combined.length > 0 ? combined : copy.subagentNoAnswer
   }
 
+  async function* stream(
+    rawArgs: unknown,
+    streamOptions?: ToolStreamOptions,
+  ): AsyncIterable<ToolChunk> {
+    if (streamOptions?.signal?.aborted) {
+      throw new DOMException('已取消', 'AbortError')
+    }
+    const copy = copyFor()
+    const parsed = parseInvocation(rawArgs, copy)
+    if (!parsed.ok) {
+      yield { type: 'result', output: parsed.message }
+      return
+    }
+
+    const sources = await deps.sources.list()
+    const skills = deps.skills?.() ?? enabledSkills()
+    const hooks = deps.hooks?.() ?? enabledHooks()
+    const streamController = new AbortController()
+    const onParentAbort = (): void => streamController.abort()
+    streamOptions?.signal?.addEventListener('abort', onParentAbort, { once: true })
+    const queue = createAsyncQueue<ToolChunk>()
+
+    const work = Promise.all(
+      parsed.tasks.map((task) =>
+        runAgentTask(parsed.definition, task, streamController.signal, {
+          sources,
+          skills,
+          hooks,
+          copy,
+          ...(parsed.modelOverride === undefined ? {} : { modelOverride: parsed.modelOverride }),
+          ...(streamOptions?.sessionId === undefined ? {} : { sessionId: streamOptions.sessionId }),
+          emit: (event) => {
+            if (event !== null && typeof event === 'object' && !Array.isArray(event)) {
+              queue.push({ type: 'progress', event: event as Readonly<Record<string, unknown>> })
+            }
+            deps.onEvent?.(event)
+          },
+          requestApproval: (request, signal) =>
+            requestSerializedApproval(
+              request,
+              (emitted) => queue.push({ type: 'approval', request: emitted }),
+              signal,
+            ),
+        }),
+      ),
+    )
+      .then((outputs) => {
+        const combined = outputs.filter((output) => output.trim().length > 0).join('\n\n---\n\n')
+        queue.push({
+          type: 'result',
+          output: combined.length > 0 ? combined : copy.subagentNoAnswer,
+        })
+        queue.close()
+      })
+      .catch((error: unknown) => {
+        queue.fail(error)
+      })
+
+    try {
+      for (;;) {
+        const step = await queue.next()
+        if (step.done) break
+        yield step.value
+      }
+      await work
+    } finally {
+      streamOptions?.signal?.removeEventListener('abort', onParentAbort)
+      streamController.abort()
+    }
+  }
+
   return {
     descriptor: () => agentDescriptor(deps.agents?.() ?? loadAgents()),
     run,
+    stream,
+    approve,
     agents: agentList,
     cancel: (input) => cancelRecord(input, copyFor()),
   }
@@ -580,11 +872,17 @@ export function createSubagents(deps: SubagentDeps): Subagents {
 export function createAgentTools(service: Subagents): AgentTools {
   return {
     list: () => [service.descriptor()],
-    call: async (call) => {
+    call: async (call, options) => {
       if (call.name !== 'agent') {
         throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
       }
-      return service.run(call.args)
+      return service.run(call.args, options?.signal)
+    },
+    async *stream(call, options) {
+      if (call.name !== 'agent') {
+        throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
+      }
+      yield* service.stream(call.args, options)
     },
   }
 }
