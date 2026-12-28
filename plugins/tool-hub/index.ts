@@ -1,6 +1,6 @@
 import { serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
-import type { ToolDescriptor } from './contracts/tool/types.ts'
+import type { ToolChunk, ToolDescriptor } from './contracts/tool/types.ts'
 import { createHub } from './hub.ts'
 import type { SourceClient } from './hub.ts'
 import { createToolSourceRegistry } from './registry.ts'
@@ -14,6 +14,23 @@ function clientSource(name: string, client: Client): AttachedSource {
     },
     async call(toolName, args, signal) {
       return (await client.call('call', { name: toolName, args }, signal ? { signal } : {})) as string
+    },
+    async *stream(toolName, args, options) {
+      const payload = {
+        name: toolName,
+        args,
+        ...(options?.sessionId !== undefined && options.sessionId.length > 0
+          ? { sessionId: options.sessionId }
+          : {}),
+      }
+      const callOptions = options?.signal ? { signal: options.signal } : {}
+      for await (const chunk of client.stream('stream', payload, callOptions)) {
+        yield chunk as ToolChunk
+      }
+    },
+    async approve(input) {
+      const result = (await client.call('approve', input)) as { ok?: unknown } | null
+      return { ok: result?.ok === true }
     },
     async setWorkspace(path) {
       return (await client.call('setWorkspace', { path })) as {
@@ -53,6 +70,29 @@ const runtime = await serve({
         },
         context.signal,
       )
+    },
+    stream: (payload, context) => {
+      const input = (payload ?? {}) as { name?: unknown; args?: unknown; sessionId?: unknown }
+      const sessionId = typeof input.sessionId === 'string' && input.sessionId.length > 0
+        ? input.sessionId
+        : undefined
+      return hub.stream(
+        {
+          name: String(input.name ?? ''),
+          args: (input.args ?? {}) as Record<string, unknown>,
+        },
+        {
+          signal: context.signal,
+          ...(sessionId === undefined ? {} : { sessionId }),
+        },
+      )
+    },
+    approve: (payload) => {
+      const input = (payload ?? {}) as { id?: unknown; decision?: unknown }
+      return hub.approve({
+        id: String(input.id ?? ''),
+        decision: String(input.decision ?? 'deny'),
+      })
     },
     setWorkspace: async (payload) => {
       const input = (payload ?? {}) as { path?: unknown }

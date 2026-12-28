@@ -133,7 +133,8 @@ export type ViewEvent =
   | { readonly type: 'assistant.end'; readonly id: string }
   | { readonly type: 'thinking.delta'; readonly id: string; readonly text: string }
   | { readonly type: 'thinking.end'; readonly id: string }
-  | { readonly type: 'tool'; readonly text: string; readonly title?: string }
+  | { readonly type: 'tool'; readonly id?: string; readonly text: string; readonly title?: string }
+  | { readonly type: 'tool.delta'; readonly id: string; readonly title: string; readonly text: string }
   | {
       readonly type: 'agent.start'
       readonly id: string
@@ -261,6 +262,15 @@ function markDone(state: ViewState, id: string): ViewState {
   return { ...state, messages }
 }
 
+function sealLiveTools(messages: readonly ViewMessage[]): readonly ViewMessage[] {
+  if (!messages.some((message) => message.role === 'tool' && !message.done)) {
+    return messages
+  }
+  return messages.map((message) =>
+    message.role === 'tool' && !message.done ? { ...message, done: true } : message,
+  )
+}
+
 export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
   switch (event.type) {
     case 'user':
@@ -280,13 +290,59 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return upsert(state, event.id, event.text, false, 'thinking')
     case 'thinking.end':
       return markDone(state, event.id)
-    case 'tool':
+    case 'tool.delta': {
+      const MAX_LIVE = 40_000
+      const index = state.messages.findIndex((message) => message.id === event.id)
+      if (index === -1) {
+        const clipped = event.text.length > MAX_LIVE ? event.text.slice(-MAX_LIVE) : event.text
+        return {
+          ...state,
+          messages: [
+            ...state.messages,
+            {
+              id: event.id,
+              role: 'tool',
+              title: event.title,
+              text: clipped,
+              done: false,
+            },
+          ],
+        }
+      }
+      const existing = state.messages[index]
+      if (existing === undefined) return state
+      const combined = existing.text + event.text
+      const clipped = combined.length > MAX_LIVE ? combined.slice(-MAX_LIVE) : combined
+      const messages = [...state.messages]
+      messages[index] = {
+        ...existing,
+        title: event.title,
+        text: clipped,
+        done: false,
+      }
+      return { ...state, messages }
+    }
+    case 'tool': {
+      if (event.id !== undefined) {
+        const index = state.messages.findIndex((message) => message.id === event.id)
+        const existing = index >= 0 ? state.messages[index] : undefined
+        if (existing !== undefined) {
+          const messages = [...state.messages]
+          messages[index] = {
+            ...existing,
+            text: event.text,
+            ...(event.title === undefined ? {} : { title: event.title }),
+            done: true,
+          }
+          return { ...state, messages }
+        }
+      }
       return {
         ...state,
         messages: [
           ...state.messages,
           {
-            id: `tool-${state.messages.length}`,
+            id: event.id ?? `tool-${state.messages.length}`,
             role: 'tool',
             text: event.text,
             ...(event.title === undefined ? {} : { title: event.title }),
@@ -294,6 +350,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
           },
         ],
       }
+    }
     case 'agent.start':
       return {
         ...state,
@@ -352,7 +409,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return {
         ...state,
         messages: [
-          ...state.messages,
+          ...sealLiveTools(state.messages),
           {
             id: `interrupted-${state.messages.length}`,
             role: 'interrupted',
@@ -388,7 +445,9 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
     case 'unread':
       return { ...state, unread: Math.max(0, event.unread) }
     case 'busy':
-      return { ...state, busy: event.busy }
+      return event.busy
+        ? { ...state, busy: true }
+        : { ...state, busy: false, messages: sealLiveTools(state.messages) }
     case 'compaction':
       return { ...state, compaction: event.compaction }
     case 'modal':

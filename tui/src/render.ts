@@ -1666,6 +1666,16 @@ export function createRenderer(
           const expanded = state.expandTools !== state.expandedCards.includes(message.id)
           const title = message.title ?? copy.timeline.toolFallback
           const start = body.length
+          if (!message.done) {
+            cardHeader(title, ` ${copy.timeline.agentRunning}`, focused)
+            if (expanded) {
+              cardDetail(message.text)
+            } else if (message.text.length > 0) {
+              cardDetail(message.text.split('\n').slice(-12).join('\n'))
+            }
+            spans.push({ id: message.id, start, end: body.length })
+            return
+          }
           cardHeader(title, expanded ? copy.timeline.toolExpanded : copy.timeline.toolCollapsed, focused)
           if (expanded) cardDetail(message.text)
           spans.push({ id: message.id, start, end: body.length })

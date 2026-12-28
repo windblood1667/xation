@@ -240,6 +240,8 @@ export function createTurn(
   let describedContextWindow = 0
   let warnedNoContextWindow = false
   let sessionMethods: readonly string[] | null = null
+  let toolMethods: readonly string[] | null = null
+  let toolCardSeq = 0
 
   function waitForAnswer(
     id: string,
@@ -273,6 +275,21 @@ export function createTurn(
       }
     }
     return sessionMethods.includes(method)
+  }
+
+  async function toolSupports(method: string): Promise<boolean> {
+    if (toolMethods === null) {
+      try {
+        const info = (await tools.call('describe', {})) as { methods?: unknown } | null
+        toolMethods = Array.isArray(info?.methods)
+          ? info.methods.filter((value): value is string => typeof value === 'string')
+          : []
+      } catch {
+        // 旧工具实现没有 describe；按“不支持流式方法”处理
+        toolMethods = []
+      }
+    }
+    return toolMethods.includes(method)
   }
 
   function preferredStorage(): string | undefined {
@@ -1073,6 +1090,8 @@ export function createTurn(
         }
 
         let output = ''
+        let streamedOutput = false
+        const toolCardId = `tool-live-${Date.now()}-${++toolCardSeq}`
         let askQuestion: string | undefined
         if (preHook.blocked) {
           blocked = true
@@ -1178,12 +1197,126 @@ export function createTurn(
             return
           }
           if (allowed) {
-            try {
-              output = String(await tools.call('call', { name: call.name, args: call.args }))
-            } catch (error) {
-              output = copy.toolFailed(
-                error instanceof Error ? error.message : String(error),
-              )
+            if (await toolSupports('stream')) {
+              const activeApprovalIds = new Set<string>()
+              try {
+                for await (const raw of tools.stream(
+                  'stream',
+                  {
+                    name: call.name,
+                    args: call.args,
+                    ...(sessionId !== null && sessionId.length > 0 ? { sessionId } : {}),
+                  },
+                  { signal: context.signal },
+                )) {
+                  if (context.signal.aborted) break
+                  if (raw === null || typeof raw !== 'object') continue
+                  const chunk = raw as {
+                    readonly type?: string
+                    readonly text?: string
+                    readonly output?: string
+                    readonly event?: Record<string, unknown>
+                    readonly request?: {
+                      readonly id?: string
+                      readonly tool?: string
+                      readonly kind?: string
+                      readonly args?: unknown
+                      readonly reason?: string
+                      readonly agent?: string
+                    }
+                  }
+                  if (
+                    chunk.type === 'output' &&
+                    typeof chunk.text === 'string' &&
+                    chunk.text.length > 0
+                  ) {
+                    streamedOutput = true
+                    yield { type: 'tool.delta', id: toolCardId, name: call.name, text: chunk.text }
+                    continue
+                  }
+                  if (chunk.type === 'progress' && chunk.event !== undefined) {
+                    if (chunk.event['type'] === 'usage') {
+                      const input =
+                        typeof chunk.event['inputTokens'] === 'number' ? chunk.event['inputTokens'] : 0
+                      const out =
+                        typeof chunk.event['outputTokens'] === 'number' ? chunk.event['outputTokens'] : 0
+                      sessionTokens += input + out
+                      yield { ...chunk.event, sessionTokens }
+                    } else {
+                      yield chunk.event
+                    }
+                    continue
+                  }
+                  if (chunk.type === 'approval' && chunk.request !== undefined) {
+                    const req = chunk.request
+                    const id = typeof req.id === 'string' ? req.id : ''
+                    if (id.length > 0) {
+                      activeApprovalIds.add(id)
+                      pendingAsks.set(id, (value) => {
+                        activeApprovalIds.delete(id)
+                        void tools.call('approve', { id, decision: value }).catch(() => {
+                          // 工具流已结束或已取消，忽略迟到的审批回复
+                        })
+                      })
+                      yield {
+                        type: 'approval',
+                        id,
+                        tool: typeof req.tool === 'string' ? req.tool : call.name,
+                        kind: typeof req.kind === 'string' ? req.kind : info.kind,
+                        args: req.args,
+                        reason:
+                          typeof req.agent === 'string' && req.agent.length > 0
+                            ? `[${req.agent}] ${typeof req.reason === 'string' ? req.reason : ''}`
+                            : typeof req.reason === 'string'
+                              ? req.reason
+                              : '',
+                      }
+                    }
+                    continue
+                  }
+                  if (chunk.type === 'result' && typeof chunk.output === 'string') {
+                    output = chunk.output
+                  }
+                }
+              } catch (error) {
+                if (context.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+                  yield interrupt()
+                  return
+                }
+                output = copy.toolFailed(
+                  error instanceof Error ? error.message : String(error),
+                )
+              } finally {
+                for (const id of activeApprovalIds) {
+                  pendingAsks.delete(id)
+                }
+              }
+              if (context.signal.aborted) {
+                yield interrupt()
+                return
+              }
+            } else {
+              try {
+                output = String(
+                  await tools.call(
+                    'call',
+                    { name: call.name, args: call.args },
+                    { signal: context.signal },
+                  ),
+                )
+              } catch (error) {
+                if (context.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+                  yield interrupt()
+                  return
+                }
+                output = copy.toolFailed(
+                  error instanceof Error ? error.message : String(error),
+                )
+              }
+              if (context.signal.aborted) {
+                yield interrupt()
+                return
+              }
             }
           }
         }
@@ -1216,6 +1349,7 @@ export function createTurn(
 
         yield {
           type: 'tool',
+          ...(streamedOutput ? { id: toolCardId } : {}),
           name: call.name,
           output,
           ...(askQuestion === undefined ? {} : { question: askQuestion }),

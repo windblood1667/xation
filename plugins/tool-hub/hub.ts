@@ -1,9 +1,20 @@
-import type { ToolCall, ToolDescriptor } from './contracts/tool/types.ts'
+import type {
+  ToolCall,
+  ToolChunk,
+  ToolDescriptor,
+  ToolStreamOptions,
+} from './contracts/tool/types.ts'
 
 export interface SourceClient {
   readonly name: string
   list(): Promise<readonly ToolDescriptor[]>
   call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>
+  stream?(
+    name: string,
+    args: Record<string, unknown>,
+    options?: ToolStreamOptions,
+  ): AsyncIterable<ToolChunk>
+  approve?(input: { readonly id: string; readonly decision: string }): Promise<{ readonly ok: boolean }>
   setWorkspace?(path: string): Promise<{ workspace: string; warnings?: readonly string[] }>
   describe?(): Promise<unknown>
   reload?(): Promise<unknown>
@@ -12,6 +23,8 @@ export interface SourceClient {
 export interface Hub {
   list(): Promise<readonly ToolDescriptor[]>
   call(call: ToolCall, signal?: AbortSignal): Promise<string>
+  stream(call: ToolCall, options?: ToolStreamOptions): AsyncIterable<ToolChunk>
+  approve(input: { readonly id: string; readonly decision: string }): Promise<{ readonly ok: boolean }>
   setWorkspace(path: string): Promise<{ workspace: string; warnings: readonly string[] }>
   sources(): Promise<readonly { readonly name: string; readonly info: unknown }[]>
   reloadSource(name: string): Promise<unknown>
@@ -19,10 +32,16 @@ export interface Hub {
   describe(): {
     readonly capability: string
     readonly version: string
+    readonly methods: readonly string[]
     readonly sources: readonly string[]
     readonly tools: readonly string[]
     readonly errors: readonly string[]
   }
+}
+
+function isMissingMethod(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.message.includes('没有这个方法') || error.message.includes('MethodNotFound')
 }
 
 export function createHub(sources: readonly SourceClient[] | (() => readonly SourceClient[])): Hub {
@@ -30,6 +49,8 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
     typeof sources === 'function' ? sources() : sources
   let cached: { descriptors: readonly ToolDescriptor[]; byName: Map<string, SourceClient> } | null = null
   let errors: string[] = []
+  const pendingApprovals = new Map<string, SourceClient>()
+  const streamUnsupported = new WeakSet<SourceClient>()
 
   async function refresh(): Promise<{
     descriptors: readonly ToolDescriptor[]
@@ -68,6 +89,20 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
     return cached
   }
 
+  async function resolveSource(name: string): Promise<SourceClient> {
+    let current = cached ?? (await refresh())
+    let source = current.byName.get(name)
+
+    if (source === undefined) {
+      current = await refresh()
+      source = current.byName.get(name)
+    }
+    if (source === undefined) {
+      throw new Error(`没有这个工具：${name}。下一步：向 list 查询可用工具`)
+    }
+    return source
+  }
+
   return {
     async list() {
       return (await refresh()).descriptors
@@ -75,19 +110,55 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
 
     async call(call, signal) {
       signal?.throwIfAborted()
-      let current = cached ?? (await refresh())
-      let source = current.byName.get(call.name)
-
-      if (source === undefined) {
-        current = await refresh()
-        source = current.byName.get(call.name)
-      }
-      if (source === undefined) {
-        throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
-      }
-
+      const source = await resolveSource(call.name)
       signal?.throwIfAborted()
       return source.call(call.name, call.args, signal)
+    },
+
+    async *stream(call, options) {
+      options?.signal?.throwIfAborted()
+      const source = await resolveSource(call.name)
+      options?.signal?.throwIfAborted()
+
+      if (source.stream === undefined || streamUnsupported.has(source)) {
+        const output = await source.call(call.name, call.args, options?.signal)
+        yield { type: 'result', output }
+        return
+      }
+
+      const ownedApprovalIds = new Set<string>()
+      let yieldedAny = false
+      try {
+        for await (const chunk of source.stream(call.name, call.args, options)) {
+          yieldedAny = true
+          if (chunk.type === 'approval') {
+            pendingApprovals.set(chunk.request.id, source)
+            ownedApprovalIds.add(chunk.request.id)
+          }
+          yield chunk
+        }
+      } catch (error) {
+        if (!yieldedAny && isMissingMethod(error)) {
+          streamUnsupported.add(source)
+          const output = await source.call(call.name, call.args, options?.signal)
+          yield { type: 'result', output }
+          return
+        }
+        throw error
+      } finally {
+        for (const id of ownedApprovalIds) {
+          pendingApprovals.delete(id)
+        }
+      }
+    },
+
+    async approve(input) {
+      const source = pendingApprovals.get(input.id)
+      if (source === undefined || source.approve === undefined) {
+        return { ok: false }
+      }
+      pendingApprovals.delete(input.id)
+      return source.approve(input)
     },
 
     async setWorkspace(path) {
@@ -155,6 +226,7 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
       return {
         capability: 'tool',
         version: '1.0.0',
+        methods: ['list', 'call', 'stream', 'approve'],
         sources: currentSources().map((source) => source.name),
         tools: cached?.descriptors.map((tool) => tool.name) ?? [],
         errors,

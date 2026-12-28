@@ -52,6 +52,7 @@ function fakeTools(executions: unknown[]): Client {
           },
         ]
       }
+      if (method !== 'call') return null
       executions.push(payload)
       return '命令输出'
     },

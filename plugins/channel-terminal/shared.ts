@@ -6,7 +6,7 @@ import type { Client } from '../../sdk/src/index.ts'
 import type { EffortLevel, ImageAttachment } from './contracts/chat-model/types.ts'
 import type { ModeListResult, ModeSummary } from './contracts/mode/types.ts'
 import type { SessionUsage, SessionWorked } from './contracts/session/types.ts'
-import { commandsFor } from '../../tui/src/index.ts'
+import { commandsFor, stripAnsi } from '../../tui/src/index.ts'
 import type { TuiLanguage, ViewCompaction, ViewModal } from '../../tui/src/index.ts'
 import type { ApprovalRequest } from './approval.ts'
 import { copyToClipboard as copyText } from './clipboard.ts'
@@ -383,7 +383,7 @@ export async function turn(
   onText: (chunk: string) => void,
   onThinking: (chunk: string) => void,
   onUsage: (usage: UsageEvent) => void,
-  onTool: (name: string, output: string, question?: string) => void,
+  onTool: (name: string, output: string, question?: string, id?: string) => void,
   onAgent: (event: AgentStreamEvent) => void,
   onAsk: (ask: {
     readonly id: string
@@ -399,6 +399,7 @@ export async function turn(
   copy: TerminalCopy,
   signal?: AbortSignal,
   images: readonly ImageAttachment[] = [],
+  onToolDelta?: (id: string, name: string, text: string) => void,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
   const payload = {
@@ -439,8 +440,14 @@ export async function turn(
       const thinking = chunk.text ?? ''
       if (thinking.length > 0) onThinking(thinking)
     }
+    if (chunk.type === 'tool.delta' && onToolDelta !== undefined) {
+      const clean = stripAnsi(chunk.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+      if (clean.length > 0 && chunk.id !== undefined && chunk.id.length > 0) {
+        onToolDelta(chunk.id, chunk.name ?? copy.common.tool, clean)
+      }
+    }
     if (chunk.type === 'tool') {
-      onTool(chunk.name ?? copy.common.tool, chunk.output ?? '', chunk.question)
+      onTool(chunk.name ?? copy.common.tool, chunk.output ?? '', chunk.question, chunk.id)
     }
     if (chunk.type === 'agent') {
       const phase =

@@ -29,4 +29,34 @@ export function runToolConformance(name: string, create: () => Tools): void {
         error.message.includes('下一步'),
     )
   })
+
+  test(`${name}：若实现 stream，未知工具报错且遵守取消信号`, async () => {
+    const tools = create()
+    if (tools.stream === undefined) return
+    const streamFn = tools.stream.bind(tools)
+
+    await assert.rejects(
+      async () => {
+        for await (const _chunk of streamFn({ name: 'definitely-not-a-tool', args: {} })) {
+          // 只验证报错语义
+        }
+      },
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message.includes('definitely-not-a-tool') &&
+        error.message.includes('下一步'),
+    )
+
+    const aborted = new AbortController()
+    aborted.abort()
+    const first = tools.list()[0]
+    if (first === undefined) return
+    try {
+      for await (const _chunk of streamFn({ name: first.name, args: {} }, { signal: aborted.signal })) {
+        // 已取消信号应迅速结束或抛出 AbortError
+      }
+    } catch (error) {
+      assert.ok(error instanceof Error && error.name === 'AbortError')
+    }
+  })
 }
