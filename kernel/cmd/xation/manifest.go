@@ -62,6 +62,10 @@ func ParseManifest(data []byte) (*kernel.Manifest, error) {
 		}
 	}
 
+	if manifest.Startup != "" && manifest.Startup != "eager" {
+		return nil, &kernel.ManifestError{Field: "startup", Reason: "只能为空或 eager"}
+	}
+
 	return &manifest, nil
 }
 

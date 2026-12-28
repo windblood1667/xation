@@ -5,14 +5,13 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
-	"sort"
 	"sync"
 	"time"
 
 	"xation/kernel/internal/graph"
 	"xation/kernel/internal/hostsvc"
+	"xation/kernel/internal/lifecycle"
 	"xation/kernel/internal/proc"
-	"xation/kernel/internal/wire"
 )
 
 type Supervisor struct {
@@ -26,6 +25,7 @@ type Supervisor struct {
 	byName               map[string]*runningProcess
 	history              map[string]PluginStatus
 	busy                 map[string]bool
+	lc                   *lifecycle.State
 	host                 *hostsvc.Service
 	revoke               func()
 	ctx                  context.Context
@@ -40,24 +40,26 @@ func NewSupervisor(launcher Launcher, timeout time.Duration, log io.Writer) *Sup
 	return &Supervisor{
 		launcher: launcher, handshakeTimeout: timeout, log: log, registry: NewRegistry(),
 		byName: make(map[string]*runningProcess), history: make(map[string]PluginStatus),
-		busy: make(map[string]bool), ctx: ctx, cancel: cancel, closed: make(chan struct{}),
+		busy: make(map[string]bool), lc: lifecycle.NewState(), ctx: ctx, cancel: cancel, closed: make(chan struct{}),
 	}
 }
 
 func (s *Supervisor) SetConsole(name string) { s.console = name }
-func (s *Supervisor) Registry() *Registry    { return s.registry }
-func builtinCapabilities() map[string]string { return map[string]string{"host": "1.0.0"} }
-func BuiltinCapabilities() map[string]string { return builtinCapabilities() }
-func newToken() string                       { return rand.Text() }
-func (s *Supervisor) SetPluginsRoot(root string) {
+func (s *Supervisor) SetLazy(enabled bool)   { s.mu.Lock(); s.lc.Lazy = enabled; s.mu.Unlock() }
+func (s *Supervisor) SetIdleTimeout(d time.Duration) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pluginsRoot = root
+	s.lc.IdleTimeout = d
+	s.mu.Unlock()
 }
+func (s *Supervisor) Registry() *Registry        { return s.registry }
+func builtinCapabilities() map[string]string     { return map[string]string{"host": "1.0.0"} }
+func BuiltinCapabilities() map[string]string     { return builtinCapabilities() }
+func newToken() string                           { return rand.Text() }
+func (s *Supervisor) SetPluginsRoot(root string) { s.mu.Lock(); s.pluginsRoot = root; s.mu.Unlock() }
 func (s *Supervisor) SetLoader(fn func(string) (*Plugin, error)) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.loader = fn
+	s.mu.Unlock()
 }
 
 func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
@@ -72,6 +74,7 @@ func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 	}
 	s.booting = true
 	s.ops.Add(1)
+	lazy := s.lc.Lazy || s.console != ""
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -93,7 +96,11 @@ func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 	if err != nil {
 		return err
 	}
-	for _, wave := range graph.BootWaves(order) {
+	bootOrder, err := s.lc.PrepareBoot(&s.mu, s.registry, order, s.console, lazy)
+	if err != nil {
+		return err
+	}
+	for _, wave := range graph.BootWaves(bootOrder) {
 		waveErrors := make([]error, len(wave))
 		var started sync.WaitGroup
 		started.Add(len(wave))
@@ -144,7 +151,7 @@ func (s *Supervisor) commit(process, old *runningProcess) (PluginStatus, error) 
 	}
 	if old != nil && old.Listen != process.Listen {
 		for _, dep := range s.dependentsLocked(manifest.Name) {
-			if !s.byName[dep.Plugin].Discovery {
+			if consumer := s.byName[dep.Plugin]; consumer != nil && !consumer.Discovery {
 				return PluginStatus{}, proc.HandshakeError(manifest, "已有消费者不支持地址刷新，请重启")
 			}
 		}
@@ -165,14 +172,17 @@ func (s *Supervisor) commit(process, old *runningProcess) (PluginStatus, error) 
 	var oldProvides map[string]string
 	if old != nil {
 		oldEndpoint, oldProvides = old, old.Manifest.Provides
+	} else if st := s.lc.Standby[manifest.Name]; st != nil {
+		oldEndpoint, oldProvides = st, manifest.Provides
 	}
 	if err := s.registry.Replace(oldEndpoint, oldProvides, process, manifest.Provides); err != nil {
 		return PluginStatus{}, err
 	}
 	process.State = StateActive
 	s.byName[manifest.Name] = process
+	delete(s.lc.Standby, manifest.Name)
 	delete(s.history, manifest.Name)
-	return statusOf(process), nil
+	return lifecycle.StatusOf(process), nil
 }
 
 func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
@@ -197,6 +207,9 @@ func (s *Supervisor) bindingFor(plugin *Plugin, capability, constraint string) (
 	if err != nil {
 		return Binding{}, err
 	}
+	if _, standby := raw.(*lifecycle.Standby); standby {
+		return Binding{}, nil
+	}
 	if provider, ok := raw.(Endpoint); ok {
 		if address, token, valid := provider.Binding(); valid && address != "" {
 			return Binding{Address: address, Token: token}, nil
@@ -214,6 +227,7 @@ func (s *Supervisor) Shutdown() {
 	}
 	s.cancel()
 	defer close(s.closed)
+	s.lc.ClearStandby(s.registry)
 	deadline := time.Now().Add(4 * time.Second)
 	var groups [][]*runningProcess
 	for len(s.byName) > 0 {
@@ -274,41 +288,14 @@ func (s *Supervisor) WaitConsole() {
 	}
 }
 
-func statusOf(process *runningProcess) PluginStatus {
-	manifest := process.Manifest
-	return wire.PluginStatus{
-		Name: manifest.Name, Version: manifest.Version, State: process.State,
-		Provides: manifest.Provides, Requires: manifest.Requires, Reason: process.Reason,
-	}
-}
-
 func (s *Supervisor) Status() []PluginStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]PluginStatus, 0, len(s.byName))
-	for _, process := range s.byName {
-		out = append(out, statusOf(process))
-	}
-	for _, entry := range s.history {
-		if entry.State == StateFailed {
-			out = append(out, entry)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return s.lc.StatusList(s.byName, s.history)
 }
 
 func (s *Supervisor) StateOf(name string) PluginState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if process := s.byName[name]; process != nil {
-		return process.State
-	}
-	if s.busy[name] {
-		return StatePending
-	}
-	if entry, ok := s.history[name]; ok {
-		return entry.State
-	}
-	return StateUnknown
+	return s.lc.StateOf(name, s.byName, s.busy, s.history)
 }

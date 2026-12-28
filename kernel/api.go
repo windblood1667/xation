@@ -30,6 +30,7 @@ type (
 const (
 	StateUnknown = wire.StateUnknown
 	StatePending = wire.StatePending
+	StateStandby = wire.StateStandby
 	StateActive  = wire.StateActive
 	StateFailed  = wire.StateFailed
 	StateStopped = wire.StateStopped

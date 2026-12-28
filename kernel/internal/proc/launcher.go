@@ -76,7 +76,12 @@ func VerifyHello(manifest *wire.Manifest, hello wire.Message) error {
 	return nil
 }
 
-func Handshake(process *Process, bindingsFor func() (map[string]wire.Binding, error)) error {
+func Handshake(
+	process *Process,
+	bindingsFor func() (map[string]wire.Binding, error),
+	idleRetireMs int64,
+	lookup func(name string) (wire.Binding, bool),
+) error {
 	hello, err := wire.ReadMessage(process.Conn)
 	if err != nil {
 		return err
@@ -89,16 +94,29 @@ func Handshake(process *Process, bindingsFor func() (map[string]wire.Binding, er
 	if err != nil {
 		return err
 	}
-	welcome := wire.Message{Type: "welcome", Protocol: wire.ProtocolVersion, Token: process.Token, Bindings: bindings, Method: "resolve"}
-	if err = wire.WriteMessage(process.Conn, welcome); err != nil {
+	welcome := wire.Message{
+		Type: "welcome", Protocol: wire.ProtocolVersion, Token: process.Token,
+		Bindings: bindings, Method: "resolve", IdleRetireMs: idleRetireMs,
+	}
+	if err = process.Send(welcome, time.Now().Add(10*time.Second)); err != nil {
 		return err
 	}
 	if hello.Method == "resolve" {
-		ready, err := wire.ReadMessage(process.Conn)
-		if err != nil || ready.Type != "ready" {
+		for {
+			msg, err := wire.ReadMessage(process.Conn)
+			if err != nil {
+				return HandshakeError(process.Manifest, "启动未确认")
+			}
+			if msg.Type == "ready" {
+				process.Discovery = true
+				return nil
+			}
+			if msg.Type == "resolve" && lookup != nil {
+				process.ReplyResolve(msg, lookup)
+				continue
+			}
 			return HandshakeError(process.Manifest, "启动未确认")
 		}
-		process.Discovery = true
 	}
 	return nil
 }

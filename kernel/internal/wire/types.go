@@ -4,6 +4,8 @@ import "fmt"
 
 type Manifest struct {
 	ParallelStart    bool              `json:"parallelStart,omitempty"`
+	Startup          string            `json:"startup,omitempty"`
+	IdleRetire       bool              `json:"idleRetire,omitempty"`
 	Name             string            `json:"name"`
 	Version          string            `json:"version"`
 	Main             string            `json:"main"`
@@ -22,6 +24,7 @@ type PluginState string
 const (
 	StateUnknown PluginState = "unknown"
 	StatePending PluginState = "pending"
+	StateStandby PluginState = "standby"
 	StateActive  PluginState = "active"
 	StateFailed  PluginState = "failed"
 	StateStopped PluginState = "stopped"

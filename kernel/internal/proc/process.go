@@ -22,6 +22,7 @@ type Process struct {
 	State     wire.PluginState
 	Reason    string
 	Discovery bool
+	Retiring  bool
 	Exited    chan struct{}
 	Log       io.Writer
 }
@@ -57,17 +58,30 @@ func (p *Process) Stop(deadline time.Time) {
 	}
 }
 
-func (p *Process) ServeResolve(lookup func(name string) (wire.Binding, bool)) {
-	for {
-		req, err := wire.ReadMessage(p.Conn)
-		if err != nil || req.Type != "resolve" {
-			return
-		}
+func (p *Process) ReplyResolve(req wire.Message, lookup func(name string) (wire.Binding, bool)) {
+	go func() {
 		reply := wire.Message{Type: "resolved", ID: req.ID}
 		if binding, ok := lookup(req.Name); ok {
 			reply.Bindings = map[string]wire.Binding{req.Name: binding}
 		}
-		if p.Send(reply, time.Now().Add(time.Second)) != nil {
+		_ = p.Send(reply, time.Now().Add(10*time.Second))
+	}()
+}
+
+func (p *Process) ServeControl(lookup func(name string) (wire.Binding, bool), onIdle func()) {
+	for {
+		req, err := wire.ReadMessage(p.Conn)
+		if err != nil {
+			return
+		}
+		switch req.Type {
+		case "idle":
+			if onIdle != nil {
+				go onIdle()
+			}
+		case "resolve":
+			p.ReplyResolve(req, lookup)
+		default:
 			return
 		}
 	}

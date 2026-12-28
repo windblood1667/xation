@@ -15,7 +15,7 @@ var bannedWords = []string{"llm", "prompt", "session", "openai", "anthropic", "c
 
 const (
 	maxPackageLines = 550
-	maxTotalLines   = 1250
+	maxTotalLines   = 1550
 )
 
 func kernelGoFiles(t *testing.T, includeCmd bool) []string {

@@ -46,7 +46,10 @@ func (s *Supervisor) launch(ctx context.Context, plugin *Plugin, old *runningPro
 		deadline, _ := ctx.Deadline()
 		conn.SetDeadline(deadline)
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
-		err = proc.Handshake(process, func() (map[string]Binding, error) { return s.bindingsFor(plugin) })
+		idleMs := s.lc.IdleRetireMs(&s.mu, manifest)
+		err = proc.Handshake(process, func() (map[string]Binding, error) { return s.bindingsFor(plugin) }, idleMs, func(name string) (Binding, bool) {
+			return s.resolveCapability(process, name, true)
+		})
 		if stop() && err == nil {
 			conn.SetDeadline(time.Time{})
 			return process, nil
@@ -65,6 +68,10 @@ func (s *Supervisor) watchExit(process *runningProcess, cancel context.CancelFun
 	cancel()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if process.Retiring {
+		close(process.Exited)
+		return
+	}
 	manifest := process.Manifest
 	process.State = StateFailed
 	if s.byName[manifest.Name] == process {
@@ -78,18 +85,20 @@ func (s *Supervisor) watchExit(process *runningProcess, cancel context.CancelFun
 }
 
 func (s *Supervisor) resolve(process *runningProcess) {
-	process.ServeResolve(func(name string) (Binding, bool) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		manifest := process.Manifest
-		constraint, ok := manifest.Requires[name]
-		if !ok {
-			constraint, ok = manifest.OptionalRequires[name]
-		}
-		if !ok || s.byName[manifest.Name] != process || process.State != StateActive {
-			return Binding{}, false
-		}
-		binding, err := s.bindingFor(&Plugin{Dir: process.Dir, Manifest: manifest}, name, constraint)
-		return binding, err == nil
+	process.ServeControl(func(name string) (Binding, bool) {
+		return s.resolveCapability(process, name, false)
+	}, func() {
+		s.lc.Retire(&s.mu, s.registry, s.byName, s.busy, &s.ops, s.ctx, &s.booting, process)
+	})
+}
+
+func (s *Supervisor) resolveCapability(process *runningProcess, name string, allowPending bool) (Binding, bool) {
+	return s.lc.Resolve(&s.mu, s.registry, s.byName, process, name, allowPending, s.wake)
+}
+
+func (s *Supervisor) wake(plugin *Plugin) (*runningProcess, error) {
+	return s.lc.Wake(&s.mu, s.byName, s.ctx, &s.ops, plugin, func(p *Plugin) error {
+		_, err := s.activate(p, nil)
+		return err
 	})
 }

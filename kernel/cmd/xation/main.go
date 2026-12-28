@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -147,6 +148,11 @@ func runBoot(runtime, console, root string) {
 	supervisor.SetConsole(console)
 	supervisor.SetPluginsRoot(root)
 	supervisor.SetLoader(loadPluginDirectory)
+	if raw := os.Getenv("XATION_IDLE_RETIRE_MS"); raw != "" {
+		if ms, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && ms > 0 {
+			supervisor.SetIdleTimeout(time.Duration(ms) * time.Millisecond)
+		}
+	}
 	if err := supervisor.Boot(plugins); err != nil {
 		supervisor.Shutdown()
 		fail(err)
@@ -158,6 +164,8 @@ func runBoot(runtime, console, root string) {
 			mark := "✗"
 			if state == kernel.StateActive {
 				mark = "✓"
+			} else if state == kernel.StateStandby {
+				mark = "○"
 			}
 			fmt.Printf("%s %s@%s（%s）\n", mark, plugin.Manifest.Name, plugin.Manifest.Version, state)
 		}
