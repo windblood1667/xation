@@ -301,3 +301,86 @@ test('切换工作区后读写落到新目录', () => {
   fs.rmSync(next, { recursive: true, force: true })
   fs.rmSync(checkpoints, { recursive: true, force: true })
 })
+
+test('read: lineNumbers=true 为小文件附加从 1 开始的行号', () => {
+  const root = workspace()
+  try {
+    fs.writeFileSync(path.join(root, 'lines.txt'), 'alpha\nbeta\ngamma', 'utf8')
+    const tools = createTools(root)
+    assert.equal(
+      call(tools, { name: 'read', args: { path: 'lines.txt', lineNumbers: true } }),
+      '1: alpha\n2: beta\n3: gamma',
+    )
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('read: offset 和 limit 分页返回切片、行号与下一页提示', () => {
+  const root = workspace()
+  try {
+    const content = Array.from({ length: 10 }, (_, index) => `row-${index + 1}`).join('\n')
+    fs.writeFileSync(path.join(root, 'paged.txt'), content, 'utf8')
+    const tools = createTools(root)
+
+    const slice = call(tools, { name: 'read', args: { path: 'paged.txt', offset: 3, limit: 3 } })
+    assert.equal(
+      slice,
+      '3: row-3\n4: row-4\n5: row-5\n[第 3-5 行 / 共 10 行；后续请用 offset=6]',
+    )
+
+    const tail = call(tools, { name: 'read', args: { path: 'paged.txt', offset: 9, limit: 5 } })
+    assert.equal(tail, '9: row-9\n10: row-10')
+
+    const noNums = call(tools, {
+      name: 'read',
+      args: { path: 'paged.txt', offset: 2, limit: 2, lineNumbers: false },
+    })
+    assert.equal(noNums, 'row-2\nrow-3\n[第 2-3 行 / 共 10 行；后续请用 offset=4]')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('read: 超过 200KB 的大文件自动分页，且支持指定页码读取', () => {
+  const root = workspace()
+  try {
+    const lines = Array.from({ length: 500 }, (_, index) => `L${index + 1}: ${'x'.repeat(450)}`)
+    fs.writeFileSync(path.join(root, 'big.txt'), lines.join('\n'), 'utf8')
+    const tools = createTools(root)
+
+    const first = call(tools, { name: 'read', args: { path: 'big.txt' } })
+    assert.match(first, /^1: L1: /)
+    assert.match(first, /已自动分页：第 1-\d+ 行 \/ 共 500 行；后续请用 offset=/)
+
+    const next = call(tools, { name: 'read', args: { path: 'big.txt', offset: 250, limit: 3 } })
+    assert.match(next, /^250: L250: /)
+    assert.match(next, /\[第 250-252 行 \/ 共 500 行；后续请用 offset=253\]/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('read: 起始行越界给出友好提示，非法 offset/limit 报错并给出下一步', () => {
+  const root = workspace()
+  try {
+    fs.writeFileSync(path.join(root, 'small.txt'), 'a\nb', 'utf8')
+    const tools = createTools(root)
+
+    assert.equal(
+      call(tools, { name: 'read', args: { path: 'small.txt', offset: 5 } }),
+      '[文件共 2 行，请求的起始行 5 超出范围]',
+    )
+    assert.throws(
+      () => call(tools, { name: 'read', args: { path: 'small.txt', offset: 0 } }),
+      /offset.*下一步/,
+    )
+    assert.throws(
+      () => call(tools, { name: 'read', args: { path: 'small.txt', limit: -1 } }),
+      /limit.*下一步/,
+    )
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
