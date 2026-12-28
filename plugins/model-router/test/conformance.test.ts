@@ -68,7 +68,7 @@ test('契约一致性：model-router 同时挂载 OpenAI 与 Anthropic 并可互
       modelName: 'cl-model',
       imageExpect: [
         { type: 'image', source: { type: 'base64', media_type: 'image/png', data: SAMPLE_IMAGE.data } },
-        { type: 'text', text: '看这张图' },
+        { type: 'text', text: '看这张图', cache_control: { type: 'ephemeral' } },
       ],
       overrideModel: 'cl-override',
       captured: () => anthropicBody,

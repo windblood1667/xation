@@ -445,3 +445,56 @@ test('Responses 推理摘要增量映射为思考块', async () => {
     [{ type: 'thinking', text: '先分析' }],
   )
 })
+
+test('Responses API: 空闲超时持续出字不中断，首块前 429 自动重试', async () => {
+  const slow = createModel({
+    baseUrl: 'http://relay.test/v1',
+    apiKey: 'test-key',
+    model: 'gpt-6.3-astra',
+    protocol: 'responses',
+    timeoutMs: 80,
+    maxRetries: 0,
+    fetchImpl: async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            setTimeout(() => {
+              controller.enqueue(
+                encoder.encode('data: {"type":"response.output_text.delta","delta":"一"}\n\n'),
+              )
+            }, 35)
+            setTimeout(() => {
+              controller.enqueue(
+                encoder.encode(
+                  'data: {"type":"response.output_text.delta","delta":"二"}\n\ndata: {"type":"response.completed","response":{"output":[]}}\n\n',
+                ),
+              )
+              controller.close()
+            }, 95)
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+  })
+  assert.equal(textOf(await collect(slow)), '一二')
+
+  let calls = 0
+  const retrying = createModel({
+    baseUrl: 'http://relay.test/v1',
+    apiKey: 'test-key',
+    model: 'gpt-6.3-astra',
+    protocol: 'responses',
+    baseRetryMs: 10,
+    sleepImpl: async () => {},
+    fetchImpl: async () => {
+      calls += 1
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: { message: 'rate limited' } }), { status: 429 })
+      }
+      return sse(completed('重试成功'))
+    },
+  })
+  assert.equal(textOf(await collect(retrying)), '重试成功')
+  assert.equal(calls, 2)
+})
+

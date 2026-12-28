@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import type { Binding } from '../../../sdk/src/index.ts'
 import type { ModelChunk } from '../contracts/chat-model/types.ts'
+import { resolveRequestTarget } from '../profiles.ts'
 import { createModelBackendRegistry } from '../registry.ts'
 import { createModelRouter } from '../router.ts'
 import type { ModelBackend } from '../types.ts'
@@ -331,3 +332,99 @@ test('model-router: 取消信号中断流时以 done:aborted 收尾且不抛错'
   assert.deepEqual(chunks.at(-1), { type: 'done', reason: 'aborted' })
   await handle.close()
 })
+
+test('model-router: 未指定协议或 auto 时优先选择声明 auto 的后端，不按字母序误选', async () => {
+  const registry = createModelBackendRegistry((name, owner, protocols) => ({
+    backend: makeBackend(name, owner, protocols, name),
+    close() {},
+  }))
+  const router = createModelRouter(() => registry.backends())
+  const c1 = new AbortController()
+  const c2 = new AbortController()
+  const h1 = await attachOne(
+    registry,
+    { name: 'anthropic', owner: 'm-a', protocols: ['anthropic'], binding: fakeBinding('1') },
+    c1,
+  )
+  const h2 = await attachOne(
+    registry,
+    { name: 'openai', owner: 'm-o', protocols: ['auto', 'chat-completions', 'responses'], binding: fakeBinding('2') },
+    c2,
+  )
+
+  assert.equal(
+    await collectText(
+      router.stream({ messages: [{ role: 'user', content: 'hi' }] }, { signal: new AbortController().signal }),
+    ),
+    'openai',
+  )
+  assert.equal(
+    await collectText(
+      router.stream({ messages: [{ role: 'user', content: 'hi' }] }, { signal: new AbortController().signal, protocol: 'auto' }),
+    ),
+    'openai',
+  )
+  assert.equal(
+    await collectText(
+      router.stream({ messages: [{ role: 'user', content: 'hi' }] }, { signal: new AbortController().signal, protocol: 'anthropic' }),
+    ),
+    'anthropic',
+  )
+
+  await h1.close()
+  await h2.close()
+})
+
+test('model-router: provider/model 按已保存档案路由，未保存的斜杠模型名原样透传', () => {
+  const stored = {
+    'model.profiles': JSON.stringify([
+      {
+        provider: 'ClaudeWork',
+        baseUrl: 'https://anth.example/v1',
+        apiKey: 'sk-anth',
+        model: 'claude-sonnet-4-5',
+        protocol: 'anthropic',
+        contextWindow: 200000,
+      },
+    ]),
+    'model.providers': JSON.stringify([
+      {
+        name: 'LocalOai',
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        apiKey: 'local',
+        protocol: 'chat-completions',
+      },
+    ]),
+  }
+
+  const exact = resolveRequestTarget(
+    { messages: [{ role: 'user', content: 'hi' }], model: 'claudework/claude-sonnet-4-5' },
+    stored,
+  )
+  assert.equal(exact.protocol, 'anthropic')
+  assert.equal(exact.request.model, 'claude-sonnet-4-5')
+  assert.deepEqual(exact.request.connection, {
+    provider: 'ClaudeWork',
+    baseUrl: 'https://anth.example/v1',
+    apiKey: 'sk-anth',
+    protocol: 'anthropic',
+    contextWindow: 200000,
+  })
+
+  const byProvider = resolveRequestTarget(
+    { messages: [{ role: 'user', content: 'hi' }], model: 'LocalOai/qwen-coder' },
+    stored,
+  )
+  assert.equal(byProvider.protocol, 'chat-completions')
+  assert.equal(byProvider.request.model, 'qwen-coder')
+  assert.equal(byProvider.request.connection?.baseUrl, 'http://127.0.0.1:8080/v1')
+
+  const openRouterId = resolveRequestTarget(
+    { messages: [{ role: 'user', content: 'hi' }], model: 'openai/gpt-4o' },
+    stored,
+  )
+  assert.equal(openRouterId.protocol, undefined)
+  assert.equal(openRouterId.request.model, 'openai/gpt-4o')
+  assert.equal(openRouterId.request.connection, undefined)
+})
+

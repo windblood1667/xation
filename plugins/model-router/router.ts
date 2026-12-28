@@ -56,7 +56,11 @@ function pickBackend(backends: readonly ModelBackend[], rawProtocol: string | un
     }
   }
 
-  return first
+  return (
+    backends.find((backend) =>
+      backend.protocols.some((item) => normalizeProtocol(item) === 'auto'),
+    ) ?? first
+  )
 }
 
 function isMissingMethodError(error: unknown): boolean {

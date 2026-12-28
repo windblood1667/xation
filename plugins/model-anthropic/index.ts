@@ -45,8 +45,23 @@ await serve({
   optionalRequires: { settings: '^1.0.0', 'chat-model': '^1.0.0' },
   methods: {
     stream: async function* (payload, context) {
-      const client = await currentModel()
-      yield* client.stream(payload as ModelRequest, { signal: context.signal })
+      const request = payload as ModelRequest
+      const client =
+        request.connection === undefined
+          ? await currentModel()
+          : createModel({
+              ...(await currentOptions()),
+              ...(request.connection.baseUrl !== undefined && request.connection.baseUrl.length > 0
+                ? { baseUrl: request.connection.baseUrl }
+                : {}),
+              ...(request.connection.apiKey !== undefined && request.connection.apiKey.length > 0
+                ? { apiKey: request.connection.apiKey }
+                : {}),
+              ...(request.connection.contextWindow !== undefined && request.connection.contextWindow > 0
+                ? { contextWindow: request.connection.contextWindow }
+                : {}),
+            })
+      yield* client.stream(request, { signal: context.signal })
     },
     describe: async () => {
       const client = await currentModel()

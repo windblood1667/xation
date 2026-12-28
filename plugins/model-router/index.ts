@@ -3,6 +3,7 @@ import type { Client, Runtime } from '../../sdk/src/index.ts'
 import type { ModelChunk, ModelRequest } from './contracts/chat-model/types.ts'
 import { createModelBackendRegistry } from './registry.ts'
 import type { AttachedModelBackend } from './registry.ts'
+import { resolveRequestTarget } from './profiles.ts'
 import { createModelRouter } from './router.ts'
 import type { ModelBackend, ModelDescription } from './types.ts'
 
@@ -49,20 +50,22 @@ const registry = createModelBackendRegistry((name, owner, protocols, binding) =>
 )
 const router = createModelRouter(() => registry.backends())
 
-async function resolveActiveProtocol(): Promise<string> {
-  const pinned = (process.env['XATION_MODEL_PROTOCOL'] ?? '').trim()
-  if (pinned.length > 0) return pinned
-
+async function readSettings(): Promise<Record<string, string>> {
   const rt = activeRuntime
-  if (rt === undefined || !rt.has('settings')) return ''
+  if (rt === undefined || !rt.has('settings')) return {}
   try {
-    if (!(await rt.available('settings'))) return ''
-    const stored = (await rt.client('settings').call('all', {})) as Record<string, string>
-    return (stored['model.override.protocol'] || stored['model.protocol'] || '').trim()
+    if (!(await rt.available('settings'))) return {}
+    return (await rt.client('settings').call('all', {})) as Record<string, string>
   } catch {
     // 读取设置失败时交由路由按默认后端回退
-    return ''
+    return {}
   }
+}
+
+function activeProtocolFrom(stored: Readonly<Record<string, string>>): string {
+  const pinned = (process.env['XATION_MODEL_PROTOCOL'] ?? '').trim()
+  if (pinned.length > 0) return pinned
+  return (stored['model.override.protocol'] || stored['model.protocol'] || '').trim()
 }
 
 const runtime = await serve({
@@ -74,14 +77,16 @@ const runtime = await serve({
     attach: (payload, context) => registry.attach(payload, context.signal),
     backends: () => router.backends(),
     stream: async function* (payload, context) {
-      const protocol = await resolveActiveProtocol()
-      yield* router.stream(payload as ModelRequest, {
+      const stored = await readSettings()
+      const resolved = resolveRequestTarget(payload as ModelRequest, stored)
+      const protocol = resolved.protocol ?? activeProtocolFrom(stored)
+      yield* router.stream(resolved.request, {
         signal: context.signal,
         ...(protocol.length > 0 ? { protocol } : {}),
       })
     },
     describe: async (_payload, context) => {
-      const protocol = await resolveActiveProtocol()
+      const protocol = activeProtocolFrom(await readSettings())
       return router.describe({
         signal: context.signal,
         ...(protocol.length > 0 ? { protocol } : {}),
@@ -92,7 +97,7 @@ const runtime = await serve({
       const rawProtocol =
         typeof input.protocol === 'string' && input.protocol.trim().length > 0
           ? input.protocol.trim()
-          : await resolveActiveProtocol()
+          : activeProtocolFrom(await readSettings())
       return router.discover(
         {
           baseUrl: String(input.baseUrl ?? ''),

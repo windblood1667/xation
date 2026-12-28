@@ -122,7 +122,7 @@ test('契约一致性：图片附件转换为 Anthropic 图片块', async () => 
         data: SAMPLE_IMAGE.data,
       },
     },
-    { type: 'text', text: '看这张图' },
+    { type: 'text', text: '看这张图', cache_control: { type: 'ephemeral' } },
   ])
 })
 

@@ -6,6 +6,14 @@ import {
   isRecord,
 } from './errors.ts'
 import { protocolEndpoint } from './protocol.ts'
+import {
+  DEFAULT_BASE_RETRY_MS,
+  DEFAULT_MAX_RETRIES,
+  RETRYABLE_STATUSES,
+  abortableSleep,
+  retryDelayMs,
+} from './retry.ts'
+import type { SleepImpl } from './retry.ts'
 import type { ModelChunk, ModelRequest, ToolCall } from './types.ts'
 
 export interface ResponsesOptions {
@@ -15,6 +23,9 @@ export interface ResponsesOptions {
   readonly contextWindow?: number
   readonly fetchImpl?: typeof fetch
   readonly timeoutMs?: number
+  readonly maxRetries?: number
+  readonly baseRetryMs?: number
+  readonly sleepImpl?: SleepImpl
 }
 
 interface CallState {
@@ -398,145 +409,215 @@ export async function* streamResponses(
 ): AsyncIterable<ModelChunk> {
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 60_000
-  const controller = new AbortController()
-  const forwardAbort = (): void => controller.abort()
-  if (streamOptions.signal.aborted) controller.abort()
-  streamOptions.signal.addEventListener('abort', forwardAbort, { once: true })
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? DEFAULT_MAX_RETRIES))
+  const baseRetryMs = Math.max(0, Math.floor(options.baseRetryMs ?? DEFAULT_BASE_RETRY_MS))
+  const sleepImpl = options.sleepImpl ?? abortableSleep
+  let emitted = false
+  let attempt = 0
 
-  try {
-    const response = await fetchImpl(protocolEndpoint(options.baseUrl, 'responses'), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${options.apiKey}`,
-      },
-      body: responsesRequestBody(request, request.model ?? options.model),
-      signal: controller.signal,
-    })
-
-    if (!response.ok) {
-      const body = await response.text()
-      throw new ModelRequestError(
-        `请求失败（${response.status}）：${extractError(body)}。下一步：确认中转站支持 Responses 协议，并检查密钥、地址与模型名后重试。`,
-      )
-    }
-    if (response.body === null) {
-      throw new ModelRequestError('响应没有内容。下一步：确认服务端支持流式输出后重试。')
-    }
-
-    const state: ResponseStreamState = {
-      calls: new Map(),
-      texts: [],
-      thinkingTexts: [],
-      completed: false,
-      truncated: false,
-      sawText: false,
-      sawThinking: false,
-      nextOrder: 0,
-      usage: null,
-    }
-    const contentType = response.headers.get('content-type') ?? ''
-    if (
-      contentType.toLowerCase().includes('application/json') &&
-      !contentType.toLowerCase().includes('text/event-stream')
-    ) {
-      const body = await response.text()
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(body)
-      } catch {
-        throw new ModelRequestError(
-          'Responses 响应不是合法 JSON。下一步：确认中转站返回标准 Responses 结构后重试。',
-        )
-      }
-      if (!isRecord(parsed)) {
-        throw new ModelRequestError(
-          'Responses 响应结构不正确。下一步：确认中转站返回标准 Responses JSON 后重试。',
-        )
-      }
-      completeResponse(state, isRecord(parsed['response']) ? parsed['response'] : parsed)
-    } else {
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      while (!state.completed) {
-        if (streamOptions.signal.aborted) break
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value === undefined) continue
-
-        buffer += decoder.decode(value, { stream: true })
-        const parsed = parseSseEvents(buffer)
-        buffer = parsed.rest
-        for (const event of parsed.events) {
-          consumeResponseEvent(state, event)
-          if (state.completed) break
-        }
-        for (const chunk of flush(state)) yield chunk
-      }
-
-      if (!state.completed && !streamOptions.signal.aborted) {
-        buffer += decoder.decode()
-        const tail = parseSseEvents(`${buffer}\n\n`)
-        for (const event of tail.events) {
-          consumeResponseEvent(state, event)
-          if (state.completed) break
-        }
-        if (tail.rest.trim().length > 0 && !state.completed) {
-          for (const chunk of flush(state)) yield chunk
-          throw new ModelRequestError(
-            'Responses 流在半个事件处断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
-          )
-        }
-      }
-
-      if (state.completed) await reader.cancel().catch(() => undefined)
-      if (!state.completed && !streamOptions.signal.aborted) {
-        throw new ModelRequestError(
-          'Responses 流在完成事件前断开，回答可能不完整。下一步：重试一次，或检查端点兼容性。',
-        )
-      }
-    }
-
-    for (const chunk of flush(state)) yield chunk
-    const calls = streamOptions.signal.aborted || state.truncated ? [] : toolCallsOf(state)
-    for (const call of calls) yield { type: 'tool_call', call }
-
-    yield {
-      type: 'usage',
-      inputTokens: state.usage?.inputTokens ?? 0,
-      outputTokens: state.usage?.outputTokens ?? 0,
-      contextWindow: options.contextWindow ?? 128_000,
-    }
-    yield {
-      type: 'done',
-      reason: streamOptions.signal.aborted
-        ? 'aborted'
-        : state.truncated
-          ? 'length'
-          : calls.length > 0
-            ? 'tool_calls'
-            : 'stop',
-    }
-  } catch (error) {
+  for (;;) {
     if (streamOptions.signal.aborted) {
       yield { type: 'done', reason: 'aborted' }
       return
     }
-    if (controller.signal.aborted) {
-      throw new ModelRequestError(
-        `请求超时（${timeoutMs} 毫秒）。下一步：网络恢复后重试，或调大超时。`,
-        { cause: error },
-      )
+
+    const controller = new AbortController()
+    const forwardAbort = (): void => controller.abort()
+    streamOptions.signal.addEventListener('abort', forwardAbort, { once: true })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clearIdleTimer = (): void => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
     }
-    if (error instanceof ModelRequestError) throw error
-    throw new ModelRequestError(`请求失败：${describeError(error)}。下一步：检查网络与地址后重试。`, {
-      cause: error,
-    })
-  } finally {
-    clearTimeout(timer)
-    streamOptions.signal.removeEventListener('abort', forwardAbort)
+    const resetIdleTimer = (): void => {
+      clearIdleTimer()
+      timer = setTimeout(() => controller.abort(), timeoutMs)
+    }
+    let retryDelay: number | null = null
+
+    try {
+      resetIdleTimer()
+      const response = await fetchImpl(protocolEndpoint(options.baseUrl, 'responses'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${options.apiKey}`,
+        },
+        body: responsesRequestBody(request, request.model ?? options.model),
+        signal: controller.signal,
+      })
+      resetIdleTimer()
+
+      if (!response.ok) {
+        const body = await response.text()
+        if (
+          RETRYABLE_STATUSES.has(response.status) &&
+          attempt < maxRetries &&
+          !emitted &&
+          !streamOptions.signal.aborted
+        ) {
+          retryDelay = retryDelayMs(response, attempt, baseRetryMs)
+        } else {
+          throw new ModelRequestError(
+            `请求失败（${response.status}）：${extractError(body)}。下一步：确认中转站支持 Responses 协议，并检查密钥、地址与模型名后重试。`,
+          )
+        }
+      } else {
+        if (response.body === null) {
+          throw new ModelRequestError('响应没有内容。下一步：确认服务端支持流式输出后重试。')
+        }
+
+        const state: ResponseStreamState = {
+          calls: new Map(),
+          texts: [],
+          thinkingTexts: [],
+          completed: false,
+          truncated: false,
+          sawText: false,
+          sawThinking: false,
+          nextOrder: 0,
+          usage: null,
+        }
+        const contentType = response.headers.get('content-type') ?? ''
+        if (
+          contentType.toLowerCase().includes('application/json') &&
+          !contentType.toLowerCase().includes('text/event-stream')
+        ) {
+          const body = await response.text()
+          resetIdleTimer()
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(body)
+          } catch {
+            throw new ModelRequestError(
+              'Responses 响应不是合法 JSON。下一步：确认中转站返回标准 Responses 结构后重试。',
+            )
+          }
+          if (!isRecord(parsed)) {
+            throw new ModelRequestError(
+              'Responses 响应结构不正确。下一步：确认中转站返回标准 Responses JSON 后重试。',
+            )
+          }
+          completeResponse(state, isRecord(parsed['response']) ? parsed['response'] : parsed)
+        } else {
+          const reader = response.body.getReader()
+          const decoder = new TextDecoder()
+          let buffer = ''
+
+          while (!state.completed) {
+            if (streamOptions.signal.aborted) break
+            const { done, value } = await reader.read()
+            resetIdleTimer()
+            if (done) break
+            if (value === undefined) continue
+
+            buffer += decoder.decode(value, { stream: true })
+            const parsed = parseSseEvents(buffer)
+            buffer = parsed.rest
+            for (const event of parsed.events) {
+              consumeResponseEvent(state, event)
+              if (state.completed) break
+            }
+            for (const chunk of flush(state)) {
+              emitted = true
+              yield chunk
+            }
+          }
+
+          if (!state.completed && !streamOptions.signal.aborted) {
+            buffer += decoder.decode()
+            const tail = parseSseEvents(`${buffer}\n\n`)
+            for (const event of tail.events) {
+              consumeResponseEvent(state, event)
+              if (state.completed) break
+            }
+            if (tail.rest.trim().length > 0 && !state.completed) {
+              for (const chunk of flush(state)) {
+                emitted = true
+                yield chunk
+              }
+              throw new ModelRequestError(
+                'Responses 流在半个事件处断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
+              )
+            }
+          }
+
+          if (state.completed) await reader.cancel().catch(() => undefined)
+          if (!state.completed && !streamOptions.signal.aborted) {
+            throw new ModelRequestError(
+              'Responses 流在完成事件前断开，回答可能不完整。下一步：重试一次，或检查端点兼容性。',
+            )
+          }
+        }
+
+        for (const chunk of flush(state)) {
+          emitted = true
+          yield chunk
+        }
+        const calls = streamOptions.signal.aborted || state.truncated ? [] : toolCallsOf(state)
+        for (const call of calls) {
+          emitted = true
+          yield { type: 'tool_call', call }
+        }
+
+        yield {
+          type: 'usage',
+          inputTokens: state.usage?.inputTokens ?? 0,
+          outputTokens: state.usage?.outputTokens ?? 0,
+          contextWindow: options.contextWindow ?? 128_000,
+        }
+        yield {
+          type: 'done',
+          reason: streamOptions.signal.aborted
+            ? 'aborted'
+            : state.truncated
+              ? 'length'
+              : calls.length > 0
+                ? 'tool_calls'
+                : 'stop',
+        }
+        return
+      }
+    } catch (error) {
+      if (streamOptions.signal.aborted) {
+        yield { type: 'done', reason: 'aborted' }
+        return
+      }
+      if (!emitted && attempt < maxRetries && (!(error instanceof ModelRequestError) || controller.signal.aborted)) {
+        retryDelay = retryDelayMs(undefined, attempt, baseRetryMs)
+      } else {
+        if (controller.signal.aborted) {
+          throw new ModelRequestError(
+            `请求超时（${timeoutMs} 毫秒）。下一步：网络恢复后重试，或调大超时。`,
+            { cause: error },
+          )
+        }
+        if (error instanceof ModelRequestError) throw error
+        throw new ModelRequestError(`请求失败：${describeError(error)}。下一步：检查网络与地址后重试。`, {
+          cause: error,
+        })
+      }
+    } finally {
+      clearIdleTimer()
+      streamOptions.signal.removeEventListener('abort', forwardAbort)
+    }
+
+    if (retryDelay !== null) {
+      try {
+        await sleepImpl(retryDelay, streamOptions.signal)
+      } catch {
+        // 退避等待期间被用户取消，按中断契约结束流
+        if (streamOptions.signal.aborted) {
+          yield { type: 'done', reason: 'aborted' }
+          return
+        }
+        throw new ModelRequestError('重试等待被意外中断。下一步：重试请求')
+      }
+      attempt += 1
+      continue
+    }
+    return
   }
 }
