@@ -1,0 +1,45 @@
+{
+  "presets": {
+    "standard": {
+      "description": "Default OpenAI-compatible bundle"
+    },
+    "anthropic": {
+      "description": "Anthropic Claude bundle",
+      "replace": {
+        "model-openai": "model-anthropic"
+      }
+    },
+    "full": {
+      "description": "All models (OpenAI + Anthropic + Echo) + tree session + usage calendar",
+      "add": [
+        "model-anthropic",
+        "model-echo",
+        "session-tree",
+        "usage-calendar"
+      ]
+    },
+    "echo": {
+      "description": "Zero-config offline echo bundle (no API key required)",
+      "replace": {
+        "model-openai": "model-echo"
+      },
+      "settings": {
+        "model.provider": "offline",
+        "model.baseUrl": "offline://echo",
+        "model.apiKey": "offline",
+        "model.model": "echo",
+        "model.protocol": "echo",
+        "model.verified": "true"
+      }
+    }
+  },
+  "optionalPack": [
+    "model-openai",
+    "model-anthropic",
+    "model-echo",
+    "session-tree",
+    "session-memory",
+    "usage-calendar",
+    "channel-headless"
+  ]
+}
