@@ -228,7 +228,7 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     try {
       activePlugins = new Set(
         (await pluginStatus(clients))
-          .filter((plugin) => plugin.state === 'active')
+          .filter((plugin) => plugin.state === 'active' || plugin.state === 'standby')
           .map((plugin) => plugin.name),
       )
     } catch {

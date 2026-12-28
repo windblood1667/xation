@@ -37,6 +37,7 @@ const EN = {
     provides: 'provides',
     requires: 'requires',
     reason: 'reason',
+    standby: 'standby',
     kernel: (version: string) => `Kernel ${version}`,
     entry: (name: string, version: string, state: string) => `${name}@${version} (${state})`,
   },
@@ -475,7 +476,10 @@ const EN = {
       'Usage: /autocompact off | 80% | 120000 (or percent 80 / tokens 120000)',
   },
   doctor: {
-    pluginsActive: (count: number) => `✓ Plugins: ${count} active`,
+    pluginsActive: (active: number, standby = 0) =>
+      standby > 0
+        ? `✓ Plugins: ${active} active, ${standby} standby`
+        : `✓ Plugins: ${active} active`,
     pluginsFailed: (list: string) => `✗ Plugins: ${list}`,
     pluginsUnavailable: (error: string) => `✗ Plugin status unavailable: ${error}`,
     modelConfigured: (name: string, baseUrl: string) => `✓ Model: ${name} @ ${baseUrl}`,
@@ -743,6 +747,7 @@ const ZH_CN: typeof EN = {
     provides: '提供',
     requires: '需要',
     reason: '原因',
+    standby: '待命',
     kernel: (version) => `内核 ${version}`,
     entry: (name, version, state) => `${name}@${version}（${state}）`,
   },
@@ -1139,7 +1144,10 @@ const ZH_CN: typeof EN = {
     usage: '用法：/autocompact off | 80% | 120000（也可写 percent 80 / tokens 120000）',
   },
   doctor: {
-    pluginsActive: (count) => `✓ 插件：${count} 个 active`,
+    pluginsActive: (active, standby = 0) =>
+      standby > 0
+        ? `✓ 插件：${active} 个运行中，${standby} 个待命`
+        : `✓ 插件：${active} 个 active`,
     pluginsFailed: (list) => `✗ 插件：${list}`,
     pluginsUnavailable: (error) => `✗ 插件状态读不到：${error}`,
     modelConfigured: (name, baseUrl) => `✓ 模型：${name} @ ${baseUrl}`,

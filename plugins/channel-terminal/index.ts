@@ -8,11 +8,12 @@ import { createRecapRequest } from './recap-request.ts'
 import {
   applyModeList,
   applyModelState,
+  compactLine,
   EMPTY_MODEL_STATE,
-  pluginLines,
+  pluginStatus,
 } from './shared.ts'
 import type { Clients, SharedState, Verdict } from './shared.ts'
-import type { ModelRegistryState } from './model-view.ts'
+import { initialModelSnapshot, needsInitialSetup } from './model-view.ts'
 import { WorkflowSession } from './workflow-session.ts'
 
 const runtime = await serve({
@@ -89,6 +90,9 @@ const shared: SharedState = {
   sessionOutput: 0,
   modelName: '',
   modelState: EMPTY_MODEL_STATE,
+  modelStateLoaded: false,
+  storagePluginCount: 0,
+  needsSetupHint: false,
   prices: pricesFrom(process.env, {}),
   planModeActive: false,
   startPlugins: [],
@@ -112,9 +116,14 @@ try {
 
 const storedSettings = (await settings.call('all', {})) as Record<string, string>
 shared.effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
-applyModelState(shared, (await modelProfiles.call('state', {})) as ModelRegistryState)
+applyModelState(shared, initialModelSnapshot(storedSettings, process.env), false)
+shared.needsSetupHint = needsInitialSetup(storedSettings, process.env)
 shared.prices = pricesFrom(process.env, storedSettings)
-shared.startPlugins = await pluginLines(clients)
+const statuses = await pluginStatus(clients)
+shared.startPlugins = statuses.map(compactLine)
+shared.storagePluginCount = statuses.filter((plugin) =>
+  Object.keys(plugin.provides ?? {}).some((cap) => cap.startsWith('session-')),
+).length
 
 if (process.stdin.isTTY) {
   runInteractive(shared)

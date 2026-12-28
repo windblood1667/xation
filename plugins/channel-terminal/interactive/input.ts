@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 
 import { xationHome } from '../../../sdk/src/index.ts'
 import type { EffortLevel } from '../contracts/chat-model/types.ts'
@@ -27,6 +29,7 @@ import {
   copySegmentKindLabel,
   copySegmentSummary,
   currentWorkspacePath,
+  ensureModelState,
   executeCommand,
   syncWorkspaceLocal,
 } from '../shared.ts'
@@ -297,6 +300,7 @@ export function runInteractive(shared: SharedState): void {
         else await pickers.connectFlow({ provider })
         return
       }
+      await ensureModelState(shared)
       const group = findProviderGroup(shared.modelState.groups, arg)
       if (group !== null) {
         pickers.editProvider(group)
@@ -377,6 +381,7 @@ export function runInteractive(shared: SharedState): void {
         return
       }
       if (arg === 'protocol') {
+        await ensureModelState(shared)
         ctx.set({
           type: 'system',
           text: ctx.copy().command.currentProtocol(shared.modelState.active.protocol),
@@ -1175,9 +1180,31 @@ export function runInteractive(shared: SharedState): void {
     if (result.submit !== undefined) void submit(result.submit)
   }
 
+  function isTrustedOnDisk(directory: string): boolean {
+    const file = process.env['XATION_TRUST_FILE'] ?? path.join(xationHome(), 'trust.json')
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+        directories?: Record<string, unknown>
+      }
+      if (parsed.directories === null || typeof parsed.directories !== 'object') return false
+      const resolved = path.resolve(directory)
+      const lookupKey = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+      const record = parsed.directories[lookupKey]
+      return record === true || (typeof record === 'object' && record !== null)
+    } catch {
+      // 信任文件缺失或不可读时交由工作区信任弹窗确认
+      return false
+    }
+  }
+
   async function continueStartup(): Promise<void> {
     try {
-      if (!shared.modelState.pinned && (await clients.setup.call('needsSetup', {})) === true) {
+      if (
+        !shared.modelState.pinned &&
+        shared.needsSetupHint &&
+        (await clients.setup.call('needsSetup', {})) === true
+      ) {
+        if (!shared.modelName) await ensureModelState(shared)
         if (!shared.modelName && shared.modelState.groups.length > 0) pickers.openModels()
         else if (!shared.modelName || !shared.modelState.active.baseUrl) await dialogs.beginSetup()
       }
@@ -1199,29 +1226,35 @@ export function runInteractive(shared: SharedState): void {
       }
     }
 
-    try {
-      const stateRes = (await clients.workspace.call('planStateLoad', {})) as {
-        state: { name: string; status: string } | null
-      }
-      const saved = stateRes.state
-      if (saved !== null) {
-        const readRes = (await clients.workspace.call('planRead', {
-          name: saved.name,
-          language: ctx.tuiConfig.language,
-        })) as { content: string | null }
-        if (readRes.content !== null) {
-          if (saved.status !== 'done') {
-            ctx.set({
-              type: 'system',
-              text: workflowCopy(ctx.tuiConfig.language).activeOnStartup(saved.name),
-            })
-          }
-        } else {
-          await clients.workspace.call('planStateClear', {})
+    const planStateFile = path.join(
+      process.env['XATION_PLAN_DIR'] ?? path.join(xationHome(), 'plans'),
+      'state.json',
+    )
+    if (fs.existsSync(planStateFile)) {
+      try {
+        const stateRes = (await clients.workspace.call('planStateLoad', {})) as {
+          state: { name: string; status: string } | null
         }
+        const saved = stateRes.state
+        if (saved !== null) {
+          const readRes = (await clients.workspace.call('planRead', {
+            name: saved.name,
+            language: ctx.tuiConfig.language,
+          })) as { content: string | null }
+          if (readRes.content !== null) {
+            if (saved.status !== 'done') {
+              ctx.set({
+                type: 'system',
+                text: workflowCopy(ctx.tuiConfig.language).activeOnStartup(saved.name),
+              })
+            }
+          } else {
+            await clients.workspace.call('planStateClear', {})
+          }
+        }
+      } catch {
+        // 工作区计划状态不可读时不阻塞界面启动
       }
-    } catch {
-      // 工作区计划状态不可读时不阻塞界面启动
     }
   }
 
@@ -1258,14 +1291,18 @@ export function runInteractive(shared: SharedState): void {
 
   ctx.renderer.render(ctx.state)
 
-  void clients.workspace
-    .call('isTrusted', { path: currentWorkspacePath() })
-    .then((result) => {
-      const trusted = (result as { trusted?: boolean }).trusted === true
-      if (trusted) void continueStartup()
-      else dialogs.showTrust()
-    })
-    .catch(() => {
-      dialogs.showTrust()
-    })
+  if (isTrustedOnDisk(currentWorkspacePath())) {
+    void continueStartup()
+  } else {
+    void clients.workspace
+      .call('isTrusted', { path: currentWorkspacePath() })
+      .then((result) => {
+        const trusted = (result as { trusted?: boolean }).trusted === true
+        if (trusted) void continueStartup()
+        else dialogs.showTrust()
+      })
+      .catch(() => {
+        dialogs.showTrust()
+      })
+  }
 }

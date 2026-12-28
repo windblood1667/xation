@@ -131,3 +131,88 @@ export function validEndpoint(value: string): boolean {
     return false
   }
 }
+
+function positiveContextWindow(value: unknown): number | undefined {
+  const num = Number(value)
+  return Number.isInteger(num) && num > 0 ? num : undefined
+}
+
+function hostLabel(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).hostname
+  } catch {
+    return ''
+  }
+}
+
+export function initialModelSnapshot(
+  stored: Record<string, string>,
+  env: Record<string, string | undefined>,
+): ModelRegistryState {
+  const baseUrl = (env['XATION_BASE_URL'] || stored['model.baseUrl'] || '').trim().replace(/\/+$/, '')
+  const model = (env['XATION_MODEL'] || stored['model.model'] || '').trim()
+  const apiKey = (env['XATION_API_KEY'] || stored['model.apiKey'] || '').trim()
+  const pinned = Boolean(
+    env['XATION_BASE_URL'] ||
+      env['XATION_API_KEY'] ||
+      env['XATION_MODEL'] ||
+      env['XATION_MODEL_PROTOCOL'],
+  )
+  const provider = (pinned ? '' : (stored['model.provider'] ?? '').trim()) || (baseUrl.length > 0 ? hostLabel(baseUrl) : '')
+  const protocol =
+    normalizeModelProtocol(env['XATION_MODEL_PROTOCOL']) ??
+    normalizeModelProtocol(stored['model.protocol']) ??
+    DEFAULT_MODEL_PROTOCOL
+  const contextWindow =
+    positiveContextWindow(env['XATION_CONTEXT_WINDOW']) ??
+    positiveContextWindow(stored['model.contextWindow'])
+  const active: ModelProfile = {
+    provider,
+    baseUrl,
+    apiKey,
+    model,
+    protocol,
+    verified: !pinned && stored['model.verified'] === 'true',
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+  }
+  const effortRaw = env['XATION_EFFORT'] ?? stored['model.effort']
+  const effort =
+    effortRaw === 'auto' ||
+    effortRaw === 'low' ||
+    effortRaw === 'medium' ||
+    effortRaw === 'high' ||
+    effortRaw === 'xhigh' ||
+    effortRaw === 'max'
+      ? effortRaw
+      : null
+  return {
+    providers: [],
+    profiles: [],
+    groups: [],
+    active,
+    base: active,
+    sessionOverride: null,
+    pinned,
+    effort,
+    effortLevels: ['auto', 'low', 'medium', 'high'],
+  }
+}
+
+export function needsInitialSetup(
+  stored: Record<string, string>,
+  env: Record<string, string | undefined>,
+): boolean {
+  const pinned = Boolean(
+    env['XATION_BASE_URL'] ||
+      env['XATION_API_KEY'] ||
+      env['XATION_MODEL'] ||
+      env['XATION_MODEL_PROTOCOL'],
+  )
+  if (pinned) return false
+  if (stored['model.verified'] === 'false') return true
+  return (
+    (stored['model.baseUrl'] ?? '').trim().length === 0 ||
+    (stored['model.apiKey'] ?? '').trim().length === 0 ||
+    (stored['model.model'] ?? '').trim().length === 0
+  )
+}

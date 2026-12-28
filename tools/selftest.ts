@@ -45,6 +45,7 @@ const stages: readonly Stage[] = [
   { name: 'test:tool-mcp', command: 'sh tools/smoke-tool-mcp.sh' },
   { name: 'test:channel', command: 'sh tools/smoke-channel.sh' },
   { name: 'test:integration', command: 'sh tools/smoke-integration.sh' },
+  { name: 'test:lifecycle', command: 'sh tools/smoke-lifecycle.sh' },
   { name: 'smoke:plugins', command: 'sh tools/smoke-plugins.sh' },
   { name: 'smoke:dist', command: 'sh tools/smoke-dist.sh' },
   { name: 'check:dist', command: 'sh tools/check-dist.sh' },

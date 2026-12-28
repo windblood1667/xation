@@ -287,7 +287,9 @@ export function createPanels(
       }>
       const status = await pluginStatus(clients)
       const details = await pluginDetails(clients, ctx.copy())
-      const failed = status.filter((plugin) => plugin.state !== 'active')
+      const failed = status.filter(
+        (plugin) => plugin.state !== 'active' && plugin.state !== 'standby',
+      )
       ctx.pluginsTexts = [
         installed.length > 0
           ? installed.map((plugin) => `${plugin.name}@${plugin.version}`).join('\n')
@@ -701,6 +703,7 @@ export function createPanels(
   }
 
   async function clearOverride(): Promise<void> {
+    if (!shared.modelStateLoaded || shared.modelState.sessionOverride === null) return
     const next = (await clients.modelProfiles.call(
       'clearSessionOverride',
       {},
@@ -1129,6 +1132,7 @@ export function createPanels(
   }
 
   async function maybeAskInitialStorage(): Promise<void> {
+    if (shared.storagePluginCount < 2) return
     if ((process.env['XATION_RESUME'] ?? '').length > 0) return
     if ((process.env['XATION_SESSION_STORAGE'] ?? '').length > 0) return
     try {

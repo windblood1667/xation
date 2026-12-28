@@ -11,7 +11,7 @@ import type { ApprovalRequest } from '../approval.ts'
 import { messageOf } from '../message.ts'
 import { DEFAULT_MODEL_PROTOCOL, normalizeModelProtocol, sameProvider, validEndpoint } from '../model-view.ts'
 import type { ModelRegistryState, ProviderGroup } from '../model-view.ts'
-import { applyModelState, currentWorkspacePath } from '../shared.ts'
+import { applyModelState, currentWorkspacePath, ensureModelState } from '../shared.ts'
 import type { Preset } from '../shared.ts'
 import type { InteractiveContext } from './context.ts'
 
@@ -435,6 +435,7 @@ export function createDialogs(ctx: InteractiveContext) {
       focusProviderField(!name ? 0 : 1)
       return
     }
+    await ensureModelState(shared)
     if (
       shared.modelState.groups.some(
         (group) =>

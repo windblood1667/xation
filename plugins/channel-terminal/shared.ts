@@ -157,6 +157,9 @@ export interface SharedState {
   sessionOutput: number
   modelName: string
   modelState: ModelRegistryState
+  modelStateLoaded: boolean
+  storagePluginCount: number
+  needsSetupHint: boolean
   prices: Prices
   planModeActive: boolean
   startPlugins: string[]
@@ -194,8 +197,13 @@ export function applyModeList(shared: SharedState, result: ModeListResult | null
   if (names.length > 0) shared.modes = names
 }
 
-export function applyModelState(shared: SharedState, next: ModelRegistryState): void {
+export function applyModelState(
+  shared: SharedState,
+  next: ModelRegistryState,
+  loaded = true,
+): void {
   shared.modelState = next
+  shared.modelStateLoaded = loaded
   shared.modelName = next.active.model
   shared.effortLevels = [...next.effortLevels]
   if (shared.effort !== null && !shared.effortLevels.includes(shared.effort)) {
@@ -205,8 +213,13 @@ export function applyModelState(shared: SharedState, next: ModelRegistryState): 
 
 export async function refreshModelState(shared: SharedState): Promise<ModelRegistryState> {
   const next = (await shared.clients.modelProfiles.call('state', {})) as ModelRegistryState
-  applyModelState(shared, next)
+  applyModelState(shared, next, true)
   return next
+}
+
+export async function ensureModelState(shared: SharedState): Promise<ModelRegistryState> {
+  if (shared.modelStateLoaded) return shared.modelState
+  return refreshModelState(shared)
 }
 
 export async function refreshEffortLevels(shared: SharedState): Promise<void> {
@@ -262,7 +275,8 @@ export async function pluginStatus(clients: Clients): Promise<PluginStatus[]> {
 }
 
 export function compactLine(plugin: PluginStatus): string {
-  return `${plugin.name} ${plugin.state === 'active' ? '✓' : plugin.state}`
+  const mark = plugin.state === 'active' ? '✓' : plugin.state === 'standby' ? '○' : plugin.state
+  return `${plugin.name} ${mark}`
 }
 
 export async function pluginLines(clients: Clients): Promise<string[]> {
@@ -278,7 +292,12 @@ export async function pluginDetails(clients: Clients, copy: TerminalCopy): Promi
       .map(([name, range]) => `${name}@${range}`)
       .join(', ')
 
-    const state = plugin.state === 'active' ? '✓' : plugin.state
+    const state =
+      plugin.state === 'active'
+        ? '✓'
+        : plugin.state === 'standby'
+          ? `○ ${copy.pluginDetails.standby}`
+          : plugin.state
     const parts = [`${plugin.name}@${plugin.version} ${state}`]
     if (provides.length > 0) parts.push(`${copy.pluginDetails.provides}: ${provides}`)
     if (requires.length > 0) parts.push(`${copy.pluginDetails.requires}: ${requires}`)
@@ -640,9 +659,13 @@ export async function executeCommand(
     shared.lastAnswer = ''
     shared.sessionInput = 0
     shared.sessionOutput = 0
-    await refreshModelState(shared)
+    if (shared.modelStateLoaded && shared.modelState.sessionOverride !== null) {
+      await refreshModelState(shared)
+    }
   }
-  if (command === '/model' || command === '/models' || command === '/resume') {
+  if (command === '/model' || command === '/models') {
+    await refreshModelState(shared)
+  } else if (command === '/resume' && shared.modelStateLoaded && shared.modelState.sessionOverride !== null) {
     await refreshModelState(shared)
   }
 

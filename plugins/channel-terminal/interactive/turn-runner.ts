@@ -339,10 +339,14 @@ export function createTurnRunner(
         name: string
         state: string
       }>
-      const failed = plugins.filter((plugin) => plugin.state !== 'active')
+      const active = plugins.filter((plugin) => plugin.state === 'active').length
+      const standby = plugins.filter((plugin) => plugin.state === 'standby').length
+      const failed = plugins.filter(
+        (plugin) => plugin.state !== 'active' && plugin.state !== 'standby',
+      )
       lines.push(
         failed.length === 0
-          ? c.pluginsActive(plugins.length)
+          ? c.pluginsActive(active, standby)
           : c.pluginsFailed(
               failed
                 .map((plugin) => `${plugin.name} ${plugin.state}`)

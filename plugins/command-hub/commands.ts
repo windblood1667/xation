@@ -222,7 +222,7 @@ export function createCommandHub(deps: CommandDeps) {
               copy.pluginDetail(
                 plugin.name,
                 plugin.version,
-                plugin.state === 'active',
+                plugin.state,
                 formatMap(plugin.provides),
                 formatMap(plugin.requires),
                 plugin.reason ?? '',
@@ -251,6 +251,7 @@ export function createCommandHub(deps: CommandDeps) {
           // 插件状态不可用时仍然显示其余概览
         }
         const active = plugins.filter((p) => p.state === 'active').length
+        const standby = plugins.filter((p) => p.state === 'standby').length
         let modelLabel = copy.unknown
         try {
           const info = (await deps.model.call('describe', {})) as {
@@ -295,7 +296,7 @@ export function createCommandHub(deps: CommandDeps) {
           trusted: boolean
         }
         const lines = [
-          copy.versionLine(kernelVersion(), active, plugins.length),
+          copy.versionLine(kernelVersion(), active, plugins.length, standby),
           copy.modelLine(modelLabel),
           copy.workspaceLine(wsInfo.workspace),
           sessionLine,
@@ -320,7 +321,7 @@ export function createCommandHub(deps: CommandDeps) {
         } catch {
           lines.push(copy.mcpUnavailable)
         }
-        const failed = plugins.filter((p) => p.state !== 'active')
+        const failed = plugins.filter((p) => p.state !== 'active' && p.state !== 'standby')
         if (failed.length > 0) {
           lines.push(
             copy.failedPlugins(failed.map((p) => `${p.name}(${p.state})`).join(copy.listSeparator)),

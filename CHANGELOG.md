@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 按需启动与默认保守回收：内核新增 `internal/lifecycle` 子模块（纯度与零领域词守卫覆盖，单模块 ≤ 550 行、内核合计上限更新为 1550 行），按依赖图自动将有消费者的被动服务插件设为 `standby`（待命），控制台、零消费者插件及显式声明 `startup: "eager"` 的监听/注册类插件照常立即启动；SDK 支持就绪前按需寻址、拨号首错自动重试与闲置上报，仅显式声明 `idleRetire: true` 的无状态插件（`market-local`、`intro`、`command-hub`）在闲置 3 分钟后自动回收回待命，其余插件默认保守常驻。终端推迟低频启动探测（仅在需要时唤醒 `model-registry`、`intro`、`workspace-ops` 与 `loop-basic`），并在宿主启动摘要、`/plugins`、`/status`、`/doctor` 与插件面板中明确区分 `active`（`✓`）与 `standby`（`○` / 待命），待命不计入失败。`selftest` 新增第 26 阶段 `test:lifecycle` 端到端覆盖待命→唤醒→自动退休→再次唤醒→保守常驻。
 - 终端瘦身与公共能力拆解（内核零改动）：将市场管理、模型档案/提供商/连通性、工作区操作（切换、信任、初始化、diff、导出、计划落盘）与共享斜杠命令编排拆分为四个独立插件 `market-local`、`model-registry`、`workspace-ops`、`command-hub`；`channel-headless` 按需复用 `command-hub` 执行共享命令；`channel-terminal` 入口从 7,434 行重构为 123 行薄壳，交互逻辑按职责拆分为 `shared`、`pipe`、`model-view` 及 `interactive/` 下 7 个子模块，并移除已迁移的重复源码与单测。
 - 开放式聚合登记（内核零改动）：`sdk` 新增 `onReady`、`binding()`、`peer()` 与 `attachToHub`（在发送 `ready` 确认前完成直连登记并保持存活流）；`tool-hub`、`session-router` 与 `tool-agent` 全面移除写死的提供者白名单，全部 5 个工具插件与 3 个会话存储插件改为启动时主动登记、冲突拦截、断线自动清理。任意第三方工具或存储插件放入插件目录即可零改动接入。
 - 内核模块化与守卫升级：将原先平铺在 `kernel/` 根目录的源码按职责拆分为根编排包与 `internal/wire`、`internal/graph`、`internal/proc`、`internal/hostsvc` 四个内部子模块（保留完整公开接口与热插拔/并行启动行为）；纯度测试与 `meta:guards` 升级为递归检查全部内核包（含 `internal/` 与 `cmd/`）零领域词，并分别守住单模块 550 行与内核合计 1250 行上限。

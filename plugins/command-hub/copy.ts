@@ -51,11 +51,13 @@ const EN = {
   kernel: (version: string) => `kernel: ${version}`,
   pluginEntry: (name: string, version: string, state: string) =>
     `${name}@${version} (${state})`,
-  pluginDetail: (name: string, version: string, ok: boolean, provides: string, requires: string, reason: string) =>
-    `${name}@${version} ${ok ? '✓' : '✗'}${provides ? `  provides: ${provides}` : ''}${requires ? `  requires: ${requires}` : ''}${reason ? `  — ${reason}` : ''}`,
+  pluginDetail: (name: string, version: string, state: string, provides: string, requires: string, reason: string) =>
+    `${name}@${version} ${state === 'active' ? '✓' : state === 'standby' ? '○ standby' : '✗'}${provides ? `  provides: ${provides}` : ''}${requires ? `  requires: ${requires}` : ''}${reason ? `  — ${reason}` : ''}`,
   currentMode: (mode: string) => `Current mode: ${mode}`,
-  versionLine: (version: string, active: number, total: number) =>
-    `Kernel: ${version} · Plugins: ${active}/${total} active`,
+  versionLine: (version: string, active: number, total: number, standby = 0) =>
+    standby > 0
+      ? `Kernel: ${version} · Plugins: ${active}/${total} active (${standby} standby)`
+      : `Kernel: ${version} · Plugins: ${active}/${total} active`,
   modelLine: (model: string) => `Model: ${model}`,
   modelWithContext: (model: string, window: number) => `${model} (ctx ${window})`,
   workspaceLine: (workspace: string) => `Workspace: ${workspace}`,
@@ -206,10 +208,13 @@ const ZH_CN: typeof EN = {
   helpLines: EN.helpLines,
   kernel: (version) => `内核：${version}`,
   pluginEntry: (name, version, state) => `${name}@${version}（${state}）`,
-  pluginDetail: (name, version, ok, provides, requires, reason) =>
-    `${name}@${version} ${ok ? '✓' : '✗'}${provides ? `  提供：${provides}` : ''}${requires ? `  需要：${requires}` : ''}${reason ? `  — ${reason}` : ''}`,
+  pluginDetail: (name, version, state, provides, requires, reason) =>
+    `${name}@${version} ${state === 'active' ? '✓' : state === 'standby' ? '○ 待命' : '✗'}${provides ? `  提供：${provides}` : ''}${requires ? `  需要：${requires}` : ''}${reason ? `  — ${reason}` : ''}`,
   currentMode: (mode) => `当前模式：${mode}`,
-  versionLine: (version, active, total) => `内核：${version} · 插件：${active}/${total} 运行中`,
+  versionLine: (version, active, total, standby = 0) =>
+    standby > 0
+      ? `内核：${version} · 插件：${active}/${total} 运行中（${standby} 待命）`
+      : `内核：${version} · 插件：${active}/${total} 运行中`,
   modelLine: (model) => `模型：${model}`,
   modelWithContext: (model, window) => `${model}（窗口 ${window}）`,
   workspaceLine: (workspace) => `工作区：${workspace}`,

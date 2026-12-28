@@ -22,7 +22,7 @@ import type {
   ModelRegistryState,
   ProviderGroup,
 } from '../model-view.ts'
-import { applyModelState } from '../shared.ts'
+import { applyModelState, ensureModelState } from '../shared.ts'
 import type { Preset } from '../shared.ts'
 import type { InteractiveContext, ModelPickerChoice, PendingActionMenu, ProviderChoice } from './context.ts'
 
@@ -204,7 +204,7 @@ export function createPickers(
     ctx.providerOpen = true
   }
 
-  function openModels(scope: ProviderGroup | null = null, initialFilter = ''): void {
+  function openModelsNow(scope: ProviderGroup | null = null, initialFilter = ''): void {
     if (ctx.active !== null) {
       ctx.set({ type: 'system', text: ctx.copy().view.switchWhileBusy })
       return
@@ -226,6 +226,17 @@ export function createPickers(
     ctx.providerOpen = true
     ctx.set({ type: 'scroll', scroll: 0 })
     providerModal()
+  }
+
+  function openModels(scope: ProviderGroup | null = null, initialFilter = ''): void {
+    if (shared.modelStateLoaded) {
+      openModelsNow(scope, initialFilter)
+      return
+    }
+    void ensureModelState(shared).then(
+      () => openModelsNow(scope, initialFilter),
+      (error: unknown) => ctx.setError(ctx.copy().view.readProvidersFailed(messageOf(error))),
+    )
   }
 
   function closePicker(): void {
@@ -309,6 +320,7 @@ export function createPickers(
     ctx.providerMessage = message
     ctx.choosingModel = false
     ctx.modelScope = null
+    await ensureModelState(shared)
     const groups = shared.modelState.groups
     let presets: Preset[] = []
     try {
@@ -437,6 +449,7 @@ export function createPickers(
       ctx.setError(ctx.copy().view.modelPinned)
       return
     }
+    await ensureModelState(shared)
     const resolution = (await clients.modelProfiles.call('resolveQuery', {
       query,
     })) as ModelQueryResolution
