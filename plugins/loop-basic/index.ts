@@ -4,7 +4,7 @@ import type { TurnPayload } from './loop.ts'
 
 let loop: ReturnType<typeof createTurn> | undefined
 
-const runtime = await serve({
+await serve({
   name: 'loop-basic',
   version: '0.0.1',
   provides: { 'chat-loop': '1.0.0' },
@@ -111,13 +111,14 @@ const runtime = await serve({
       return loop.setWorkspace({ path: String(input.path ?? '') })
     },
   },
+  onReady(runtime) {
+    loop = createTurn(
+      runtime.client('chat-model'),
+      runtime.client('tool'),
+      runtime.client('policy'),
+      runtime.client('session'),
+      runtime.client('events'),
+      runtime.has('mode') ? runtime.client('mode') : undefined,
+    )
+  },
 })
-
-loop = createTurn(
-  runtime.client('chat-model'),
-  runtime.client('tool'),
-  runtime.client('policy'),
-  runtime.client('session'),
-  runtime.client('events'),
-  runtime.has('mode') ? runtime.client('mode') : undefined,
-)

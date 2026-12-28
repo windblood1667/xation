@@ -1,13 +1,19 @@
 import { serve } from '../../sdk/src/index.ts'
+import type { Runtime } from '../../sdk/src/index.ts'
 import { createModel } from './model.ts'
 import { resolveAnthropicOptions } from './options.ts'
 import type { ModelRequest } from './contracts/chat-model/types.ts'
 
+let activeRuntime: Runtime | undefined
 let cachedKey = ''
 let cachedModel: ReturnType<typeof createModel> | undefined
 
 async function currentOptions() {
-  const settings = await runtime.available('settings') ? runtime.client('settings') : undefined
+  const rt = activeRuntime
+  if (rt === undefined) {
+    throw new Error('模型还没装配完成。下一步：确认宿主已启动')
+  }
+  const settings = await rt.available('settings') ? rt.client('settings') : undefined
   const stored =
     settings === undefined
       ? {}
@@ -31,7 +37,7 @@ async function currentModel(): Promise<ReturnType<typeof createModel>> {
   return cachedModel
 }
 
-const runtime = await serve({
+await serve({
   name: 'model-anthropic',
   version: '0.0.1',
   provides: { 'chat-model': '1.0.0' },
@@ -45,5 +51,8 @@ const runtime = await serve({
       const client = await currentModel()
       return client.describe?.() ?? { model: '' }
     },
+  },
+  onReady(runtime) {
+    activeRuntime = runtime
   },
 })

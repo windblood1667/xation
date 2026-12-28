@@ -126,3 +126,29 @@ test('单个读块包含大量流式帧时完整送达，不误判为背压断�
   assert.equal(received[0], 'c0')
   assert.equal(received[total - 1], `c${total - 1}`)
 })
+
+test('拨号失败在未发送请求前自动重试一次寻址（即使未标记 idempotent）', async (t) => {
+  const stub = await startStubServer(t)
+  let lookups = 0
+  const client = createClient(
+    'channel-terminal',
+    'market',
+    async () => {
+      lookups += 1
+      // 第一次返回一个不可达端口模拟提供者刚退休
+      if (lookups === 1) return { address: 'tcp:127.0.0.1:1', token: 'stale-token' }
+      return stub.binding
+    },
+    () => {},
+  )
+  t.after(() => client.close())
+
+  const call = client.call('list', {})
+  await until(() => stub.requests.length === 1)
+  const request = stub.requests[0]
+  const socket = stub.sockets[0]
+  assert.ok(request !== undefined && socket !== undefined)
+  writeFrame(socket, { type: 'response', id: request['id'], payload: { ok: true } })
+  assert.deepEqual(await call, { ok: true })
+  assert.equal(lookups, 2)
+})

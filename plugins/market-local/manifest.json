@@ -3,5 +3,6 @@
   "version": "0.1.0",
   "main": "index.ts",
   "provides": { "market": "1.0.0" },
-  "requires": { "host": "^1.0.0" }
+  "requires": { "host": "^1.0.0" },
+  "idleRetire": true
 }

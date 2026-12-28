@@ -78,7 +78,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
         return
       }
       socket.setTimeout(0)
-      handleConnection(socket, reader, definition)
+      handleConnection(socket, reader, definition, activity)
     })
   })
 
@@ -106,6 +106,8 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
 
   token.current = String(welcome['token'] ?? '')
   const bindings = (welcome['bindings'] ?? {}) as Record<string, Binding>
+  const rawIdleRetire = Number(welcome['idleRetireMs'] ?? 0)
+  const idleRetireMs = Number.isFinite(rawIdleRetire) && rawIdleRetire > 0 ? Math.floor(rawIdleRetire) : 0
   const clients = new Map<string, Client>()
   const peerClients = new Set<Client>()
   const queries = new Map<string, (reply: Message | null) => void>()
@@ -113,16 +115,50 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
   let seq = 0
   let closed = false
   let readySent = false
+  let activeCalls = 0
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearIdleTimer(): void {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer)
+      idleTimer = null
+    }
+  }
+
+  function armIdleTimer(): void {
+    clearIdleTimer()
+    if (idleRetireMs <= 0 || !readySent || closed || activeCalls > 0) return
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      if (closed || !readySent || activeCalls > 0) return
+      writeFrame(control, { type: 'idle' })
+      armIdleTimer()
+    }, idleRetireMs)
+    idleTimer.unref()
+  }
+
+  const activity: ActivityTracker = {
+    enter() {
+      activeCalls += 1
+      clearIdleTimer()
+    },
+    leave() {
+      activeCalls = Math.max(0, activeCalls - 1)
+      if (activeCalls === 0) armIdleTimer()
+    },
+  }
 
   async function lookup(name: string, signal?: AbortSignal): Promise<Binding | undefined> {
     signal?.throwIfAborted()
-    if (!discovery || !readySent) return bindings[name]
+    const cached = bindings[name]
+    if (!discovery) return cached?.address ? cached : undefined
+    if (!readySent && cached?.address) return cached
     if (closed || queries.size >= 256) throw new Error('宿主查询不可用。下一步：检查进程状态')
     const id = String(++seq)
     let resolve!: (reply: Message | null) => void
     const promise = new Promise<Message | null>((next) => { resolve = next })
     const cancel = () => resolve(null)
-    const timer = setTimeout(cancel, 3000)
+    const timer = setTimeout(cancel, 12_000)
     queries.set(id, resolve)
     signal?.addEventListener('abort', cancel, { once: true })
     try {
@@ -131,7 +167,8 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
       signal?.throwIfAborted()
       if (!response) throw new Error(`宿主查询 ${name} 超时或断开。下一步：检查宿主状态`)
       const next = response['bindings'] as Record<string, Binding> | undefined
-      return next?.[name]
+      const found = next?.[name]
+      return found?.address ? found : undefined
     } finally {
       clearTimeout(timer)
       queries.delete(id)
@@ -142,6 +179,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
   function close(): void {
     if (closed) return
     closed = true
+    clearIdleTimer()
     for (const resolve of queries.values()) resolve(null)
     for (const client of clients.values()) client.close()
     for (const peerClient of peerClients) peerClient.close()
@@ -191,18 +229,6 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
     close,
   }
 
-  if (definition.onReady !== undefined) {
-    try {
-      await definition.onReady(runtime)
-    } catch (error) {
-      close()
-      throw error
-    }
-  }
-
-  readySent = true
-  if (discovery) writeFrame(control, { type: 'ready' })
-
   void (async () => {
     for (;;) {
       const message = await controlReader.next()
@@ -214,6 +240,19 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
       if (message['type'] === 'resolved') queries.get(String(message['id']))?.(message)
     }
   })()
+
+  if (definition.onReady !== undefined) {
+    try {
+      await definition.onReady(runtime)
+    } catch (error) {
+      close()
+      throw error
+    }
+  }
+
+  readySent = true
+  if (discovery) writeFrame(control, { type: 'ready' })
+  armIdleTimer()
 
   return runtime
 }
@@ -244,10 +283,16 @@ export async function attachToHub(
   })()
 }
 
+interface ActivityTracker {
+  enter(): void
+  leave(): void
+}
+
 function handleConnection(
   socket: net.Socket,
   reader: ReturnType<typeof createReader>,
   definition: PluginDefinition,
+  activity: ActivityTracker,
 ): void {
   const inflight = new Map<string, AbortController>()
 
@@ -280,6 +325,7 @@ function handleConnection(
       }
       const controller = new AbortController()
       inflight.set(id, controller)
+      activity.enter()
 
       void (async () => {
         try {
@@ -303,6 +349,7 @@ function handleConnection(
           if (!socket.destroyed) writeFrame(socket, { type: 'error', id, kind: error instanceof Error ? error.name : 'PluginError', reason: reason.slice(0, 2000) })
         } finally {
           inflight.delete(id)
+          activity.leave()
         }
       })()
     }

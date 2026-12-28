@@ -70,7 +70,7 @@ export function createClient(
           break
         } catch (error) {
           signal.throwIfAborted()
-          if (attempt || !options.idempotent) throw failure('DisconnectedError', '连接失败')
+          if (attempt) throw failure('DisconnectedError', '连接失败')
           audit('reconnecting')
         }
       }

@@ -30,7 +30,7 @@ function current(): Policy {
   return policy
 }
 
-const runtime = await serve({
+await serve({
   name: 'policy-basic',
   version: '0.0.1',
   provides: { policy: '1.0.0' },
@@ -78,10 +78,9 @@ const runtime = await serve({
     },
     currentWorkspace: () => ({ workspace: process.cwd() }),
   },
+  onReady(runtime) {
+    const settings: Client = runtime.client('settings')
+    const model: Client = runtime.client('chat-model')
+    policy = createPolicy(initialMode(), undefined, createReviewer(settings, model))
+  },
 })
-
-let settings: Client
-let model: Client
-settings = runtime.client('settings')
-model = runtime.client('chat-model')
-policy = createPolicy(initialMode(), undefined, createReviewer(settings, model))

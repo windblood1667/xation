@@ -3,5 +3,6 @@
   "version": "0.0.1",
   "main": "index.ts",
   "provides": { "diagnostics": "1.0.0" },
-  "requires": { "events": "^1.0.0", "host": "^1.0.0" }
+  "requires": { "events": "^1.0.0", "host": "^1.0.0" },
+  "startup": "eager"
 }

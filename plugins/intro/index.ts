@@ -12,7 +12,7 @@ function notReady(payload: unknown): Error {
   return new Error(introCopy(languageOf(payload)).notReady)
 }
 
-const runtime = await serve({
+await serve({
   name: 'intro',
   version: '0.0.1',
   provides: { setup: '1.0.0' },
@@ -46,6 +46,7 @@ const runtime = await serve({
       return intro.status()
     },
   },
+  onReady(runtime) {
+    intro = createIntro(runtime.client('settings'))
+  },
 })
-
-intro = createIntro(runtime.client('settings'))

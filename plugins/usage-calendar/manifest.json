@@ -4,5 +4,6 @@
   "main": "index.ts",
   "provides": { "usage-calendar": "1.0.0" },
   "optionalRequires": { "ui": "^1.0.0" },
-  "requires": { "events": "^1.0.0" }
+  "requires": { "events": "^1.0.0" },
+  "startup": "eager"
 }

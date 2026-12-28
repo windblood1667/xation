@@ -83,11 +83,10 @@ await serve({
       return current().resolveQuery(String(input.query ?? ''))
     },
   },
-  async onReady(runtime) {
+  onReady(runtime) {
     registry = createModelRegistry({
       settings: runtime.client('settings'),
       model: runtime.client('chat-model'),
     })
-    await registry.state()
   },
 })

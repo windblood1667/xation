@@ -19,5 +19,6 @@
   "optionalRequires": {
     "jobs": "^1.0.0",
     "subagent": "^1.0.0"
-  }
+  },
+  "idleRetire": true
 }

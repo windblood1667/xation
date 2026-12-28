@@ -35,7 +35,7 @@ async function currentModel(): Promise<ReturnType<typeof createModel>> {
   return cachedModel
 }
 
-const runtime = await serve({
+await serve({
   name: 'model-openai',
   version: '0.0.1',
   provides: { 'chat-model': '1.0.0' },
@@ -50,6 +50,7 @@ const runtime = await serve({
       return client.describe?.() ?? { model: '' }
     },
   },
+  onReady(runtime) {
+    settings = runtime.client('settings')
+  },
 })
-
-settings = runtime.client('settings')
