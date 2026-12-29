@@ -400,6 +400,8 @@ export async function turn(
   signal?: AbortSignal,
   images: readonly ImageAttachment[] = [],
   onToolDelta?: (id: string, name: string, text: string) => void,
+  onTasks?: (items: readonly { readonly title: string; readonly status: 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed' }[]) => void,
+  onSteer?: (text: string) => void,
 ): Promise<void> {
   const options = signal === undefined ? {} : { signal }
   const payload = {
@@ -433,8 +435,15 @@ export async function turn(
       readonly task?: string
       readonly status?: string
       readonly phase?: string
+      readonly items?: readonly { readonly title: string; readonly status: 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed' }[]
     }
 
+    if (chunk.type === 'tasks' && Array.isArray(chunk.items)) {
+      onTasks?.(chunk.items)
+    }
+    if (chunk.type === 'steer' && typeof chunk.text === 'string') {
+      onSteer?.(chunk.text)
+    }
     if (chunk.type === 'text') onText(chunk.text ?? '')
     if (chunk.type === 'thinking') {
       const thinking = chunk.text ?? ''

@@ -8,6 +8,8 @@
   "tool-fs",
   "tool-mcp",
   "tool-web",
+  "tool-memory",
+  "tool-tasks",
   "tool-cmd",
   "tool-agent",
   "tool-hub",

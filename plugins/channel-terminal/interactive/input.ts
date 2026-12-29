@@ -540,7 +540,16 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (ctx.active !== null) {
-      ctx.set({ type: 'system', text: ctx.copy().view.busy })
+      try {
+        const res = (await clients.loop.call('steer', { text })) as { readonly ok?: boolean }
+        if (res.ok === true) {
+          ctx.set({ type: 'system', text: ctx.copy().approval.steerQueued(text) })
+        } else {
+          ctx.set({ type: 'system', text: ctx.copy().view.busy })
+        }
+      } catch (error) {
+        ctx.setError(ctx.copy().view.failed(messageOf(error)))
+      }
       return
     }
     if (shared.planModeActive) shared.workflow.ensureName()
@@ -1135,6 +1144,10 @@ export function runInteractive(shared: SharedState): void {
     }
     if (action === 'toggle-tools') {
       ctx.set({ type: 'expand.tools', expanded: !ctx.state.expandTools })
+      return
+    }
+    if (action === 'toggle-tasks') {
+      ctx.set({ type: 'tasks.toggle' })
       return
     }
     if (action === 'complete') {

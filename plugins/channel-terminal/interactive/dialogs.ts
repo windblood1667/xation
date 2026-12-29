@@ -125,7 +125,7 @@ export function createDialogs(ctx: InteractiveContext) {
       question: prompt.question,
       options: prompt.options,
       values: prompt.values,
-      allowInput: false,
+      allowInput: true,
     })
   }
 

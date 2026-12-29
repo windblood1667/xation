@@ -207,6 +207,10 @@ export function createTurnRunner(
         (id, name, delta) => {
           ctx.set({ type: 'tool.delta', id, title: name, text: delta })
         },
+        (items) => ctx.set({ type: 'tasks', items }),
+        (note) => {
+          ctx.set({ type: 'system', text: ctx.copy().approval.steerApplied(note) })
+        },
       )
       ctx.set({ type: 'assistant.end', id: answerId })
       ctx.set({ type: 'thinking.end', id: thinkingId })

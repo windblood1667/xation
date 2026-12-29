@@ -11,6 +11,8 @@ export type {
   ViewSetupPreset,
   ViewState,
   ViewStatus,
+  ViewTask,
+  ViewTaskStatus,
   ViewModal,
 } from './store.ts'
 export { applyEvent, initialState } from './store.ts'

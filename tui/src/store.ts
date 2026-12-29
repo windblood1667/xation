@@ -120,6 +120,15 @@ export interface ViewState {
   readonly animationFrame: number
   readonly ask: ViewAsk | null
   readonly compaction: ViewCompaction | null
+  readonly tasks: readonly ViewTask[]
+  readonly expandTasks: boolean
+}
+
+export type ViewTaskStatus = 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed'
+
+export interface ViewTask {
+  readonly title: string
+  readonly status: ViewTaskStatus
 }
 
 export interface ViewCompaction {
@@ -187,6 +196,9 @@ export type ViewEvent =
   | { readonly type: 'animation.frame'; readonly frame: number }
   | { readonly type: 'history'; readonly messages: readonly ViewMessage[] }
   | { readonly type: 'ask'; readonly ask: ViewAsk | null }
+  | { readonly type: 'tasks'; readonly items: readonly ViewTask[] }
+  | { readonly type: 'tasks.toggle' }
+  | { readonly type: 'tasks.clear' }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -216,6 +228,8 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     animationFrame: 0,
     ask: null,
     compaction: null,
+    tasks: [],
+    expandTasks: false,
   }
 }
 
@@ -498,6 +512,12 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, animationFrame: Math.max(0, event.frame) }
     case 'ask':
       return { ...state, ask: event.ask }
+    case 'tasks':
+      return { ...state, tasks: [...event.items] }
+    case 'tasks.toggle':
+      return { ...state, expandTasks: !state.expandTasks }
+    case 'tasks.clear':
+      return { ...state, tasks: [], expandTasks: false }
     case 'history':
       return {
         ...state,
@@ -510,6 +530,8 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
         transcript: false,
         transcriptScroll: 0,
         ask: null,
+        tasks: [],
+        expandTasks: false,
       }
   }
 }

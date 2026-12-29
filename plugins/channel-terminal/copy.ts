@@ -701,6 +701,9 @@ const EN = {
     allowCallSession: 'Allow this call this session',
     allowToolSession: 'Allow this tool this session',
     deny: 'Deny',
+    feedbackHint: 'Or type feedback to tell Xation to do differently',
+    steerQueued: (text: string) => `Queued steering (applies after current tool): ${text}`,
+    steerApplied: (text: string) => `Steering applied: ${text}`,
   },
   connectivity: {
     probe: 'Reply with exactly ok',
@@ -1344,6 +1347,9 @@ const ZH_CN: typeof EN = {
     allowCallSession: '本会话允许相同调用',
     allowToolSession: '本会话允许此工具',
     deny: '拒绝',
+    feedbackHint: '也可以直接输入意见，告诉 Xation 换个方式改',
+    steerQueued: (text) => `已排队纠偏（当前工具完成后生效）：${text}`,
+    steerApplied: (text) => `已应用纠偏：${text}`,
   },
   connectivity: {
     probe: '只回复 ok 两个字符',

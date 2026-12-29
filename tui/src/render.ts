@@ -393,6 +393,39 @@ export function createRenderer(
     }
   }
 
+  function taskLines(state: ViewState, width: number): string[] {
+    if (state.tasks.length === 0) return []
+    const total = state.tasks.length
+    const done = state.tasks.filter((t) => t.status === 'done' || t.status === 'skipped').length
+    const pct = Math.round((done / total) * 100)
+    const current = state.tasks.find((t) => t.status === 'in_progress')
+    const isZh = layout.language === 'zh-CN'
+    const label = isZh ? '任务' : 'Tasks'
+    const hint = state.expandTasks
+      ? isZh ? '[Ctrl+T 收起]' : '[Ctrl+T hide]'
+      : isZh ? '[Ctrl+T 展开]' : '[Ctrl+T expand]'
+    const summaryBase = current
+      ? `${label} ${done}/${total} (${pct}%) · ▸ ${current.title}  ${hint}`
+      : `${done === total ? '✓ ' : ''}${label} ${done}/${total} (${pct}%)  ${hint}`
+    const room = Math.max(4, width)
+    const header = theme.muted(truncate(summaryBase, room))
+    if (!state.expandTasks) return [header]
+    const rows = state.tasks.map((task) => {
+      const icon =
+        task.status === 'done'
+          ? theme.green('✓')
+          : task.status === 'in_progress'
+            ? theme.accent('▸')
+            : task.status === 'failed'
+              ? theme.yellow('×')
+              : task.status === 'skipped'
+                ? theme.faint('–')
+                : theme.faint('○')
+      return `  ${icon} ${truncate(task.title, Math.max(4, room - 4))}`
+    })
+    return [header, ...rows]
+  }
+
   function inputLine(state: ViewState, width: number, cursorVisible = true, promptOverride?: string): string {
     const prompt = promptOverride ?? layout.prompt
     const text = state.input.replace(/\r\n/g, '\n').replace(/[\r\n]/g, '↵')
@@ -1811,6 +1844,13 @@ export function createRenderer(
         appendBody(`${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`, margin + 4)
       }
     }
+    if (state.tasks.length > 0 && !modal && !ask) {
+      const taskPrefix = streamTimeline ? space : ' '.repeat(transientMargin)
+      const taskRoom = Math.max(4, width - taskPrefix.length)
+      for (const line of taskLines(state, taskRoom)) {
+        appendBody(`${taskPrefix}${line}`, Infinity)
+      }
+    }
     if (notice?.area === 'tree' && !modal && !ask && !state.scroll) {
       if (streamTimeline) {
         appendBody(`${space}${theme.accent(truncate(notice.text, Math.max(1, width - inset)))}`, Infinity)
@@ -2181,6 +2221,12 @@ export function createRenderer(
         `${gutter}${theme.faint('│')}`,
         `${gutter}${theme.faint('└ ')}${theme.accent(frame)} ${painted}`,
       )
+    }
+    if (state.tasks.length > 0) {
+      const taskRoom = Math.max(4, width - margin)
+      for (const line of taskLines(state, taskRoom)) {
+        lines.push(`${gutter}${line}`)
+      }
     }
     if (includeNotice && notice !== null) {
       lines.push(

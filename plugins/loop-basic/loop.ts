@@ -229,6 +229,7 @@ export function createTurn(
 ) {
   const transcript: TimedMessage[] = []
   const pendingAsks = new Map<string, (value: string) => void>()
+  const steerQueue: string[] = []
   let sessionId: string | null = null
   let runningGoal: AbortController | null = null
   let resumed = false
@@ -541,6 +542,7 @@ export function createTurn(
   async function clear(input: { readonly storage?: string } = {}): Promise<{ readonly id: string }> {
     runningGoal?.abort()
     transcript.length = 0
+    steerQueue.length = 0
     turns = 0
     sessionId = await newSession(input.storage ?? preferredStorage())
     resumed = false
@@ -595,6 +597,16 @@ export function createTurn(
     pendingAsks.delete(input.id)
     resolve(input.value)
     return { ok: true }
+  }
+
+  function steer(input: { readonly text: string }): {
+    readonly ok: boolean
+    readonly queued: number
+  } {
+    const text = input.text.trim()
+    if (text.length === 0) return { ok: false, queued: steerQueue.length }
+    steerQueue.push(text)
+    return { ok: true, queued: steerQueue.length }
   }
 
   async function loadSession(sessionId: string): Promise<SessionRecords | null> {
@@ -997,6 +1009,14 @@ export function createTurn(
           sessionTokens += chunk.inputTokens + chunk.outputTokens
           lastInputTokens = chunk.inputTokens
           lastContextWindow = chunk.contextWindow
+          const cacheFields = {
+            ...(chunk.cacheReadTokens === undefined
+              ? {}
+              : { cacheReadTokens: chunk.cacheReadTokens }),
+            ...(chunk.cacheWriteTokens === undefined
+              ? {}
+              : { cacheWriteTokens: chunk.cacheWriteTokens }),
+          }
           try {
             await events.call('publish', {
               topic: 'usage',
@@ -1007,6 +1027,7 @@ export function createTurn(
                 inputTokens: chunk.inputTokens,
                 outputTokens: chunk.outputTokens,
                 contextWindow: chunk.contextWindow,
+                ...cacheFields,
               },
             })
           } catch {
@@ -1018,6 +1039,7 @@ export function createTurn(
             outputTokens: chunk.outputTokens,
             contextWindow: chunk.contextWindow,
             sessionTokens,
+            ...cacheFields,
           }
           continue
         }
@@ -1186,9 +1208,12 @@ export function createTurn(
                 })
               }
               allowed = true
-            } else {
+            } else if (choice === 'deny' || choice.trim().length === 0) {
               blocked = true
               output = copy.deniedByUser(call.name)
+            } else {
+              blocked = true
+              output = copy.deniedWithFeedback(call.name, choice.trim())
             }
           }
 
@@ -1363,6 +1388,43 @@ export function createTurn(
         }
         transcript.push(toolMessage)
         await record(toolMessage)
+
+        if (!blocked && !preHook.blocked && Array.isArray(call.args['steps'])) {
+          const validSteps = call.args['steps'].flatMap((entry) => {
+            if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return []
+            const item = entry as Record<string, unknown>
+            const title = typeof item['title'] === 'string' ? item['title'].trim() : ''
+            const status = item['status']
+            if (
+              title.length === 0 ||
+              (status !== 'pending' &&
+                status !== 'in_progress' &&
+                status !== 'done' &&
+                status !== 'skipped' &&
+                status !== 'failed')
+            ) {
+              return []
+            }
+            return [{ title, status }]
+          })
+          if (validSteps.length > 0) {
+            yield { type: 'tasks', items: validSteps }
+          }
+        }
+
+        if (steerQueue.length > 0) {
+          const notes = steerQueue.splice(0, steerQueue.length)
+          for (const note of notes) {
+            const steerMessage: TimedMessage = {
+              role: 'user',
+              content: `[执行中纠偏] ${note}`,
+              at: Date.now(),
+            }
+            transcript.push(steerMessage)
+            await record(steerMessage)
+            yield { type: 'steer', text: note }
+          }
+        }
       }
     }
   }
@@ -1482,6 +1544,7 @@ export function createTurn(
     sessions,
     resume,
     answer,
+    steer,
     clear,
     compact,
     history,

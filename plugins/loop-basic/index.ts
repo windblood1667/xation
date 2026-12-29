@@ -39,6 +39,11 @@ await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       return loop.answer(payload as { id: string; value: string })
     },
+    steer: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
+      const input = (payload ?? {}) as { text?: unknown }
+      return loop.steer({ text: typeof input.text === 'string' ? input.text : '' })
+    },
     clear: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成。下一步：确认宿主已启动')
       const input = (payload ?? {}) as { storage?: unknown }

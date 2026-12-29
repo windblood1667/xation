@@ -32,6 +32,14 @@ function displayArgs(args: unknown, copy: TerminalCopy): string {
   }
 }
 
+function extractArgReason(args: unknown): string | null {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return null
+  const raw = (args as Record<string, unknown>)['reason']
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
 export function approvalPrompt(
   request: ApprovalRequest,
   language: TuiLanguage = 'en',
@@ -43,14 +51,15 @@ export function approvalPrompt(
     argLines.length > 12 ? `${argLines.slice(0, 12).join('\n')}\n…` : args
   const clipped =
     lineLimited.length > 1600 ? `${lineLimited.slice(0, 1600)}\n…` : lineLimited
-  const reason = sanitize(request.reason, false)
+  const argReason = extractArgReason(request.args)
+  const reason = sanitize(argReason ?? request.reason, false)
   const title = copy.approval.question(request.tool, request.kind)
   const reasonLabel = copy.approval.reason
   const argsLabel = copy.approval.args
   const separator = copy.approval.separator
 
   return {
-    question: `${title}\n${reasonLabel}${separator}${reason}\n${argsLabel}${separator}\n${clipped}`,
+    question: `${title}\n${reasonLabel}${separator}${reason}\n${argsLabel}${separator}\n${clipped}\n${copy.approval.feedbackHint}`,
     options: [
       copy.approval.allowOnce,
       request.kind === 'execute'
