@@ -112,19 +112,34 @@ jobs:
           git tag -fa "$TAG" -m "Nightly build ${SHORT_SHA}"
           git push origin "refs/tags/${TAG}" --force
 
-          NOTES="滚动更新的 Windows x64 便携整合包（构建时间：${BUILD_DATE}，提交：\`${SHORT_SHA}\`）。
+          NOTES="> [!CAUTION]
+          > **UNSTABLE NIGHTLY BUILD — USE AT YOUR OWN RISK**
+          >
+          > This is an automated, pre-release **nightly build** compiled directly from the latest development commit on \`main\`. It has **not** undergone formal release testing and **may contain severe bugs, regressions, breaking changes, or data loss risks**. Do **not** use this build for production or critical workflows.
+          >
+          > - **Back up your data first:** Always back up your \`.\\.xation\` directory before extracting, updating, or overwriting this package.
+          > - **Unsigned executable:** This binary is **not code-signed**. Windows SmartScreen or security software may display warnings on first launch. Only download from the official repository: \`https://github.com/windblood1667/xation\`.
+          > - **Autonomous actions & self-modification:** xation can read/write files, execute commands, manage plugins, and modify its own configuration upon approval. Always inspect previews and approval prompts carefully before confirming.
+          > - **No warranty:** Provided \"as is\" without warranty of any kind, express or implied.
 
-          使用方法：
-          1. 下载并解压 \`xation-win-portable.zip\`
-          2. 双击 \`start.bat\`（或运行 \`start.ps1\`）
-          3. 自动使用当前目录下的 \`.\\.xation\` 作为数据目录（不会写入 \`~/.xation\`）"
+          ---
+
+          **Build Information**
+          - Type: Rolling Windows x64 Portable Nightly
+          - Built: ${BUILD_DATE}
+          - Commit: \`${SHORT_SHA}\`
+
+          **Quick Start (Portable Mode)**
+          1. Download and extract \`xation-win-portable.zip\`.
+          2. Double-click \`start.bat\` (or run \`start.ps1\`).
+          3. Data is stored locally in \`.\\.xation\` beside the executable (\`~/.xation\` is not used)."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Nightly (Windows Portable)" --notes "$NOTES" --prerelease --latest=false
+            gh release edit "$TAG" --title "Nightly (Windows Portable — Unstable)" --notes "$NOTES" --prerelease --latest=false
             gh release upload "$TAG" dist/xation-win-portable.zip --clobber
           else
             gh release create "$TAG" dist/xation-win-portable.zip \
-              --title "Nightly (Windows Portable)" \
+              --title "Nightly (Windows Portable — Unstable)" \
               --notes "$NOTES" \
               --prerelease \
               --latest=false \
