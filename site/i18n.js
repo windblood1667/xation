@@ -54,8 +54,24 @@
           ['chat-loop', 'Decide how a turn works.', 'The loop plugin decides when to call tools and continue a turn. The Go core handles dependencies and processes, not agent behavior.'],
         ],
       },
+      eip: {
+        eyebrow: '02 \u00a0 / \u00a0 EIP',
+        heading: 'Everything is a plugin<span>.</span>',
+        body: 'A tiny native Go core only loads, sorts, supervises, and registers. Models, tools, sessions, UI, and even the conversation loop are independent plugins you can cleanly swap for a newer one. Inspired by <a class="inline-link" href="https://github.com/deepseek-ai/deepseek-harness" target="_blank" rel="noopener noreferrer">DeepSeek Harness (dsh)</a>.',
+      },
+      open: {
+        eyebrow: '03 \u00a0 / \u00a0 Open',
+        heading: 'No lock-in<span>.</span>',
+        body: 'Route OpenAI-compatible endpoints, Anthropic, local servers, or your own protocol behind one stable interface. Customization comes first—switch providers whenever you like without rewriting your workflow.',
+      },
+      yours: {
+        eyebrow: '04 \u00a0 / \u00a0 Yours',
+        heading: 'Make it yours<span>.</span>',
+        body: 'Tune models, modes, UI layout, subagent identities, and permissions through declarative config—or simply ask Xation itself to adjust and reload its own setup with previewed approval.',
+        cmd: 'adjust layout & status bar',
+      },
       guide: {
-        eyebrow: '02 \u00a0 / \u00a0 Download',
+        eyebrow: '05 \u00a0 / \u00a0 Download',
         heading: 'Get it on GitHub<span>.</span>',
         nightlyLabel: 'Try Nightly <span>→</span>',
         githubLabel: 'GitHub <span>→</span>',
@@ -131,8 +147,24 @@
           ['chat-loop', '决定每一轮如何运转。', '循环插件负责何时调用工具与继续下一轮。Go 微内核只管依赖与进程，不认识任何业务语义。'],
         ],
       },
+      eip: {
+        eyebrow: '02 \u00a0 / \u00a0 EIP',
+        heading: '一切皆插件<span>。</span>',
+        body: '原生 Go 微内核只负责装载、排序、监督与登记。模型、工具、会话、界面，甚至对话主循环本身都是独立插件，可以干净地替换为新的实现。架构灵感来自 <a class="inline-link" href="https://github.com/deepseek-ai/deepseek-harness" target="_blank" rel="noopener noreferrer">DeepSeek Harness (dsh)</a>。',
+      },
+      open: {
+        eyebrow: '03 \u00a0 / \u00a0 Open',
+        heading: '不被绑定<span>。</span>',
+        body: '把 OpenAI 兼容端点、Anthropic、本地服务乃至你自己的自定义协议统一接入同一路由接口。自定义优先，随时切换厂商而不必重写工作流。',
+      },
+      yours: {
+        eyebrow: '04 \u00a0 / \u00a0 Yours',
+        heading: '完全归你<span>。</span>',
+        body: '通过声明式配置自由调整模型、模式、界面排版、子代理身份与权限边界——也可以直接指挥 Xation 读取、预览并修改自己的配置。',
+        cmd: '调整排版与状态栏',
+      },
       guide: {
-        eyebrow: '02 \u00a0 / \u00a0 下载',
+        eyebrow: '05 \u00a0 / \u00a0 下载',
         heading: '前往 GitHub 下载<span>。</span>',
         nightlyLabel: '试用 Nightly <span>→</span>',
         githubLabel: 'GitHub <span>→</span>',
@@ -289,6 +321,20 @@
         })
       }
     }
+
+    for (const [id, key] of [['eip', 'eip'], ['open', 'open'], ['yours', 'yours']]) {
+      const section = document.querySelector(`#${id}`)
+      if (!section) continue
+      const copy = m[key]
+      const eyebrow = section.querySelector('.eyebrow')
+      if (eyebrow) eyebrow.textContent = copy.eyebrow
+      const h2 = section.querySelector('h2')
+      if (h2) h2.innerHTML = copy.heading
+      const desc = section.querySelector(`#${id}-desc`)
+      if (desc) desc.innerHTML = copy.body
+    }
+    const yoursCmd = document.querySelector('.yours-cmd .cmd-text')
+    if (yoursCmd) yoursCmd.textContent = m.yours.cmd
 
     const guide = document.querySelector('#guide')
     if (guide) {

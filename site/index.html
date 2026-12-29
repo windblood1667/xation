@@ -9,12 +9,12 @@
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 <link rel="preload" href="Maple-LICENSE.txt" as="fetch" crossorigin>
 <link rel="stylesheet" href="maple.css">
-<link rel="stylesheet" href="style.css?v=20261229-4">
+<link rel="stylesheet" href="style.css?v=20261229-5">
 <script src="theme.js"></script>
-<script src="i18n.js?v=20261229-4"></script>
+<script src="i18n.js?v=20261229-5"></script>
 <script src="motion.js" defer></script>
-<script src="intro.js" defer></script>
-<script src="site.js?v=20261229-4" defer></script>
+<script src="intro.js?v=20261229-5" defer></script>
+<script src="site.js?v=20261229-5" defer></script>
 </head>
 <body id="top">
 <dialog id="intro" aria-label="Xation intro animation"><canvas aria-hidden="true"></canvas><button type="button">Skip intro</button></dialog>
@@ -62,8 +62,83 @@
       <div class="explanation" aria-live="polite"><code id="component"></code><h3 id="title"></h3><p id="description"></p></div>
     </div>
   </section>
+  <section class="wrap section feature-section" id="eip">
+    <div class="feature-grid">
+      <div class="feature-copy">
+        <div class="eyebrow">02 &nbsp; / &nbsp; EIP</div>
+        <h2>Everything is a plugin<span>.</span></h2>
+        <p id="eip-desc">A tiny native Go core only loads, sorts, supervises, and registers. Models, tools, sessions, UI, and even the conversation loop are independent plugins you can cleanly swap for a newer one. Inspired by <a class="inline-link" href="https://github.com/deepseek-ai/deepseek-harness" target="_blank" rel="noopener noreferrer">DeepSeek Harness (dsh)</a>.</p>
+      </div>
+      <div class="feature-visual" aria-hidden="true">
+        <div class="eip-stage">
+          <div class="eip-grid">
+            <div class="eip-tile tile-slot">
+              <div class="swap-piece piece-old"><span class="tile-glyph glyph-rings"></span><small>v1</small></div>
+              <div class="swap-piece piece-new"><span class="tile-glyph glyph-diamond"></span><small>v2</small></div>
+            </div>
+            <div class="eip-tile tile-core"><span class="tile-glyph glyph-bars"></span><small>loop</small></div>
+            <div class="eip-tile tile-core"><span class="tile-glyph glyph-dots"></span><small>tool</small></div>
+            <div class="eip-tile tile-core"><span class="tile-glyph glyph-grid"></span><small>session</small></div>
+          </div>
+          <div class="eip-rail"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap section feature-section" id="open">
+    <div class="feature-grid feature-reverse">
+      <div class="feature-copy">
+        <div class="eyebrow">03 &nbsp; / &nbsp; Open</div>
+        <h2>No lock-in<span>.</span></h2>
+        <p id="open-desc">Route OpenAI-compatible endpoints, Anthropic, local servers, or your own protocol behind one stable interface. Customization comes first—switch providers whenever you like without rewriting your workflow.</p>
+      </div>
+      <div class="feature-visual" aria-hidden="true">
+        <div class="open-stage">
+          <div class="open-hub">
+            <span class="hub-dot"></span>
+            <code>router</code>
+          </div>
+          <div class="open-lines">
+            <span class="line-seg seg-1"></span>
+            <span class="line-seg seg-2"></span>
+            <span class="line-seg seg-3"></span>
+            <span class="line-seg seg-4"></span>
+          </div>
+          <div class="open-providers">
+            <div class="provider-pill p-1">OpenAI-compatible</div>
+            <div class="provider-pill p-2">Anthropic</div>
+            <div class="provider-pill p-3">Local / Custom</div>
+            <div class="provider-pill p-4">Offline Echo</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap section feature-section" id="yours">
+    <div class="feature-grid">
+      <div class="feature-copy">
+        <div class="eyebrow">04 &nbsp; / &nbsp; Yours</div>
+        <h2>Make it yours<span>.</span></h2>
+        <p id="yours-desc">Tune models, modes, UI layout, subagent identities, and permissions through declarative config—or simply ask Xation itself to adjust and reload its own setup with previewed approval.</p>
+      </div>
+      <div class="feature-visual" aria-hidden="true">
+        <div class="yours-stage">
+          <div class="yours-bar">
+            <span class="yours-chip chip-mode">mode: plan</span>
+            <span class="yours-chip chip-role">@reviewer</span>
+            <span class="yours-chip chip-perm">ask</span>
+          </div>
+          <div class="yours-panes">
+            <div class="pane pane-main"></div>
+            <div class="pane pane-side"></div>
+          </div>
+          <div class="yours-cmd"><span>›</span> <span class="cmd-text">adjust layout &amp; status bar</span><i class="cmd-ok">✓</i></div>
+        </div>
+      </div>
+    </div>
+  </section>
   <section class="wrap section" id="guide">
-    <div class="eyebrow">02 &nbsp; / &nbsp; Download</div>
+    <div class="eyebrow">05 &nbsp; / &nbsp; Download</div>
     <h2>Get it on GitHub<span>.</span></h2>
     <div class="download-row">
       <button type="button" class="primary nightly-cta" id="nightly-btn" data-open-nightly>Try Nightly <span>→</span></button>

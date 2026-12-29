@@ -8,16 +8,44 @@
   const override = ['ink','paper','blue'].includes(choice) ? choice : null
   const logo = document.querySelector('.bar .brand')
   const mark = logo.querySelector('.brand-mark')
+  const skipButton = dialog.querySelector('button')
   let frame
+  let closeTimer = 0
   const ready = document.fonts.load('120px "Maple Mono Normal"', 'Light Live Life Xation')
     .catch(() => console.warn('Xation: using the system terminal font. Check maple.css.'))
+  function finishClose(immediate = false) {
+    if (!dialog.open) return
+    if (immediate || reduce.matches) {
+      clearTimeout(closeTimer)
+      dialog.classList.remove('is-closing', 'is-entering')
+      dialog.close()
+      return
+    }
+    if (dialog.classList.contains('is-closing')) return
+    cancelAnimationFrame(frame)
+    dialog.classList.remove('is-entering')
+    dialog.classList.add('is-closing')
+    logo.style.opacity = '1'
+    closeTimer = window.setTimeout(() => {
+      dialog.classList.remove('is-closing')
+      dialog.close()
+    }, 280)
+  }
   async function play() {
     await ready
     if (dialog.open) return
+    clearTimeout(closeTimer)
     const variant = override ?? (document.documentElement.dataset.theme === 'dark' ? 'ink' : 'paper')
     dialog.dataset.variant = variant
+    dialog.classList.remove('is-closing')
+    dialog.classList.add('is-entering')
     window.scrollTo({top: 0, behavior: 'instant'})
     dialog.showModal()
+    if (!reduce.matches) {
+      requestAnimationFrame(() => dialog.classList.remove('is-entering'))
+    } else {
+      dialog.classList.remove('is-entering')
+    }
     const start = performance.now()
     function tick(now) {
       const ratio = Math.min(devicePixelRatio, 2)
@@ -40,17 +68,25 @@
       drawXation(ctx, elapsed, variant, target)
       logo.style.opacity = handoff
       canvas.style.opacity = 1 - handoff
-      dialog.querySelector('button').style.opacity = Math.max(0, Math.min(1, (4.55 - elapsed) / .25))
-      if (elapsed >= 5.12) dialog.close()
+      skipButton.style.opacity = Math.max(0, Math.min(1, (4.55 - elapsed) / .25))
+      if (elapsed >= 5.12) finishClose(true)
       else frame = requestAnimationFrame(tick)
     }
     tick(start)
   }
   dialog.addEventListener('close', () => {
+    clearTimeout(closeTimer)
     cancelAnimationFrame(frame)
+    dialog.classList.remove('is-closing', 'is-entering')
     logo.style.removeProperty('opacity')
+    canvas.style.removeProperty('opacity')
+    skipButton.style.removeProperty('opacity')
   })
-  dialog.querySelector('button').onclick = () => dialog.close()
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault()
+    finishClose()
+  })
+  skipButton.onclick = () => finishClose()
   replay.onclick = play
   if (!reduce.matches && !location.hash && !document.hidden) {
     try {
