@@ -55,27 +55,55 @@ const nightlyDialog = document.querySelector('#nightly-warning')
 const nightlyCancel = document.querySelector('#nightly-cancel')
 const nightlyConfirm = document.querySelector('#nightly-confirm')
 const nightlyTriggers = document.querySelectorAll('[data-open-nightly]')
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+let nightlyCloseTimer = 0
+
+function openNightlyModal() {
+  if (!nightlyDialog || typeof nightlyDialog.showModal !== 'function') return
+  clearTimeout(nightlyCloseTimer)
+  nightlyDialog.classList.remove('is-closing')
+  if (!nightlyDialog.open) nightlyDialog.showModal()
+  nightlyCancel?.focus()
+}
+
+function closeNightlyModal() {
+  if (!nightlyDialog || !nightlyDialog.open) return
+  if (prefersReducedMotion.matches) {
+    nightlyDialog.classList.remove('is-closing')
+    nightlyDialog.close()
+    return
+  }
+  if (nightlyDialog.classList.contains('is-closing')) return
+  nightlyDialog.classList.add('is-closing')
+  nightlyCloseTimer = window.setTimeout(() => {
+    nightlyDialog.classList.remove('is-closing')
+    nightlyDialog.close()
+  }, 220)
+}
 
 for (const trigger of nightlyTriggers) {
-  trigger.onclick = () => {
-    if (nightlyDialog && typeof nightlyDialog.showModal === 'function') {
-      nightlyDialog.showModal()
-      nightlyCancel?.focus()
-    }
+  trigger.onclick = openNightlyModal
+}
+
+if (nightlyCancel) {
+  nightlyCancel.onclick = closeNightlyModal
+}
+
+if (nightlyConfirm) {
+  nightlyConfirm.onclick = () => {
+    clearTimeout(nightlyCloseTimer)
+    nightlyDialog?.classList.remove('is-closing')
+    nightlyDialog?.close()
   }
 }
 
-if (nightlyCancel && nightlyDialog) {
-  nightlyCancel.onclick = () => nightlyDialog.close()
-}
-
-if (nightlyConfirm && nightlyDialog) {
-  nightlyConfirm.onclick = () => nightlyDialog.close()
-}
-
 if (nightlyDialog) {
+  nightlyDialog.addEventListener('cancel', event => {
+    event.preventDefault()
+    closeNightlyModal()
+  })
   nightlyDialog.addEventListener('click', event => {
-    if (event.target === nightlyDialog) nightlyDialog.close()
+    if (event.target === nightlyDialog) closeNightlyModal()
   })
 }
 

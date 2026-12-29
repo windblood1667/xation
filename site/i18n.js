@@ -20,7 +20,6 @@
         github: 'GitHub',
       },
       hero: {
-        eyebrow: 'Local-first agent harness',
         h1: 'Your agent<span>.</span> <br>Your <em>way.</em>',
         subtitle: 'Swap models, connect tools, even replace the agent loop. <br>Run it all from one terminal.',
         cta: 'Try Nightly <span>→</span>',
@@ -98,7 +97,6 @@
         github: 'GitHub',
       },
       hero: {
-        eyebrow: '本地优先的 Agent Harness',
         h1: '你的 Agent<span>，</span><br>由你<em>掌控。</em>',
         subtitle: '自由切换模型、接入工具，甚至替换对话主循环。<br>一切都在同一个终端里运行。',
         cta: '试用 Nightly <span>→</span>',
@@ -241,13 +239,6 @@
       if (sys) { sys.setAttribute('aria-label', m.themeSystem); sys.title = m.themeSystem }
     }
 
-    const heroEyebrow = document.querySelector('.hero .eyebrow')
-    if (heroEyebrow) {
-      const icon = heroEyebrow.querySelector('img')
-      heroEyebrow.replaceChildren()
-      if (icon) heroEyebrow.append(icon, ' ')
-      heroEyebrow.append(m.hero.eyebrow)
-    }
     const h1 = document.querySelector('.hero h1')
     if (h1) h1.innerHTML = m.hero.h1
     const heroP = document.querySelector('.hero p')
