@@ -1,0 +1,12 @@
+{
+  "name": "tool-config",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "provides": { "tool-config": "1.0.0" },
+  "optionalRequires": {
+    "tool": "^1.0.0",
+    "settings": "^1.0.0",
+    "events": "^1.0.0",
+    "market": "^1.0.0"
+  }
+}

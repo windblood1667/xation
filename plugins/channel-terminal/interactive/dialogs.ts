@@ -75,6 +75,20 @@ export function createDialogs(ctx: InteractiveContext) {
         data.values !== undefined && optionIndex >= 0
           ? data.values[optionIndex] ?? value
           : value
+      if (canonical === 'change') {
+        const promptLabel =
+          ctx.tuiConfig.language === 'zh-CN'
+            ? '你想修改哪里？'
+            : 'What would you like to change?'
+        void promptText(promptLabel).then((feedback) => {
+          if (feedback === null) {
+            void clients.loop.call('answer', { id: data.id, value: 'deny' })
+            return
+          }
+          void clients.loop.call('answer', { id: data.id, value: `change:${feedback}` })
+        })
+        return
+      }
       void clients.loop.call('answer', { id: data.id, value: canonical })
     }
   }
@@ -119,7 +133,17 @@ export function createDialogs(ctx: InteractiveContext) {
   }
 
   function openApproval(request: ApprovalRequest): void {
-    const prompt = approvalPrompt(request, ctx.tuiConfig.language)
+    const view = ctx.state
+    const prompt = approvalPrompt(request, ctx.tuiConfig.language, {
+      cwd: view.cwd,
+      mode: view.status.mode,
+      model: view.status.model,
+      effort: view.effort,
+      contextPct: view.contextPct,
+      sessionTokens: view.sessionTokens,
+      currentTui: ctx.tuiConfig as unknown as Readonly<Record<string, unknown>>,
+      currentSettings: ctx.settingsValues,
+    })
     openAsk({
       id: request.id,
       question: prompt.question,

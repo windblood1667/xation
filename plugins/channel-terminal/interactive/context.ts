@@ -132,6 +132,7 @@ export interface InteractiveContext {
   readonly setError: (text: string) => void
   readonly showCompaction: (compaction: ViewCompaction | null) => void
   readonly applyTuiConfig: (patch: Partial<TuiConfig>) => void
+  readonly reloadTuiConfig: () => void
   readonly refreshPlugins: () => Promise<void>
   readonly shutdown: () => never
   readonly formatWorked: (worked: SessionWorked) => string
@@ -322,6 +323,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
       scrollbar: loaded.config.scrollbar,
       mouse: true,
       language: loaded.config.language,
+      statusLine: loaded.config.statusLine,
     },
   })
 
@@ -425,6 +427,29 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
           scrollbar: ctx.tuiConfig.scrollbar,
           mouse: true,
           language: ctx.tuiConfig.language,
+          statusLine: ctx.tuiConfig.statusLine,
+        },
+      })
+    },
+    reloadTuiConfig: () => {
+      const next = loadTuiConfig()
+      ctx.tuiConfig = next.config
+      refreshTheme(ctx.tuiConfig)
+      renderer.update({
+        colors: colors(),
+        themeLayout: themeLayout ?? DEFAULT_THEME_LAYOUT,
+        layout: {
+          spacing: ctx.tuiConfig.spacing === 'comfortable' ? 1 : 0,
+          banner: ctx.tuiConfig.banner === 'on',
+          prompt: ctx.tuiConfig.prompt,
+          workingFormat: ctx.tuiConfig.workingFormat,
+          suggestionWidth: ctx.tuiConfig.suggestionWidth,
+          suggestionLimit: ctx.tuiConfig.suggestionLimit,
+          panelHeight: ctx.tuiConfig.panelHeight,
+          scrollbar: ctx.tuiConfig.scrollbar,
+          mouse: true,
+          language: ctx.tuiConfig.language,
+          statusLine: ctx.tuiConfig.statusLine,
         },
       })
     },

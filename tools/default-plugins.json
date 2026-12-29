@@ -10,6 +10,7 @@
   "tool-web",
   "tool-cmd",
   "tool-agent",
+  "tool-config",
   "tool-hub",
   "session-jsonl",
   "session-router",

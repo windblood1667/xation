@@ -1167,6 +1167,12 @@ export function createTurn(
                 })
               }
               allowed = true
+            } else if (choice.startsWith('change:')) {
+              blocked = true
+              const feedback = choice.slice('change:'.length).trim()
+              output = feedback.length > 0
+                ? `用户希望修改后再应用 ${call.name}：${feedback}。请按这个意见调整参数并重新发起预览审批。`
+                : `用户希望修改后再应用 ${call.name}。请询问具体修改点或给出调整后的预览。`
             } else {
               blocked = true
               output = copy.deniedByUser(call.name)

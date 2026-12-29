@@ -477,22 +477,27 @@ export function createRenderer(
     model: { start: number; end: number } | null
     effort: { start: number; end: number } | null
   } {
+    const statusLine = layout.statusLine
+    const showMode = statusLine.showMode
+    const sep = statusLine.separator
+    const sepWidth = textWidth(sep)
     const modeText = state.status.mode
     const paintedMode = modeColor(theme, modeText)
     const statusHover = state.modal === null && state.ask === null ? hoverKey : null
-    const left = ` ${statusHover === 'mode' ? theme.bold(paintedMode) : paintedMode}`
-    const leftWidth = 1 + textWidth(modeText)
+    const left = showMode
+      ? ` ${statusHover === 'mode' ? theme.bold(paintedMode) : paintedMode}`
+      : ' '
+    const leftWidth = showMode ? 1 + textWidth(modeText) : 1
 
     type StatusItem = {
       key: 'cwd' | 'context' | 'effort' | 'tokens' | 'model'
       text: string
       width: number
     }
-    const optional: StatusItem[] = []
-    const required: StatusItem[] = []
+    const available = new Map<StatusItem['key'], StatusItem>()
 
     if (state.cwd.length > 0) {
-      optional.push({
+      available.set('cwd', {
         key: 'cwd',
         text: theme.accent(state.cwd),
         width: textWidth(state.cwd),
@@ -502,7 +507,7 @@ export function createRenderer(
     if (state.contextPct !== null) {
       const label = state.contextPct < 1 ? '<1' : String(state.contextPct)
       const text = `ctx ${label}%`
-      required.push({
+      available.set('context', {
         key: 'context',
         text: paintContextStatus(state, text),
         width: textWidth(text),
@@ -519,7 +524,7 @@ export function createRenderer(
             highlight: (value) => theme.bold(theme.splash(value)),
           })
         : theme.accent(effortLabel)
-    required.push({
+    available.set('effort', {
       key: 'effort',
       text: statusHover === 'effort' ? theme.bold(paintedEffort) : paintedEffort,
       width: textWidth(effortLabel),
@@ -527,25 +532,37 @@ export function createRenderer(
 
     if (state.sessionTokens > 0) {
       const text = `${formatTokens(state.sessionTokens)} tok`
-      required.push({ key: 'tokens', text: theme.accent(text), width: textWidth(text) })
+      available.set('tokens', { key: 'tokens', text: theme.accent(text), width: textWidth(text) })
     }
 
     if (state.status.model.length > 0) {
       const label = truncate(state.status.model, 24)
       const painted = theme.cyan(label)
-      required.push({
+      available.set('model', {
         key: 'model',
         text: statusHover === 'model' ? theme.bold(painted) : painted,
         width: textWidth(label),
       })
     }
 
+    const configured: StatusItem[] = []
+    const seen = new Set<StatusItem['key']>()
+    for (const key of statusLine.items) {
+      if (seen.has(key)) continue
+      seen.add(key)
+      const item = available.get(key)
+      if (item !== undefined) configured.push(item)
+    }
+
+    const required = configured.filter((item) => item.key !== 'cwd')
+    const optional = configured.filter((item) => item.key === 'cwd')
+
     const included = new Set<StatusItem['key']>()
     let rightWidth = 0
     let requiredFullyIncluded = true
 
     for (const item of required) {
-      const extra = (included.size === 0 ? 0 : 3) + item.width
+      const extra = (included.size === 0 ? 0 : sepWidth) + item.width
       if (leftWidth + rightWidth + extra + 1 > width) {
         requiredFullyIncluded = false
         break
@@ -556,20 +573,19 @@ export function createRenderer(
 
     if (requiredFullyIncluded) {
       for (const item of optional) {
-        const extra = (included.size === 0 ? 0 : 3) + item.width
+        const extra = (included.size === 0 ? 0 : sepWidth) + item.width
         if (leftWidth + rightWidth + extra + 1 > width) continue
         included.add(item.key)
         rightWidth += extra
       }
     }
 
-    // 工作区路径展示时固定排在右对齐区最左侧；
-    // 空间不足时优先保留上下文、思考强度、token 与模型，跳过路径。
-    const ordered = [...optional, ...required].filter((item) => included.has(item.key))
+    // 保留用户配置的顺序；空间不足时仍优先跳过 cwd。
+    const ordered = configured.filter((item) => included.has(item.key))
     const gap = Math.max(1, width - leftWidth - rightWidth)
     let right = ''
     ordered.forEach((item, index) => {
-      if (index > 0) right += ' · '
+      if (index > 0) right += sep
       right += item.text
     })
 
@@ -577,7 +593,7 @@ export function createRenderer(
     let model: { start: number; end: number } | null = null
     let effort: { start: number; end: number } | null = null
     ordered.forEach((item, index) => {
-      if (index > 0) cursor += 3
+      if (index > 0) cursor += sepWidth
       if (item.key === 'model') model = { start: cursor, end: cursor + item.width }
       if (item.key === 'effort') effort = { start: cursor, end: cursor + item.width }
       cursor += item.width
@@ -585,7 +601,7 @@ export function createRenderer(
 
     return {
       line: theme.surface(`${left}${' '.repeat(gap)}${right}`),
-      mode: { start: 1, end: 1 + textWidth(modeText) },
+      mode: showMode ? { start: 1, end: 1 + textWidth(modeText) } : { start: 0, end: 0 },
       model,
       effort,
     }

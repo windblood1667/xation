@@ -271,6 +271,20 @@ export interface RendererOptions {
   readonly themeLayout?: LayoutTheme
 }
 
+export type StatusLineItemKey = 'cwd' | 'context' | 'effort' | 'tokens' | 'model'
+
+export interface StatusLineConfig {
+  readonly items: readonly StatusLineItemKey[]
+  readonly separator: string
+  readonly showMode: boolean
+}
+
+export const DEFAULT_STATUS_LINE: StatusLineConfig = {
+  items: ['cwd', 'context', 'effort', 'tokens', 'model'],
+  separator: ' · ',
+  showMode: true,
+}
+
 export interface LayoutOptions {
   readonly spacing: 0 | 1
   readonly banner: boolean
@@ -282,6 +296,7 @@ export interface LayoutOptions {
   readonly scrollbar: ScrollbarMode
   readonly language: TuiLanguage
   readonly mouse: boolean
+  readonly statusLine: StatusLineConfig
 }
 
 export type ScrollbarMode = 'always' | 'hidden' | 'overflow' | 'scrolling'
@@ -297,6 +312,7 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   scrollbar: 'overflow',
   language: 'zh-CN',
   mouse: true,
+  statusLine: DEFAULT_STATUS_LINE,
 }
 
 export function colorEnabled(): boolean {

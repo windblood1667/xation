@@ -153,6 +153,11 @@ export function createTurnRunner(
                 ? ctx.copy().ask.record(question, output)
                 : output,
           })
+          if (name === 'config_configure' || name === 'config_rollback') {
+            ctx.reloadTuiConfig()
+          } else if (name === 'plugin_manage') {
+            void ctx.refreshPlugins()
+          }
           ctx.set({ type: 'assistant.end', id: answerId })
           ctx.set({ type: 'thinking.end', id: thinkingId })
           step += 1

@@ -4,7 +4,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { xationHome } from '../../sdk/src/index.ts'
-import { parseLayoutTheme, type LayoutTheme, type ThemeColors, type TuiLanguage } from '../../tui/src/index.ts'
+import {
+  DEFAULT_STATUS_LINE,
+  parseLayoutTheme,
+  type LayoutTheme,
+  type StatusLineConfig,
+  type StatusLineItemKey,
+  type ThemeColors,
+  type TuiLanguage,
+} from '../../tui/src/index.ts'
 import { terminalCopy } from './copy.ts'
 import type { TerminalCopy } from './copy.ts'
 import { canonicalBindingKey } from './keybindings.ts'
@@ -33,6 +41,7 @@ export interface TuiConfig {
   readonly scrollOnSend: TuiNotify
   readonly themeFile: string
   readonly bindings: Readonly<Record<string, string>>
+  readonly statusLine: StatusLineConfig
 }
 
 export interface LoadedTuiConfig {
@@ -70,6 +79,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   scrollOnSend: 'on',
   themeFile: '',
   bindings: {},
+  statusLine: DEFAULT_STATUS_LINE,
 }
 
 const THEME_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
@@ -279,9 +289,48 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       copy,
     ),
     bindings: pickBindings(source, warnings, copy),
+    statusLine: pickStatusLine(source, warnings, copy),
   }
 
   return { config, warning: warnings.length === 0 ? null : warnings.join(copy.common.clause) }
+}
+
+const STATUS_LINE_KEYS = new Set<StatusLineItemKey>(['cwd', 'context', 'effort', 'tokens', 'model'])
+
+function pickStatusLine(
+  raw: Record<string, unknown>,
+  warnings: string[],
+  copy: TerminalCopy,
+): StatusLineConfig {
+  const value = raw['statusLine']
+  if (value === undefined) return DEFAULT_STATUS_LINE
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    warnings.push(copy.config.invalidChoice('statusLine', 'object', 'default'))
+    return DEFAULT_STATUS_LINE
+  }
+  const record = value as Record<string, unknown>
+  let items: StatusLineItemKey[] = [...DEFAULT_STATUS_LINE.items]
+  if (record['items'] !== undefined) {
+    if (
+      Array.isArray(record['items']) &&
+      record['items'].every((entry): entry is StatusLineItemKey =>
+        typeof entry === 'string' && STATUS_LINE_KEYS.has(entry as StatusLineItemKey),
+      )
+    ) {
+      items = record['items']
+    } else {
+      warnings.push(copy.config.invalidChoice('statusLine.items', 'cwd|context|effort|tokens|model', 'default'))
+    }
+  }
+  const separator =
+    typeof record['separator'] === 'string' &&
+    record['separator'].length <= 8 &&
+    !/[\u0000-\u001f\u007f]/.test(record['separator'])
+      ? record['separator']
+      : DEFAULT_STATUS_LINE.separator
+  const showMode =
+    typeof record['showMode'] === 'boolean' ? record['showMode'] : DEFAULT_STATUS_LINE.showMode
+  return { items, separator, showMode }
 }
 
 export function loadTuiConfig(source: string | URL = tuiConfigPath()): LoadedTuiConfig {
