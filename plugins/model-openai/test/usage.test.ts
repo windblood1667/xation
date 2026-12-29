@@ -57,6 +57,39 @@ test('usage: 最终数据块里的 prompt/completion 被回报', async () => {
   assert.equal(JSON.parse(body).stream_options.include_usage, true)
 })
 
+test('usage: 透出 prompt_tokens_details.cached_tokens 且不改变总输入口径', async () => {
+  const model = createModel({
+    baseUrl: 'http://example.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    contextWindow: 64_000,
+    fetchImpl: async () =>
+      new Response(
+        streamOf(
+          `data: ${JSON.stringify({
+            choices: [],
+            usage: {
+              prompt_tokens: 100,
+              completion_tokens: 10,
+              prompt_tokens_details: { cached_tokens: 60 },
+            },
+          })}\n\ndata: [DONE]\n\n`,
+        ),
+        { status: 200 },
+      ),
+  })
+
+  const chunks = await collect(model)
+  const usage = chunks.find((c) => c.type === 'usage')
+  assert.deepEqual(usage, {
+    type: 'usage',
+    inputTokens: 100,
+    outputTokens: 10,
+    contextWindow: 64_000,
+    cacheReadTokens: 60,
+  })
+})
+
 test('usage: 没有回报时也产出零值块，不让上层猜', async () => {
   const model = createModel({
     baseUrl: 'http://example.test/v1',

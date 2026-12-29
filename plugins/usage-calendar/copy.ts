@@ -13,6 +13,8 @@ const EN = {
   weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   summary: (input: number, output: number, tools: number) =>
     `This month · Input ${input} tok · Output ${output} tok · Tools ${tools}`,
+  cacheSummary: (read: number, write: number, hitPct: number) =>
+    `Cache ${hitPct}% hit (read ${read} · write ${write} tok)`,
   detailTitle: (date: string) => `Usage details ${date}`,
   noRecords: '(No records for this day)',
   detailHint: 'Esc or click here to return to the calendar',
@@ -41,6 +43,8 @@ const ZH_CN: typeof EN = {
   weekdays: ['一', '二', '三', '四', '五', '六', '日'],
   summary: (input, output, tools) =>
     `本月 · 输入 ${input} tok · 输出 ${output} tok · 工具 ${tools} 次`,
+  cacheSummary: (read, write, hitPct) =>
+    `缓存命中 ${hitPct}%（读 ${read} · 写 ${write} tok）`,
   detailTitle: (date) => `用量明细 ${date}`,
   noRecords: '（这一天没有记录）',
   detailHint: 'Esc 或点击这里返回日历',

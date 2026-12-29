@@ -44,7 +44,7 @@ interface ResponseStreamState {
   sawText: boolean
   sawThinking: boolean
   nextOrder: number
-  usage: { readonly inputTokens: number; readonly outputTokens: number } | null
+  usage: { readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens?: number } | null
 }
 
 function responsesInput(messages: ModelRequest['messages']): Record<string, unknown>[] {
@@ -163,13 +163,20 @@ function updateCall(
 function usageOf(record: Record<string, unknown>): {
   inputTokens: number
   outputTokens: number
+  cacheReadTokens?: number
 } | null {
   const usage = record['usage']
   if (!isRecord(usage)) return null
   const inputTokens = usage['input_tokens']
   const outputTokens = usage['output_tokens']
   if (typeof inputTokens !== 'number' || typeof outputTokens !== 'number') return null
-  return { inputTokens, outputTokens }
+  const details = usage['input_tokens_details']
+  const cached = isRecord(details) ? details['cached_tokens'] : undefined
+  return {
+    inputTokens,
+    outputTokens,
+    ...(typeof cached === 'number' && cached > 0 ? { cacheReadTokens: cached } : {}),
+  }
 }
 
 function errorDetail(value: unknown): string {
@@ -567,6 +574,9 @@ export async function* streamResponses(
           inputTokens: state.usage?.inputTokens ?? 0,
           outputTokens: state.usage?.outputTokens ?? 0,
           contextWindow: options.contextWindow ?? 128_000,
+          ...(state.usage?.cacheReadTokens === undefined
+            ? {}
+            : { cacheReadTokens: state.usage.cacheReadTokens }),
         }
         yield {
           type: 'done',

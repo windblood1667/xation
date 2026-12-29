@@ -346,6 +346,8 @@ export function createModel(options: AnthropicOptions): ChatModel {
       let finished = false
       let stopReason = ''
       let inputTokens = 0
+      let cacheReadTokens = 0
+      let cacheWriteTokens = 0
       let outputTokens = 0
 
       const consume = (events: readonly string[]): void => {
@@ -366,10 +368,12 @@ export function createModel(options: AnthropicOptions): ChatModel {
                 const input = usage['input_tokens']
                 const cacheRead = usage['cache_read_input_tokens']
                 const cacheCreate = usage['cache_creation_input_tokens']
+                cacheReadTokens = typeof cacheRead === 'number' ? cacheRead : 0
+                cacheWriteTokens = typeof cacheCreate === 'number' ? cacheCreate : 0
                 inputTokens =
                   (typeof input === 'number' ? input : 0) +
-                  (typeof cacheRead === 'number' ? cacheRead : 0) +
-                  (typeof cacheCreate === 'number' ? cacheCreate : 0)
+                  cacheReadTokens +
+                  cacheWriteTokens
               }
               break
             }
@@ -499,6 +503,8 @@ export function createModel(options: AnthropicOptions): ChatModel {
         inputTokens,
         outputTokens,
         contextWindow: options.contextWindow ?? 200_000,
+        ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
       }
 
       yield {

@@ -173,3 +173,46 @@ test('usage-calendar: 英文模式不输出中文', () => {
   )
   assert.doesNotMatch(JSON.stringify(details), /\p{Script=Han}/u)
 })
+
+test('usage-calendar: 聚合读写缓存并在中英文日历汇总和明细中展示命中率', () => {
+  const home = mkdtempSync(join(tmpdir(), 'xation-usage-cache-'))
+  try {
+    const at = new Date(2026, 11, 11, 10, 0).getTime()
+    recordUsage(home, {
+      at,
+      sessionId: 's1',
+      model: 'claude',
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 60,
+      cacheWriteTokens: 15,
+    })
+    recordUsage(home, {
+      at,
+      sessionId: 's1',
+      model: 'claude',
+      inputTokens: 100,
+      outputTokens: 10,
+      cacheReadTokens: 40,
+      cacheWriteTokens: 5,
+    })
+
+    const month = loadMonth(home, 2026, 12)
+    const zhPanel = buildCalendar(month, 2026, 12, 'zh-CN')
+    assert.match(zhPanel.summary, /缓存命中 50%（读 100 · 写 20 tok）/)
+
+    const enPanel = buildCalendar(month, 2026, 12, 'en')
+    assert.match(enPanel.summary, /Cache 50% hit \(read 100 · write 20 tok\)/)
+    assert.doesNotMatch(JSON.stringify(enPanel), /\p{Script=Han}/u)
+
+    const zhDetails = buildDetails(month, '2026-12-11', 'zh-CN')
+    assert.ok(zhDetails.lines.some((line) => line.includes('缓存命中 50%')))
+
+    const enDetails = buildDetails(month, '2026-12-11', 'en')
+    assert.ok(enDetails.lines.some((line) => line.includes('Cache 50% hit')))
+    assert.doesNotMatch(JSON.stringify(enDetails), /\p{Script=Han}/u)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+

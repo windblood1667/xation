@@ -54,6 +54,8 @@ export type ModelChunk =
       readonly inputTokens: number
       readonly outputTokens: number
       readonly contextWindow: number
+      readonly cacheReadTokens?: number
+      readonly cacheWriteTokens?: number
     }
   | { readonly type: 'done'; readonly reason: 'stop' | 'length' | 'aborted' | 'tool_calls' }
 

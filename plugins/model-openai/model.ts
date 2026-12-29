@@ -61,7 +61,7 @@ interface InterpretedEvent {
   readonly truncated: boolean
   readonly finishReason: string | undefined
   readonly toolDeltas: readonly ToolDelta[]
-  readonly usage: { readonly inputTokens: number; readonly outputTokens: number } | null
+  readonly usage: { readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens?: number } | null
 }
 
 function missingFields(options: ModelOptions, model: string): string[] {
@@ -96,6 +96,7 @@ function toolDeltasOf(choice: Record<string, unknown>): ToolDelta[] {
 function usageFrom(parsed: Record<string, unknown>): {
   inputTokens: number
   outputTokens: number
+  cacheReadTokens?: number
 } | null {
   const usage = parsed['usage']
   if (!isRecord(usage)) return null
@@ -104,7 +105,13 @@ function usageFrom(parsed: Record<string, unknown>): {
   const outputTokens = usage['completion_tokens']
   if (typeof inputTokens !== 'number' || typeof outputTokens !== 'number') return null
 
-  return { inputTokens, outputTokens }
+  const details = usage['prompt_tokens_details']
+  const cached = isRecord(details) ? details['cached_tokens'] : undefined
+  return {
+    inputTokens,
+    outputTokens,
+    ...(typeof cached === 'number' && cached > 0 ? { cacheReadTokens: cached } : {}),
+  }
 }
 
 function interpretEvent(event: string): InterpretedEvent {
@@ -387,7 +394,7 @@ export function createModel(options: ModelOptions): ChatModel {
           let buffer = ''
           let finished = false
           let truncated = false
-          let usageRef: { inputTokens: number; outputTokens: number } | null = null
+          let usageRef: { inputTokens: number; outputTokens: number; cacheReadTokens?: number } | null = null
 
           const consume = (events: readonly string[]): void => {
             for (const event of events) {
@@ -506,12 +513,15 @@ export function createModel(options: ModelOptions): ChatModel {
             await reader.cancel().catch(() => undefined)
           }
 
-          const reported = usageRef as { inputTokens: number; outputTokens: number } | null
+          const reported = usageRef as { inputTokens: number; outputTokens: number; cacheReadTokens?: number } | null
           yield {
             type: 'usage',
             inputTokens: reported?.inputTokens ?? 0,
             outputTokens: reported?.outputTokens ?? 0,
             contextWindow: options.contextWindow ?? 128_000,
+            ...(reported?.cacheReadTokens === undefined
+              ? {}
+              : { cacheReadTokens: reported.cacheReadTokens }),
           }
 
           yield {
