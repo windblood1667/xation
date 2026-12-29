@@ -9,12 +9,13 @@
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 <link rel="preload" href="Maple-LICENSE.txt" as="fetch" crossorigin>
 <link rel="stylesheet" href="maple.css">
-<link rel="stylesheet" href="style.css?v=20261229-5">
+<link rel="stylesheet" href="style.css?v=20261229-6">
 <script src="theme.js"></script>
-<script src="i18n.js?v=20261229-5"></script>
+<script src="i18n.js?v=20261229-6"></script>
 <script src="motion.js" defer></script>
-<script src="intro.js?v=20261229-5" defer></script>
-<script src="site.js?v=20261229-5" defer></script>
+<script src="intro.js?v=20261229-6" defer></script>
+<script src="site.js?v=20261229-6" defer></script>
+<script src="eip-puzzle.js?v=20261229-6" defer></script>
 </head>
 <body id="top">
 <dialog id="intro" aria-label="Xation intro animation"><canvas aria-hidden="true"></canvas><button type="button">Skip intro</button></dialog>
@@ -69,19 +70,8 @@
         <h2>Everything is a plugin<span>.</span></h2>
         <p id="eip-desc">A tiny native Go core only loads, sorts, supervises, and registers. Models, tools, sessions, UI, and even the conversation loop are independent plugins you can cleanly swap for a newer one. Inspired by <a class="inline-link" href="https://github.com/deepseek-ai/deepseek-harness" target="_blank" rel="noopener noreferrer">DeepSeek Harness (dsh)</a>.</p>
       </div>
-      <div class="feature-visual" aria-hidden="true">
-        <div class="eip-stage">
-          <div class="eip-grid">
-            <div class="eip-tile tile-slot">
-              <div class="swap-piece piece-old"><span class="tile-glyph glyph-rings"></span><small>v1</small></div>
-              <div class="swap-piece piece-new"><span class="tile-glyph glyph-diamond"></span><small>v2</small></div>
-            </div>
-            <div class="eip-tile tile-core"><span class="tile-glyph glyph-bars"></span><small>loop</small></div>
-            <div class="eip-tile tile-core"><span class="tile-glyph glyph-dots"></span><small>tool</small></div>
-            <div class="eip-tile tile-core"><span class="tile-glyph glyph-grid"></span><small>session</small></div>
-          </div>
-          <div class="eip-rail"></div>
-        </div>
+      <div class="feature-visual feature-visual-canvas" aria-hidden="true">
+        <canvas id="eip-canvas"></canvas>
       </div>
     </div>
   </section>
