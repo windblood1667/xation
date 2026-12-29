@@ -1,0 +1,132 @@
+name: Nightly Windows Portable
+
+on:
+  schedule:
+    # 每天 UTC 20:00（北京时间 04:00）自动构建一次
+    - cron: '0 20 * * *'
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-win-portable
+  cancel-in-progress: true
+
+env:
+  XATION_NODE_VERSION: '26.14.0'
+
+jobs:
+  build-win-portable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: kernel/go.mod
+
+      - name: Install build dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build Windows portable bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="dist/xation-win"
+          rm -rf "$OUT" dist/xation-win-portable.zip
+          mkdir -p "$OUT/.xation/runtime" "$OUT/.xation/plugins"
+
+          GOOS=windows GOARCH=amd64 go -C kernel build -o "$PWD/$OUT/xation.exe" ./cmd/xation
+
+          curl -fsSL "https://nodejs.org/dist/v${XATION_NODE_VERSION}/win-x64/node.exe" -o "$OUT/.xation/runtime/node.exe"
+
+          node tools/bundle-dist.mjs "$OUT/.xation" "$PWD"
+          printf '0.0.1-nightly+%s\n' "${GITHUB_SHA::7}" > "$OUT/.xation/version"
+
+          cat > "$OUT/start.bat" <<'EOF'
+          @echo off
+          setlocal
+          chcp 65001 >nul
+          cd /d "%~dp0"
+          set "XATION_HOME=%~dp0.xation"
+          if not exist "%XATION_HOME%" mkdir "%XATION_HOME%"
+          "%~dp0xation.exe"
+          if errorlevel 1 (
+            echo.
+            echo Xation exited with an error. Check .xation\logs\kernel.log for details.
+            pause
+          )
+          EOF
+          python3 -c "
+          import pathlib, zipfile
+          root = pathlib.Path('dist/xation-win')
+          bat = root / 'start.bat'
+          bat.write_bytes(bat.read_text('utf-8').replace('\r\n', '\n').replace('\n', '\r\n').encode('utf-8'))
+          "
+
+          cat > "$OUT/start.ps1" <<'EOF'
+          $ErrorActionPreference = 'Stop'
+          $Root = $PSScriptRoot
+          Set-Location -LiteralPath $Root
+          $env:XATION_HOME = Join-Path $Root '.xation'
+          if (-not (Test-Path -LiteralPath $env:XATION_HOME)) {
+            New-Item -ItemType Directory -Path $env:XATION_HOME | Out-Null
+          }
+          & (Join-Path $Root 'xation.exe')
+          EOF
+
+          python3 -c "
+          import pathlib, zipfile
+          root = pathlib.Path('dist/xation-win')
+          out = pathlib.Path('dist/xation-win-portable.zip')
+          with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              for p in sorted(root.rglob('*')):
+                  if p.is_file():
+                      zf.write(p, f'xation-win/{p.relative_to(root)}')
+          print(f'Created {out} ({out.stat().st_size / (1024*1024):.1f} MB)')
+          "
+
+      - name: Update rolling nightly prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="nightly"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -fa "$TAG" -m "Nightly build ${SHORT_SHA}"
+          git push origin "refs/tags/${TAG}" --force
+
+          NOTES="滚动更新的 Windows x64 便携整合包（构建时间：${BUILD_DATE}，提交：\`${SHORT_SHA}\`）。
+
+          使用方法：
+          1. 下载并解压 \`xation-win-portable.zip\`
+          2. 双击 \`start.bat\`（或运行 \`start.ps1\`）
+          3. 自动使用当前目录下的 \`.\\.xation\` 作为数据目录（不会写入 \`~/.xation\`）"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Nightly (Windows Portable)" --notes "$NOTES" --prerelease --latest=false
+            gh release upload "$TAG" dist/xation-win-portable.zip --clobber
+          else
+            gh release create "$TAG" dist/xation-win-portable.zip \
+              --title "Nightly (Windows Portable)" \
+              --notes "$NOTES" \
+              --prerelease \
+              --latest=false \
+              --verify-tag
+          fi
