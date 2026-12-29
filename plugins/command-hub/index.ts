@@ -6,7 +6,7 @@ let hub: ReturnType<typeof createCommandHub> | undefined
 
 function current(): ReturnType<typeof createCommandHub> {
   if (hub === undefined) {
-    throw new Error('命令中心插件还没装配完成。下一步：确认宿主已启动')
+    throw new Error('命令中心插件还没装配完成')
   }
   return hub
 }

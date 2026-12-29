@@ -3,10 +3,10 @@ export type UsageLanguage = 'en' | 'zh-CN'
 const EN = {
   invalidLanguage: 'Unknown language; using English',
   fileNotObject: (file: string) =>
-    `Usage file is not an object: ${file}. Next step: back it up, then delete or fix it`,
+    `Usage file is not an object: ${file}`,
   readFailed: (error: string, file: string) =>
-    `Failed to read usage: ${error}. Next step: check that ${file} is valid JSON`,
-  missingDate: 'No date was provided. Next step: choose a day from the calendar first',
+    `Failed to read usage: ${error}`,
+  missingDate: 'No date was provided',
   recordWarning: (error: string) => `Record warning: ${error}`,
   calendarTitle: (month: string) => `Usage calendar ${month}`,
   calendarHint: '←→↑↓ Day · Enter Details · [ ] Month · Esc Close',
@@ -34,9 +34,9 @@ const EN = {
 
 const ZH_CN: typeof EN = {
   invalidLanguage: '未知语言，已使用英文',
-  fileNotObject: (file) => `用量文件不是对象：${file}。下一步：备份后删除或修正该文件`,
-  readFailed: (error, file) => `读取用量失败：${error}。下一步：检查 ${file} 是否是合法 JSON`,
-  missingDate: '没有指定日期。下一步：先从日历里选一天',
+  fileNotObject: (file) => `用量文件不是对象：${file}`,
+  readFailed: (error, file) => `读取用量失败：${error}`,
+  missingDate: '没有指定日期',
   recordWarning: (error) => `记录警告：${error}`,
   calendarTitle: (month) => `用量日历 ${month}`,
   calendarHint: '←→↑↓ 选日 · Enter 明细 · [ ] 换月 · Esc 关闭',

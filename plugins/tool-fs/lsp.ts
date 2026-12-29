@@ -142,7 +142,7 @@ class Server {
     for (const [uri, edits] of Object.entries(result.changes)) {
       const target = path.resolve(fileURLToPath(uri))
       if (target !== root && !target.startsWith(root + path.sep)) {
-        throw new Error(`改名编辑越界：${target}。下一步：只应用工作目录内的编辑`)
+        throw new Error(`改名编辑越界：${target}`)
       }
 
       let text = fs.readFileSync(target, 'utf8')
@@ -198,7 +198,7 @@ class Server {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`LSP 请求超时：${this.name}/${method}。下一步：检查语言服务器`))
+        reject(new Error(`LSP 请求超时：${this.name}/${method}`))
       }, TIMEOUT_MS)
       this.pending.set(id, { resolve, reject, timer })
       this.send({ jsonrpc: '2.0', id, method, params })
@@ -304,7 +304,7 @@ function loadServers(): Record<string, ServerConfig> {
 async function anyServer(servers: Server[], file: string): Promise<Server> {
   const server = servers.find((entry) => entry.supports(file))
   if (server === undefined) {
-    throw new Error(`没有匹配 ${path.extname(file)} 的语言服务器。下一步：在 lsp.json 里配置 extensions`)
+    throw new Error(`没有匹配 ${path.extname(file)} 的语言服务器`)
   }
   return server
 }

@@ -56,15 +56,12 @@ for (const target of TARGETS) {
       }
     }
 
-    for (const match of source.matchAll(/throw\s+new\s+Error\(/g)) {
+    for (const match of source.matchAll(/throw\s+new\s+Error\(\s*\)/g)) {
       const start = match.index ?? 0
-      const window = source.slice(start, start + 240)
-      if (window.includes('下一步')) continue
-
       const line = source.slice(0, start).split('\n').length
       failures += 1
-      console.error(`✗ 裸错误信息缺下一步 ${path.relative(root, file)}:${line}`)
-      console.error('  修复建议：写成「谁失败、失败什么、下一步怎么办」，或用具名错误类型')
+      console.error(`✗ 裸错误缺少说明 ${path.relative(root, file)}:${line}`)
+      console.error('  修复建议：写清谁失败、失败了什么，或用具名错误类型')
     }
   }
 }

@@ -134,7 +134,7 @@ function interpretEvent(event: string): InterpretedEvent {
     parsed = JSON.parse(event)
   } catch {
     throw new ModelRequestError(
-      '流式数据无法解析。下一步：确认端点兼容 OpenAI 流式格式，或反馈给提供方。',
+      '流式数据无法解析',
     )
   }
 
@@ -143,7 +143,7 @@ function interpretEvent(event: string): InterpretedEvent {
   if ('error' in parsed) {
     const detail = isRecord(parsed['error']) ? parsed['error']['message'] : parsed['error']
     throw new ModelRequestError(
-      `服务端在流中报错：${typeof detail === 'string' ? detail : '未说明原因'}。下一步：检查配额或上下文长度后重试。`,
+      `服务端在流中报错：${typeof detail === 'string' ? detail : '未说明原因'}`,
     )
   }
 
@@ -363,7 +363,7 @@ export function createModel(options: ModelOptions): ChatModel {
                 retryDelay = retryDelayMs(response, attempt, baseRetryMs)
               } else {
                 throw new ModelRequestError(
-                  `请求失败（${response.status}）：${retryDetail}。下一步：检查密钥、地址与模型名后重试。`,
+                  `请求失败（${response.status}）：${retryDetail}`,
                 )
               }
             }
@@ -376,14 +376,14 @@ export function createModel(options: ModelOptions): ChatModel {
             retryDelay = retryDelayMs(response, attempt, baseRetryMs)
           } else {
             throw new ModelRequestError(
-              `请求失败（${response.status}）：${detail}。下一步：检查密钥、地址与模型名后重试。`,
+              `请求失败（${response.status}）：${detail}`,
             )
           }
         }
 
         if (retryDelay === null) {
           if (response.body === null) {
-            throw new ModelRequestError('响应没有内容。下一步：确认服务端支持流式输出后重试。')
+            throw new ModelRequestError('响应没有内容')
           }
 
           const reader = response.body.getReader()
@@ -459,7 +459,7 @@ export function createModel(options: ModelOptions): ChatModel {
                 yield { type: 'text', text }
               }
               throw new ModelRequestError(
-                '流在半个事件处断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
+                '流在半个事件处断开，回答可能不完整',
               )
             }
             if (!finished && !truncated) {
@@ -468,7 +468,7 @@ export function createModel(options: ModelOptions): ChatModel {
                 yield { type: 'text', text }
               }
               throw new ModelRequestError(
-                '流在结束标记前断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
+                '流在结束标记前断开，回答可能不完整',
               )
             }
           }
@@ -496,7 +496,7 @@ export function createModel(options: ModelOptions): ChatModel {
                 args = JSON.parse(entry.args)
               } catch {
                 throw new ModelRequestError(
-                  `工具参数不是合法 JSON：${entry.args.slice(0, 120)}。下一步：检查模型输出或换一个模型`,
+                  `工具参数不是合法 JSON：${entry.args.slice(0, 120)}`,
                 )
               }
             }
@@ -549,14 +549,14 @@ export function createModel(options: ModelOptions): ChatModel {
         } else {
           if (controller.signal.aborted) {
             throw new ModelRequestError(
-              `请求超时（${timeoutMs} 毫秒）。下一步：网络恢复后重试，或调大超时。`,
+              `请求超时（${timeoutMs} 毫秒）`,
               { cause: error },
             )
           }
 
           if (error instanceof ModelError) throw error
 
-          throw new ModelRequestError(`请求失败：${describeError(error)}。下一步：检查网络与地址后重试。`, {
+          throw new ModelRequestError(`请求失败：${describeError(error)}`, {
             cause: error,
           })
         }
@@ -574,7 +574,7 @@ export function createModel(options: ModelOptions): ChatModel {
             yield { type: 'done', reason: 'aborted' }
             return
           }
-          throw new ModelRequestError('重试等待被意外中断。下一步：重试请求')
+          throw new ModelRequestError('重试等待被意外中断')
         }
         attempt += 1
         continue

@@ -13,32 +13,32 @@ const MAX_STEPS = 12
 export function parseTaskSteps(raw: unknown): TaskStep[] {
   if (!Array.isArray(raw)) {
     throw new Error(
-      'tool-tasks 参数错误：steps 必须是数组。下一步：传入包含 title 和 status 的步骤列表',
+      'tool-tasks 参数错误：steps 必须是数组',
     )
   }
   if (raw.length === 0 || raw.length > MAX_STEPS) {
     throw new Error(
-      `tool-tasks 参数错误：steps 数量须在 1 到 ${MAX_STEPS} 之间。下一步：精简或合并步骤后重试`,
+      `tool-tasks 参数错误：steps 数量须在 1 到 ${MAX_STEPS} 之间`,
     )
   }
 
   return raw.map((entry, index) => {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new Error(
-        `tool-tasks 参数错误：第 ${index + 1} 项必须是对象。下一步：每项提供 title 和 status`,
+        `tool-tasks 参数错误：第 ${index + 1} 项必须是对象`,
       )
     }
     const record = entry as Record<string, unknown>
     const title = typeof record['title'] === 'string' ? record['title'].trim() : ''
     if (title.length === 0) {
       throw new Error(
-        `tool-tasks 参数错误：第 ${index + 1} 项缺少 title。下一步：填写简短的步骤标题`,
+        `tool-tasks 参数错误：第 ${index + 1} 项缺少 title`,
       )
     }
     const status = record['status']
     if (typeof status !== 'string' || !VALID_STATUSES.includes(status as TaskStatus)) {
       throw new Error(
-        `tool-tasks 参数错误：第 ${index + 1} 项 status 必须是 ${VALID_STATUSES.join(' / ')} 之一。下一步：修正状态后重试`,
+        `tool-tasks 参数错误：第 ${index + 1} 项 status 必须是 ${VALID_STATUSES.join(' / ')} 之一`,
       )
     }
     return { title, status: status as TaskStatus }
@@ -108,7 +108,7 @@ export function createTaskTools(): Tools {
     list: () => [descriptor()],
     call(call: ToolCall): string {
       if (call.name !== 'update_tasks') {
-        throw new Error(`tool-tasks 未知工具：${call.name}。下一步：仅调用 update_tasks`)
+        throw new Error(`tool-tasks 未知工具：${call.name}`)
       }
       const steps = parseTaskSteps(call.args['steps'])
       return formatTaskSummary(steps)

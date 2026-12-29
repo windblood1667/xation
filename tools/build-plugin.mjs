@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 
 const [name, homeArg] = process.argv.slice(2)
 if (!name) {
-  console.error('用法：node tools/build-plugin.mjs <插件名> [数据根]。下一步：插件名用目录名，例如 session-tree')
+  console.error('用法：node tools/build-plugin.mjs <插件名> [数据根]')
   process.exit(2)
 }
 
@@ -15,7 +15,7 @@ const home = path.resolve(homeArg ?? process.env['XATION_HOME'] ?? path.join(os.
 const source = path.join(root, 'plugins', name)
 if (!fs.existsSync(path.join(source, 'manifest.json'))) {
   console.error(
-    `找不到插件 ${name}。下一步：确认 plugins/ 下有同名目录和 manifest.json`,
+    `找不到插件 ${name}`,
   )
   process.exit(2)
 }

@@ -48,7 +48,7 @@ export function createJobs(workspace: string, onChange?: () => void) {
   return {
     start(command: string): JobSummary {
       if (command.trim().length === 0) {
-        throw new Error('后台任务需要命令。下一步：写成 /job start <命令>')
+        throw new Error('后台任务需要命令')
       }
 
       const id = `j-${next}`
@@ -92,7 +92,7 @@ export function createJobs(workspace: string, onChange?: () => void) {
     wait(id: string): Promise<JobSummary> {
       const completion = completions.get(id)
       if (completion === undefined) {
-        throw new Error(`没有这个后台任务：${id}。下一步：用 /job list 查看`)
+        throw new Error(`没有这个后台任务：${id}`)
       }
       return completion
     },
@@ -100,7 +100,7 @@ export function createJobs(workspace: string, onChange?: () => void) {
     logs(id: string): { stdout: string; stderr: string } {
       const job = jobs.get(id)
       if (job === undefined) {
-        throw new Error(`没有这个后台任务：${id}。下一步：用 /job list 查看`)
+        throw new Error(`没有这个后台任务：${id}`)
       }
       return { stdout: job.stdout.join('\n'), stderr: job.stderr.join('\n') }
     },
@@ -108,7 +108,7 @@ export function createJobs(workspace: string, onChange?: () => void) {
     stop(id: string): boolean {
       const job = jobs.get(id)
       if (job === undefined) {
-        throw new Error(`没有这个后台任务：${id}。下一步：用 /job list 查看`)
+        throw new Error(`没有这个后台任务：${id}`)
       }
       if (job.status !== 'running') return false
       job.child.kill()

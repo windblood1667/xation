@@ -20,12 +20,12 @@ const EN = {
     dangerConfirm: (remaining: number, action: string) =>
       `Press Enter ${remaining} more times to confirm ${action} · Esc Cancel`,
     crashNotice: (error: string, log: string) =>
-      `Terminal stopped after an error: ${error}. Next step: check the plugin log at ${log}`,
+      `Terminal stopped after an error: ${error} (log: ${log})`,
   },
   clipboard: {
     exitCode: (command: string, status: string) => `${command} exited with code ${status}`,
     failed: (failures: string) =>
-      `Copy failed: ${failures}. Next step: check that a system clipboard tool is available`,
+      `Copy failed: ${failures}`,
   },
   storage: {
     jsonl: 'linear',
@@ -165,7 +165,7 @@ const EN = {
     exportClipboardCopied: (count: number, chars: number) =>
       `Copied ${count} exported records to clipboard (${chars} chars)`,
     exportExists: (target: string) =>
-      `Export target already exists: ${target}. Next step: choose another path or add --force`,
+      `Export target already exists: ${target}`,
     exported: (count: number, target: string) =>
       `Exported ${count} records to ${target}`,
     gitDiffFailed: (error: string) =>
@@ -428,7 +428,7 @@ const EN = {
     connected: 'Connection succeeded; model configuration saved',
     connectionFailed: (error: string) => `Connection failed: ${error}`,
     connectionRollbackFailed: (error: string, rollback: string) =>
-      `${error}; restoring the previous connection also failed: ${rollback}. Next step: run /connect and save the active connection again`,
+      `${error}; restoring the previous connection also failed: ${rollback}`,
     actionTitle: (target: string) => `What to do with ${target}?`,
     actionEdit: 'Edit',
     actionUse: 'Use',
@@ -527,16 +527,16 @@ const EN = {
     modelSet: (name: string) => `Model set to ${name}`,
     modelSwitchFailed: (error: string) => `Failed to switch model: ${error}`,
     modelRollbackFailed: (error: string, rollback: string) =>
-      `Failed to switch model: ${error}; restoring the previous connection also failed: ${rollback}. Next step: run /connect and save the active connection again`,
+      `Failed to switch model: ${error}; restoring the previous connection also failed: ${rollback}`,
     modelSessionSet: (name: string) => `Model set for this session only: ${name}`,
     modelSessionCleared: 'Session-only model cleared; restored the saved active model',
     modelSessionNone: 'No session-only model is active',
     modelSessionStatus: (name: string) =>
       `Current model (session only): ${name}; use /model --session off to restore`,
     modelSessionAmbiguous: (list: string) =>
-      `Multiple models match this session-only switch: ${list}. Next step: use the full provider/model name`,
+      `Multiple models match this session-only switch: ${list}`,
     modelSessionUnsupported: (query: string) =>
-      `Cannot switch this session to ${query}: a saved provider connection is required. Next step: use /model --session <provider/model>`,
+      `Cannot switch this session to ${query}: a saved provider connection is required`,
     effortOff: 'Thinking effort off',
     effortSet: (level: string) => `Thinking effort set to ${level}`,
     currentMode: (mode: string) => `Current mode: ${mode}. Choose a permission mode`,
@@ -616,9 +616,9 @@ const EN = {
   },
   usage: {
     pluginMissing: 'Usage calendar plugin is not installed; install usage-calendar to use /usage',
-    timeout: 'Usage plugin timed out. Next step: check plugin status and retry /usage',
-    badDetails: 'The details plugin returned an invalid shape. Next step: rebuild or reinstall usage-calendar',
-    badCalendar: 'The calendar plugin returned an invalid shape. Next step: rebuild or reinstall usage-calendar',
+    timeout: 'Usage plugin timed out',
+    badDetails: 'The details plugin returned an invalid shape',
+    badCalendar: 'The calendar plugin returned an invalid shape',
     readFailed: (kind: string, error: string) =>
       `Failed to read usage ${kind}: ${error}`,
     detailsKind: 'details',
@@ -647,7 +647,7 @@ const EN = {
     themeReadFailed: (error: string) =>
       `Cannot read theme file or it is not valid JSON: ${error}`,
     nextStep: (warning: string) =>
-      `${warning}. Next step: use a valid value or delete tui.json to use defaults`,
+      `${warning}`,
   },
   workspace: {
     loop: 'chat loop',
@@ -735,11 +735,11 @@ const ZH_CN: typeof EN = {
     dangerConfirm: (remaining, action) =>
       `再按 ${remaining} 次 Enter 确认 ${action} · Esc 取消`,
     crashNotice: (error, log) =>
-      `终端因错误停止：${error}。下一步：查看插件日志 ${log}`,
+      `终端因错误停止：${error}（日志：${log}）`,
   },
   clipboard: {
     exitCode: (command, status) => `${command} 退出码 ${status}`,
-    failed: (failures) => `复制失败：${failures}；下一步检查系统剪贴板工具是否可用`,
+    failed: (failures) => `复制失败：${failures}`,
   },
   storage: {
     jsonl: '线性',
@@ -857,7 +857,7 @@ const ZH_CN: typeof EN = {
     exportToFile: '保存到文件',
     exportToClipboard: '复制到剪贴板',
     exportClipboardCopied: (count, chars) => `已复制 ${count} 条导出记录到剪贴板（${chars} 字）`,
-    exportExists: (target) => `导出目标已存在：${target}。下一步：换一个路径，或加 --force`,
+    exportExists: (target) => `导出目标已存在：${target}`,
     exported: (count, target) => `已导出 ${count} 条记录到 ${target}`,
     gitDiffFailed: (error) => `无法运行 git diff：${error}；确认这里是一个 git 工作区`,
     currentModel: (model) =>
@@ -1105,7 +1105,7 @@ const ZH_CN: typeof EN = {
     connected: '连接成功，模型配置已保存',
     connectionFailed: (error) => `连接失败：${error}`,
     connectionRollbackFailed: (error, rollback) =>
-      `${error}；恢复旧连接也失败：${rollback}。下一步：运行 /connect 重新保存当前活动连接`,
+      `${error}；恢复旧连接也失败：${rollback}`,
     actionTitle: (target) => `要对 ${target} 做什么？`,
     actionEdit: '编辑',
     actionUse: '使用',
@@ -1195,15 +1195,15 @@ const ZH_CN: typeof EN = {
     modelSet: (name) => `模型已设为 ${name}`,
     modelSwitchFailed: (error) => `切换模型失败：${error}`,
     modelRollbackFailed: (error, rollback) =>
-      `切换模型失败：${error}；恢复旧连接也失败：${rollback}。下一步：运行 /connect 重新保存当前活动连接`,
+      `切换模型失败：${error}；恢复旧连接也失败：${rollback}`,
     modelSessionSet: (name) => `已仅为本次会话切换模型：${name}`,
     modelSessionCleared: '已清除本次会话的模型切换，恢复到已保存的活动模型',
     modelSessionNone: '当前没有仅本次会话的模型切换',
     modelSessionStatus: (name) => `当前模型（仅本次会话）：${name}；用 /model --session off 恢复`,
     modelSessionAmbiguous: (list) =>
-      `本次会话切换匹配到多个模型：${list}。下一步：使用完整的 提供商/模型 名称`,
+      `本次会话切换匹配到多个模型：${list}`,
     modelSessionUnsupported: (query) =>
-      `无法把本次会话切到 ${query}：需要已保存的提供商连接。下一步：使用 /model --session <提供商/模型>`,
+      `无法把本次会话切到 ${query}：需要已保存的提供商连接`,
     effortOff: 'effort 已关闭',
     effortSet: (level) => `effort 已设为 ${level}`,
     currentMode: (mode) => `当前模式：${mode}。选择权限模式`,
@@ -1271,9 +1271,9 @@ const ZH_CN: typeof EN = {
   },
   usage: {
     pluginMissing: '没有安装用量日历插件；安装 usage-calendar 后可用 /usage',
-    timeout: '用量插件响应超时。下一步：检查插件状态后重试 /usage',
-    badDetails: '明细插件返回的形状不对。下一步：重新构建或安装 usage-calendar',
-    badCalendar: '日历插件返回的形状不对。下一步：重新构建或安装 usage-calendar',
+    timeout: '用量插件响应超时',
+    badDetails: '明细插件返回的形状不对',
+    badCalendar: '日历插件返回的形状不对',
     readFailed: (kind, error) => `读取用量${kind}失败：${error}`,
     detailsKind: '明细',
     calendarKind: '日历',
@@ -1297,7 +1297,7 @@ const ZH_CN: typeof EN = {
     colorValue: (key) => `${key} 需要 #RRGGBB 或 ANSI 代码`,
     backgroundValue: (key) => `${key} 是背景色，需要 #RRGGBB 或 48;… 代码`,
     themeReadFailed: (error) => `主题文件读不到或不是合法 JSON：${error}`,
-    nextStep: (warning) => `${warning}；下一步改回合法取值，或删掉 tui.json 用默认配置`,
+    nextStep: (warning) => `${warning}`,
   },
   workspace: {
     loop: '循环',
@@ -1316,23 +1316,23 @@ const ZH_CN: typeof EN = {
   },
   marketplace: {
     notPluginDirectory: (directory) =>
-      `不是插件目录：${directory}（缺少 manifest.json）；下一步指向含 manifest.json 的目录`,
+      `不是插件目录：${directory}（缺少 manifest.json）`,
     manifestInvalidJson: (error) =>
-      `manifest.json 不是合法 JSON：${error}；下一步修正 manifest.json`,
-    installTrust: '安装插件需要显式信任；下一步在命令末尾加 --trust，并确认来源可信',
-    invalidManifest: '插件清单缺少合法的 name/main；下一步修正 manifest.json',
+      `manifest.json 不是合法 JSON：${error}`,
+    installTrust: '安装插件需要显式信任',
+    invalidManifest: '插件清单缺少合法的 name/main',
     alreadyExists: (name) =>
-      `插件已存在：${name}；下一步先 /market remove ${name} --trust`,
-    localMissing: (source) => `本地插件目录不存在：${source}；下一步检查路径`,
+      `插件已存在：${name}`,
+    localMissing: (source) => `本地插件目录不存在：${source}`,
     invalidGit: (url) =>
-      `不支持的 git 地址：${url}；下一步用 https:// 或 git@ 开头的地址`,
-    gitCloneFailed: (detail) => `git clone 失败：${detail}；下一步检查网络与地址`,
+      `不支持的 git 地址：${url}`,
+    gitCloneFailed: (detail) => `git clone 失败：${detail}`,
     noOutput: '没有输出',
-    removeTrust: '删除插件需要显式信任；下一步加 --trust',
-    invalidName: (name) => `插件名不合法：${name}；下一步用清单里的 name`,
+    removeTrust: '删除插件需要显式信任',
+    invalidName: (name) => `插件名不合法：${name}`,
   },
   plans: {
-    invalidName: (name) => `计划名不合法：${name}；下一步只用字母、数字、下划线、连字符`,
+    invalidName: (name) => `计划名不合法：${name}`,
   },
   panel: {
     noMatches: '（没有匹配项）',
@@ -1353,15 +1353,15 @@ const ZH_CN: typeof EN = {
   },
   connectivity: {
     probe: '只回复 ok 两个字符',
-    timeout: (ms) => `连接超时（${ms} 毫秒）；下一步检查网络、地址或密钥后重试`,
-    failed: '连接失败；下一步检查网络、地址或密钥后重试',
+    timeout: (ms) => `连接超时（${ms} 毫秒）`,
+    failed: '连接失败',
   },
   recap: {
     notConfigured:
-      '回顾模型没有配置地址或模型；下一步在 /settings 里选“回顾模型 → endpoint”并填写',
+      '回顾模型没有配置地址或模型',
     requestFailed: (status, body) =>
-      `回顾请求失败（${status}）：${body}；下一步检查 /settings 里的回顾地址、模型和密钥`,
-    timeout: '回顾请求超时；下一步检查本地模型是否在运行，或调大超时',
+      `回顾请求失败（${status}）：${body}`,
+    timeout: '回顾请求超时',
   },
 }
 

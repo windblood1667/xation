@@ -31,7 +31,7 @@ export function createBus() {
       for (const subscriber of subscribers) {
         if (!subscriber.topics.some((pattern) => matches(pattern, event.topic))) continue
         if (subscriber.queue.length >= 512) {
-          throw new Error('事件订阅者消费过慢。下一步：检查诊断插件')
+          throw new Error('事件订阅者消费过慢')
         }
         subscriber.queue.push(event)
         delivered += 1

@@ -164,7 +164,7 @@ test('本会话允许修改时绑定当前会话与工作区', async () => {
 
 test('未知模式被拒绝并给出可选值', () => {
   const policy = createPolicy('manual', () => EMPTY_RULES)
-  assert.throws(() => policy.setMode('yolo'), /下一步/)
+  assert.throws(() => policy.setMode('yolo'), /./)
 })
 
 test('deny 策略拒绝所有工具调用，包括只读操作', async () => {

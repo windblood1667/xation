@@ -86,7 +86,7 @@ function parseScope(value: unknown, fallback?: MemoryScope): MemoryScope {
     return value as MemoryScope
   }
   throw new Error(
-    `tool-memory 参数错误：scope 必须是 user 或 project。下一步：传入合法的 scope 后重试`,
+    `tool-memory 参数错误：scope 必须是 user 或 project`,
   )
 }
 
@@ -95,7 +95,7 @@ function parseAction(value: unknown): MemoryAction {
     return value as MemoryAction
   }
   throw new Error(
-    `tool-memory 参数错误：action 必须是 ${VALID_ACTIONS.join(' / ')} 之一。下一步：指定要执行的动作后重试`,
+    `tool-memory 参数错误：action 必须是 ${VALID_ACTIONS.join(' / ')} 之一`,
   )
 }
 
@@ -105,7 +105,7 @@ function parseStrength(value: unknown): MemoryStrength | null {
     return value as MemoryStrength
   }
   throw new Error(
-    `tool-memory 参数错误：strength 必须是 ${VALID_STRENGTHS.join(' / ')} 之一。下一步：改正 strength 或省略该字段`,
+    `tool-memory 参数错误：strength 必须是 ${VALID_STRENGTHS.join(' / ')} 之一`,
   )
 }
 
@@ -217,7 +217,7 @@ function handleEdit(args: Record<string, unknown>, options: MemoryOptions): stri
   const reason = typeof args['reason'] === 'string' ? args['reason'].trim() : ''
   if (reason.length === 0) {
     throw new Error(
-      'tool-memory 参数错误：缺少 reason。下一步：说明你要记住什么以及原因后重新申请审批',
+      'tool-memory 参数错误：缺少 reason',
     )
   }
 
@@ -229,7 +229,7 @@ function handleEdit(args: Record<string, unknown>, options: MemoryOptions): stri
     const latest = checkpoints.at(-1)
     if (latest === undefined) {
       throw new Error(
-        `tool-memory 无法回滚：${label} 还没有可恢复的检查点。下一步：先用 memory_read 确认当前状态`,
+        `tool-memory 无法回滚：${label} 还没有可恢复的检查点`,
       )
     }
     const checkpointPath = path.join(checkpointDirFor(file), latest)
@@ -249,7 +249,7 @@ function handleEdit(args: Record<string, unknown>, options: MemoryOptions): stri
     const content = typeof args['content'] === 'string' ? args['content'].trim() : ''
     if (content.length === 0) {
       throw new Error(
-        'tool-memory 参数错误：append 必须提供 content。下一步：填写要新增的记忆条目后重试',
+        'tool-memory 参数错误：append 必须提供 content',
       )
     }
     const source = typeof args['source'] === 'string' ? args['source'].trim() : ''
@@ -269,12 +269,12 @@ function handleEdit(args: Record<string, unknown>, options: MemoryOptions): stri
   const target = typeof args['target'] === 'string' ? args['target'] : ''
   if (target.length === 0) {
     throw new Error(
-      `tool-memory 参数错误：${action} 必须提供 target。下一步：先用 memory_read 查看原文并传入要匹配的片段`,
+      `tool-memory 参数错误：${action} 必须提供 target`,
     )
   }
   if (!current.includes(target)) {
     throw new Error(
-      `tool-memory 找不到目标内容：${label} 中不存在指定片段。下一步：先用 memory_read 核对原文再重试`,
+      `tool-memory 找不到目标内容：${label} 中不存在指定片段`,
     )
   }
 
@@ -284,7 +284,7 @@ function handleEdit(args: Record<string, unknown>, options: MemoryOptions): stri
     const content = typeof args['content'] === 'string' ? args['content'] : ''
     if (content.trim().length === 0) {
       throw new Error(
-        'tool-memory 参数错误：replace 必须提供 content。下一步：填写替换后的内容后重试',
+        'tool-memory 参数错误：replace 必须提供 content',
       )
     }
     const next = current.replace(target, content)
@@ -312,7 +312,7 @@ export function createMemoryTools(options: MemoryOptions = {}): Tools {
       if (call.name === 'memory_read') return handleRead(call.args, options)
       if (call.name === 'memory_edit') return handleEdit(call.args, options)
       throw new Error(
-        `tool-memory 未知工具：${call.name}。下一步：仅调用 memory_read 或 memory_edit`,
+        `tool-memory 未知工具：${call.name}`,
       )
     },
   }

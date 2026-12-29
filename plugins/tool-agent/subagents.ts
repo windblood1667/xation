@@ -874,13 +874,13 @@ export function createAgentTools(service: Subagents): AgentTools {
     list: () => [service.descriptor()],
     call: async (call, options) => {
       if (call.name !== 'agent') {
-        throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
+        throw new Error(`没有这个工具：${call.name}`)
       }
       return service.run(call.args, options?.signal)
     },
     async *stream(call, options) {
       if (call.name !== 'agent') {
-        throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
+        throw new Error(`没有这个工具：${call.name}`)
       }
       yield* service.stream(call.args, options)
     },

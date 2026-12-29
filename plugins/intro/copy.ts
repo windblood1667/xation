@@ -6,8 +6,8 @@ const EN = {
   apiKey: 'API key',
   model: 'Model',
   missing: (label: string, key: string) =>
-    `Missing ${label}. Next step: fill in ${key} again`,
-  notReady: 'Setup is not ready yet. Next step: confirm that the host has started',
+    `Missing ${label}`,
+  notReady: 'Setup is not ready yet',
 }
 
 const ZH_CN: typeof EN = {
@@ -15,8 +15,8 @@ const ZH_CN: typeof EN = {
   apiAddress: 'API 地址',
   apiKey: 'API 密钥',
   model: '模型名',
-  missing: (label, key) => `缺少 ${label}。下一步：重新填写 ${key}`,
-  notReady: '引导还没装配完成。下一步：确认宿主已启动',
+  missing: (label, key) => `缺少 ${label}`,
+  notReady: '引导还没装配完成',
 }
 
 export type IntroCopy = typeof EN & { readonly language: IntroLanguage }

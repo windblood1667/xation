@@ -11,7 +11,7 @@ export class PluginCallError extends Error {
   readonly traceId: string
 
   constructor(kind: string, plugin: string, contract: string, traceId: string, detail: string) {
-    super(`${plugin} → ${contract}：${detail}。下一步：检查插件状态或手动恢复`)
+    super(`${plugin} → ${contract}：${detail}`)
     this.name = this.kind = kind
     this.plugin = plugin
     this.contract = contract

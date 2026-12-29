@@ -7,7 +7,7 @@ let service: MarketService | undefined
 
 function current(): MarketService {
   if (service === undefined) {
-    throw new Error('市场插件还没装配完成。下一步：确认宿主已启动')
+    throw new Error('市场插件还没装配完成')
   }
   return service
 }

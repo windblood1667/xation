@@ -127,7 +127,7 @@ export function createPolicy(
 
     setMode(next) {
       if (!MODES.includes(next as Mode)) {
-        throw new Error(`未知模式：${next}。下一步：用 ${MODES.join(' / ')} 之一`)
+        throw new Error(`未知模式：${next}' / ')} 之一`)
       }
       if (next === 'plan' && mode !== 'plan') planReturnMode = mode
       if (mode === 'plan' && next !== 'plan') planReturnMode = null
@@ -164,7 +164,7 @@ export function createPolicy(
     allowForSession(input) {
       if (typeof input === 'string') {
         if (input.trim().length === 0) {
-          throw new Error('本会话授权缺少工具名。下一步：传入要授权的工具名')
+          throw new Error('本会话授权缺少工具名')
         }
         allowedTools.add(input)
         return true
@@ -172,13 +172,13 @@ export function createPolicy(
 
       const name = input.name.trim()
       if (name.length === 0) {
-        throw new Error('本会话授权缺少工具名。下一步：传入要授权的工具名')
+        throw new Error('本会话授权缺少工具名')
       }
 
       if (input.kind === 'execute') {
         if (input.args === undefined) {
           throw new Error(
-            '按调用授权命令时必须提供参数。下一步：传入本次调用参数，避免放行全部命令',
+            '按调用授权命令时必须提供参数',
           )
         }
         allowedCalls.add(callKey(name, input.args, input.scope))

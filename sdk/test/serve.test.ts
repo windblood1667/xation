@@ -133,7 +133,7 @@ test('attachToHub: 未收到确认就结束时抛出带下一步的错误', asyn
 
   await assert.rejects(
     () => attachToHub(emptyClient, { name: 'demo' }, 'demo'),
-    /注册到聚合中心失败.*下一步/,
+    /注册到聚合中心失败/,
   )
 })
 

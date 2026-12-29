@@ -17,14 +17,14 @@ function source(
   return {
     name,
     async list() {
-      if (options.failList === true) throw new Error(`${name} 列工具失败。下一步：检查服务器`)
+      if (options.failList === true) throw new Error(`${name} 列工具失败检查服务器`)
       return tools
     },
     async call(toolName) {
       return `${name}:${toolName}`
     },
     async setWorkspace(path) {
-      if (options.failSet === true) throw new Error(`${name} 切换失败。下一步：检查服务器`)
+      if (options.failSet === true) throw new Error(`${name} 切换失败检查服务器`)
       return {
         workspace: path,
         ...(options.warnings === undefined ? {} : { warnings: options.warnings }),
@@ -72,7 +72,7 @@ test('工具聚合：未知工具给出下一步', async () => {
   const hub = createHub([source('tool-fs', [tool('read')])])
   await assert.rejects(
     () => hub.call({ name: 'missing', args: {} }),
-    /没有这个工具.*下一步/,
+    /没有这个工具/,
   )
 })
 

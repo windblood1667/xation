@@ -202,12 +202,12 @@ export function createCommandTool(
 
   function resolveInvocation(call: ToolCall): Invocation {
     if (call.name !== 'run') {
-      throw new Error(`没有这个工具：${call.name}。下一步：用 list 查询可用工具`)
+      throw new Error(`没有这个工具：${call.name}`)
     }
 
     const rawCommand = call.args['command']
     if (typeof rawCommand !== 'string' || rawCommand.trim().length === 0) {
-      throw new Error('run 需要非空的 command。下一步：提供要执行的命令')
+      throw new Error('run 需要非空的 command')
     }
 
     let argv: string[] | undefined
@@ -215,7 +215,7 @@ export function createCommandTool(
       const rawArgs = call.args['args']
       if (!isStringArray(rawArgs)) {
         throw new Error(
-          'run 的 args 必须是字符串数组。下一步：把参数逐项放进 args，或省略 args 直接传 shell 命令',
+          'run 的 args 必须是字符串数组',
         )
       }
       argv = [...rawArgs]
@@ -235,7 +235,7 @@ export function createCommandTool(
     streamOptions?: ToolStreamOptions,
   ): AsyncIterable<ToolChunk> {
     if (call.name !== 'run') {
-      throw new Error(`没有这个工具：${call.name}。下一步：用 list 查询可用工具`)
+      throw new Error(`没有这个工具：${call.name}`)
     }
     if (streamOptions?.signal?.aborted) {
       throw new DOMException('已取消', 'AbortError')
@@ -318,13 +318,13 @@ export function createCommandTool(
       cleanup()
       if (error.code === 'ENOENT') {
         queue.fail(
-          new Error(`找不到命令：${invocation.program}。下一步：确认命令已安装并且位于 PATH 中`),
+          new Error(`找不到命令：${invocation.program}`),
         )
         return
       }
       queue.fail(
         new Error(
-          `命令启动失败：${invocation.label.slice(0, 200)}：${error.message}。下一步：检查参数、权限和沙箱设置`,
+          `命令启动失败：${invocation.label.slice(0, 200)}：${error.message}`,
         ),
       )
     })
@@ -342,7 +342,7 @@ export function createCommandTool(
       if (timedOut) {
         queue.fail(
           new Error(
-            `命令超时（${timeoutMs} 毫秒）：${invocation.label.slice(0, 200)}。下一步：缩短命令，或改用后台任务`,
+            `命令超时（${timeoutMs} 毫秒）：${invocation.label.slice(0, 200)}`,
           ),
         )
         return
@@ -350,7 +350,7 @@ export function createCommandTool(
       if (bufferExceeded) {
         queue.fail(
           new Error(
-            `命令输出超过上限：${invocation.label.slice(0, 200)}。下一步：重定向输出或缩小查询范围`,
+            `命令输出超过上限：${invocation.label.slice(0, 200)}`,
           ),
         )
         return
@@ -362,7 +362,7 @@ export function createCommandTool(
         const detail = rawOutput.slice(0, 2000)
         queue.fail(
           new Error(
-            `命令没有正常结束：${invocation.label.slice(0, 200)}（${reason}）${detail.length > 0 ? `：${detail}` : ''}。下一步：检查命令是否被终止`,
+            `命令没有正常结束：${invocation.label.slice(0, 200)}（${reason}）${detail.length > 0 ? `：${detail}` : ''}`,
           ),
         )
         return

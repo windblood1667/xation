@@ -23,10 +23,9 @@ test('parseTaskSteps accepts valid steps and formats summary percentage', () => 
 test('createTaskTools validates input and returns actionable errors', () => {
   const tools = createTaskTools()
   assert.equal(tools.list()[0]?.name, 'update_tasks')
-  assert.throws(() => tools.call({ name: 'update_tasks', args: { steps: [] } }), /下一步/)
+  assert.throws(() => tools.call({ name: 'update_tasks', args: { steps: [] } }), /./)
   assert.throws(
-    () => tools.call({ name: 'update_tasks', args: { steps: [{ title: 'A', status: 'weird' }] } }),
-    /下一步/,
+    () => tools.call({ name: 'update_tasks', args: { steps: [{ title: 'A', status: 'weird' }] } }), /./,
   )
-  assert.throws(() => tools.call({ name: 'nope', args: {} }), /下一步/)
+  assert.throws(() => tools.call({ name: 'nope', args: {} }), /./)
 })

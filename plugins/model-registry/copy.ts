@@ -25,8 +25,8 @@ const EN = {
 
 const ZH_CN: typeof EN = {
   probe: '只回复 ok 两个字符',
-  timeout: (ms) => `连接超时（${ms} 毫秒）；下一步检查网络、地址或密钥后重试`,
-  failed: '连接失败；下一步检查网络、地址或密钥后重试',
+  timeout: (ms) => `连接超时（${ms} 毫秒）`,
+  failed: '连接失败',
   modelPinned: '连接已被环境变量固定；取消环境变量后再切换模型',
   modelNotConfigured: '尚未配置模型提供商；先执行 /connect',
   modelSessionNone: '当前没有会话级模型覆盖',

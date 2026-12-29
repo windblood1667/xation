@@ -94,7 +94,7 @@ const ZH_CN: typeof EN = {
     generated: (target) => `已生成 ${target}，可以继续编辑`,
   },
   plans: {
-    invalidName: (name) => `计划名不合法：${name}；下一步只用字母、数字、下划线、连字符`,
+    invalidName: (name) => `计划名不合法：${name}`,
   },
 }
 

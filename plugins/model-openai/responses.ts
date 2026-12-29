@@ -270,7 +270,7 @@ function consumeResponseEvent(state: ResponseStreamState, raw: string): void {
     parsed = JSON.parse(raw)
   } catch {
     throw new ModelRequestError(
-      'Responses 流式数据无法解析。下一步：确认中转站兼容 OpenAI Responses 流式格式后重试。',
+      'Responses 流式数据无法解析',
     )
   }
   if (!isRecord(parsed)) return
@@ -362,13 +362,13 @@ function consumeResponseEvent(state: ResponseStreamState, raw: string): void {
     const response = isRecord(parsed['response']) ? parsed['response'] : {}
     const detail = errorDetail(response['error'] ?? parsed['error'])
     throw new ModelRequestError(
-      `Responses 服务端报错：${detail}。下一步：检查模型是否支持 Responses 协议、配额和上下文长度后重试。`,
+      `Responses 服务端报错：${detail}`,
     )
   }
 
   if (type === 'error' || (parsed['error'] !== undefined && parsed['error'] !== null)) {
     throw new ModelRequestError(
-      `Responses 服务端报错：${errorDetail(parsed['error'])}。下一步：检查模型是否支持 Responses 协议后重试。`,
+      `Responses 服务端报错：${errorDetail(parsed['error'])}`,
     )
   }
 }
@@ -396,7 +396,7 @@ function toolCallsOf(state: ResponseStreamState): ToolCall[] {
         args = JSON.parse(entry.args)
       } catch {
         throw new ModelRequestError(
-          `工具参数不是合法 JSON：${entry.args.slice(0, 120)}。下一步：检查模型输出或换一个模型`,
+          `工具参数不是合法 JSON：${entry.args.slice(0, 120)}`,
         )
       }
     }
@@ -468,12 +468,12 @@ export async function* streamResponses(
           retryDelay = retryDelayMs(response, attempt, baseRetryMs)
         } else {
           throw new ModelRequestError(
-            `请求失败（${response.status}）：${extractError(body)}。下一步：确认中转站支持 Responses 协议，并检查密钥、地址与模型名后重试。`,
+            `请求失败（${response.status}）：${extractError(body)}`,
           )
         }
       } else {
         if (response.body === null) {
-          throw new ModelRequestError('响应没有内容。下一步：确认服务端支持流式输出后重试。')
+          throw new ModelRequestError('响应没有内容')
         }
 
         const state: ResponseStreamState = {
@@ -499,12 +499,12 @@ export async function* streamResponses(
             parsed = JSON.parse(body)
           } catch {
             throw new ModelRequestError(
-              'Responses 响应不是合法 JSON。下一步：确认中转站返回标准 Responses 结构后重试。',
+              'Responses 响应不是合法 JSON',
             )
           }
           if (!isRecord(parsed)) {
             throw new ModelRequestError(
-              'Responses 响应结构不正确。下一步：确认中转站返回标准 Responses JSON 后重试。',
+              'Responses 响应结构不正确',
             )
           }
           completeResponse(state, isRecord(parsed['response']) ? parsed['response'] : parsed)
@@ -546,7 +546,7 @@ export async function* streamResponses(
                 yield chunk
               }
               throw new ModelRequestError(
-                'Responses 流在半个事件处断开，回答可能不完整。下一步：重试一次，或换一个兼容端点。',
+                'Responses 流在半个事件处断开，回答可能不完整',
               )
             }
           }
@@ -554,7 +554,7 @@ export async function* streamResponses(
           if (state.completed) await reader.cancel().catch(() => undefined)
           if (!state.completed && !streamOptions.signal.aborted) {
             throw new ModelRequestError(
-              'Responses 流在完成事件前断开，回答可能不完整。下一步：重试一次，或检查端点兼容性。',
+              'Responses 流在完成事件前断开，回答可能不完整',
             )
           }
         }
@@ -600,12 +600,12 @@ export async function* streamResponses(
       } else {
         if (controller.signal.aborted) {
           throw new ModelRequestError(
-            `请求超时（${timeoutMs} 毫秒）。下一步：网络恢复后重试，或调大超时。`,
+            `请求超时（${timeoutMs} 毫秒）`,
             { cause: error },
           )
         }
         if (error instanceof ModelRequestError) throw error
-        throw new ModelRequestError(`请求失败：${describeError(error)}。下一步：检查网络与地址后重试。`, {
+        throw new ModelRequestError(`请求失败：${describeError(error)}`, {
           cause: error,
         })
       }
@@ -623,7 +623,7 @@ export async function* streamResponses(
           yield { type: 'done', reason: 'aborted' }
           return
         }
-        throw new ModelRequestError('重试等待被意外中断。下一步：重试请求')
+        throw new ModelRequestError('重试等待被意外中断')
       }
       attempt += 1
       continue

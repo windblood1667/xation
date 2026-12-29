@@ -102,7 +102,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
   control.setTimeout(5000, () => control.destroy())
   const welcome = await controlReader.next()
   control.setTimeout(0)
-  if (!welcome || welcome['type'] !== 'welcome' || !welcome['token']) throw new Error('宿主没有回应握手。下一步：检查内核版本')
+  if (!welcome || welcome['type'] !== 'welcome' || !welcome['token']) throw new Error('宿主没有回应握手')
 
   token.current = String(welcome['token'] ?? '')
   const bindings = (welcome['bindings'] ?? {}) as Record<string, Binding>
@@ -153,7 +153,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
     const cached = bindings[name]
     if (!discovery) return cached?.address ? cached : undefined
     if (!readySent && cached?.address) return cached
-    if (closed || queries.size >= 256) throw new Error('宿主查询不可用。下一步：检查进程状态')
+    if (closed || queries.size >= 256) throw new Error('宿主查询不可用')
     const id = String(++seq)
     let resolve!: (reply: Message | null) => void
     const promise = new Promise<Message | null>((next) => { resolve = next })
@@ -165,7 +165,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
       writeFrame(control, { type: 'resolve', id, name })
       const response = await promise
       signal?.throwIfAborted()
-      if (!response) throw new Error(`宿主查询 ${name} 超时或断开。下一步：检查宿主状态`)
+      if (!response) throw new Error(`宿主查询 ${name} 超时或断开`)
       const next = response['bindings'] as Record<string, Binding> | undefined
       const found = next?.[name]
       return found?.address ? found : undefined
@@ -193,7 +193,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
   function audit(endpoint: Client | undefined, event: Record<string, unknown>): void {
     if (!closed && auditSink && auditSink !== endpoint) {
       void auditSink.call('publish', { topic: 'rpc.lifecycle', payload: event }, { timeoutMs: 1500 })
-        .catch(() => process.stderr.write('调用审计投递失败。下一步：检查事件插件\n'))
+        .catch(() => process.stderr.write('调用审计投递失败'))
     }
   }
 
@@ -201,7 +201,7 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
     const cached = clients.get(capability)
     if (cached) return cached
     if (!bindings[capability] && !definition.optionalRequires?.[capability]) {
-      throw new Error(`没有绑定到能力 ${capability}。下一步：检查清单里的 requires`)
+      throw new Error(`没有绑定到能力 ${capability}`)
     }
     const endpoint = createClient(definition.name, capability, signal => lookup(capability, signal), event => {
       audit(endpoint, event)
@@ -266,7 +266,7 @@ export async function attachToHub(
   const iterator = stream[Symbol.asyncIterator]()
   const first = await iterator.next()
   if (first.done) {
-    throw new Error(`${label} 注册到聚合中心失败。下一步：检查聚合插件状态`)
+    throw new Error(`${label} 注册到聚合中心失败`)
   }
 
   void (async () => {

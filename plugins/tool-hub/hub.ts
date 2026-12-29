@@ -76,7 +76,7 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
         const existing = byName.get(tool.name)
         if (existing !== undefined) {
           throw new Error(
-            `工具名冲突：${tool.name}（${existing.name} 与 ${result.value.source.name}）。下一步：移除其中一个工具来源，或给工具改名`,
+            `工具名冲突：${tool.name}（${existing.name} 与 ${result.value.source.name}）`,
           )
         }
         byName.set(tool.name, result.value.source)
@@ -98,7 +98,7 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
       source = current.byName.get(name)
     }
     if (source === undefined) {
-      throw new Error(`没有这个工具：${name}。下一步：向 list 查询可用工具`)
+      throw new Error(`没有这个工具：${name}`)
     }
     return source
   }
@@ -182,7 +182,7 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
       cached = null
       if (active.length > 0 && succeeded === 0) {
         throw new Error(
-          `所有工具来源都切换失败：${warnings.join('；')}。下一步：检查工具插件状态`,
+          `所有工具来源都切换失败：${warnings.join('；')}`,
         )
       }
 
@@ -209,10 +209,10 @@ export function createHub(sources: readonly SourceClient[] | (() => readonly Sou
     async reloadSource(name) {
       const source = currentSources().find((entry) => entry.name === name)
       if (source === undefined) {
-        throw new Error(`没有这个工具来源：${name}。下一步：先查看工具来源列表`)
+        throw new Error(`没有这个工具来源：${name}`)
       }
       if (source.reload === undefined) {
-        throw new Error(`工具来源 ${name} 不支持重新加载。下一步：重启应用`)
+        throw new Error(`工具来源 ${name} 不支持重新加载`)
       }
       cached = null
       return source.reload()

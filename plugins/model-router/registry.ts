@@ -27,14 +27,14 @@ export interface ModelBackendRegistry {
 
 function record(value: unknown, field: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${field} 必须是对象。下一步：检查模型后端登记参数`)
+    throw new TypeError(`${field} 必须是对象`)
   }
   return value as Record<string, unknown>
 }
 
 function nonEmpty(value: unknown, field: string, max = 512): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > max) {
-    throw new TypeError(`${field} 必须是非空字符串（不超过 ${max} 字符）。下一步：检查模型后端登记参数`)
+    throw new TypeError(`${field} 必须是非空字符串（不超过 ${max} 字符）`)
   }
   return value
 }
@@ -42,7 +42,7 @@ function nonEmpty(value: unknown, field: string, max = 512): string {
 function identifier(value: unknown, field: string): string {
   const text = nonEmpty(value, field, 128)
   if (!ID.test(text)) {
-    throw new TypeError(`${field} 只能包含字母、数字、点、冒号、下划线和连字符。下一步：更换合法的模型后端名称`)
+    throw new TypeError(`${field} 只能包含字母、数字、点、冒号、下划线和连字符`)
   }
   return text
 }
@@ -50,17 +50,17 @@ function identifier(value: unknown, field: string): string {
 function protocolsOf(value: unknown, fallbackName: string): readonly string[] {
   if (value === undefined) return [fallbackName.toLowerCase()]
   if (!Array.isArray(value)) {
-    throw new TypeError('protocols 必须是字符串数组。下一步：检查模型后端登记参数')
+    throw new TypeError('protocols 必须是字符串数组')
   }
   const seen = new Set<string>()
   const result: string[] = []
   for (const item of value) {
     if (typeof item !== 'string') {
-      throw new TypeError('protocols 元素必须是字符串。下一步：检查模型后端登记参数')
+      throw new TypeError('protocols 元素必须是字符串')
     }
     const normalized = item.trim().toLowerCase()
     if (!PROTOCOL_ID.test(normalized)) {
-      throw new TypeError(`protocols 包含非法标识 ${item}。下一步：只使用小写字母、数字、点、下划线和连字符`)
+      throw new TypeError(`protocols 包含非法标识 ${item}`)
     }
     if (!seen.has(normalized)) {
       seen.add(normalized)
@@ -99,7 +99,7 @@ export function createModelBackendRegistry(
 
       const existing = entries.get(name)
       if (existing !== undefined && existing.owner !== owner) {
-        throw new Error(`模型后端 ${name} 已被 ${existing.owner} 占用。下一步：更换唯一的模型后端名称`)
+        throw new Error(`模型后端 ${name} 已被 ${existing.owner} 占用`)
       }
       if (existing !== undefined) {
         existing.close()

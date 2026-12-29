@@ -231,7 +231,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
       }
       if (failures.length > 0) {
         throw new Error(
-          `${copy.modelRollbackFailed(errorText(error), failures.join('; '))}。下一步：检查设置文件后重试`,
+          `${copy.modelRollbackFailed(errorText(error), failures.join('; '))}`,
         )
       }
       throw error
@@ -308,7 +308,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
       const copy = registryCopy(parseRegistryLanguage(input.language))
       const revision = reviseProvider(providers, profiles, activeProfile, input.original, input.updated)
       if (revision === null) {
-        throw new Error(`${copy.providerConflict}。下一步：更换名称或端点地址`)
+        throw new Error(`${copy.providerConflict}`)
       }
       await persistRevision(options.settings, revision, activeProfile, signal)
       providers = revision.providers
@@ -389,7 +389,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
       const validated = createModelProfile(profile)
       if (validated === null) {
         const copy = registryCopy(language)
-        throw new Error(`${copy.modelSessionInvalid(profile.model)}。下一步：检查提供商地址与模型名`)
+        throw new Error(`${copy.modelSessionInvalid(profile.model)}`)
       }
       await persistProfile(validated)
       return activateProfile(validated, language)
@@ -437,7 +437,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
         return { handled: true, output: copy.modelSessionCleared, state }
       }
       if (isPinned()) {
-        throw new Error(`${copy.modelPinned}。下一步：取消环境变量后再试`)
+        throw new Error(`${copy.modelPinned}`)
       }
       const resolution = resolveModelQuery(knownProfiles(), command.query)
       if (resolution.kind === 'profile') {
@@ -446,17 +446,17 @@ export function createModelRegistry(options: ModelRegistryOptions) {
       }
       if (resolution.kind === 'provider') {
         throw new Error(
-          `${copy.modelSessionAmbiguous(resolution.group.profiles.map(profileLabel).join(', '))}。下一步：输入完整提供商/模型名`,
+          `${copy.modelSessionAmbiguous(resolution.group.profiles.map(profileLabel).join(', '))}`,
         )
       }
       if (resolution.kind === 'ambiguous') {
         throw new Error(
-          `${copy.modelSessionAmbiguous(resolution.profiles.map(profileLabel).join(', '))}。下一步：输入完整提供商/模型名`,
+          `${copy.modelSessionAmbiguous(resolution.profiles.map(profileLabel).join(', '))}`,
         )
       }
       const template = activeProfile
       if (template.baseUrl.length === 0 || template.provider.length === 0) {
-        throw new Error(`${copy.modelNotConfigured}。下一步：先运行 /connect`)
+        throw new Error(`${copy.modelNotConfigured}`)
       }
       const next = createModelProfile({
         provider: template.provider,
@@ -467,7 +467,7 @@ export function createModelRegistry(options: ModelRegistryOptions) {
         verified: false,
       })
       if (next === null) {
-        throw new Error(`${copy.modelSessionInvalid(command.query)}。下一步：检查模型名`)
+        throw new Error(`${copy.modelSessionInvalid(command.query)}`)
       }
       const state = await applySessionProfile(next)
       return { handled: true, output: copy.modelSessionSet(profileLabel(next)), state }

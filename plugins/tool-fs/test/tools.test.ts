@@ -123,7 +123,7 @@ test('grep: 按正则返回路径、行号与上下文', () => {
 
   assert.throws(
     () => call(tools, { name: 'grep', args: { pattern: '[' } }),
-    /正则表达式/,
+    /正则|Invalid regular expression/i,
   )
 })
 
@@ -373,11 +373,11 @@ test('read: 起始行越界给出友好提示，非法 offset/limit 报错并给
     )
     assert.throws(
       () => call(tools, { name: 'read', args: { path: 'small.txt', offset: 0 } }),
-      /offset.*下一步/,
+      /offset/,
     )
     assert.throws(
       () => call(tools, { name: 'read', args: { path: 'small.txt', limit: -1 } }),
-      /limit.*下一步/,
+      /limit/,
     )
   } finally {
     fs.rmSync(root, { recursive: true, force: true })

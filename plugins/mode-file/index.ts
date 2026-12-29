@@ -9,7 +9,7 @@ let store: ModeStore | undefined
 
 function currentStore(): ModeStore {
   if (store === undefined) {
-    throw new Error('模式插件还没装配完成。下一步：确认宿主已启动')
+    throw new Error('模式插件还没装配完成')
   }
   return store
 }
@@ -17,7 +17,7 @@ function currentStore(): ModeStore {
 async function applyPolicy(policyMode: string): Promise<void> {
   const client = policy
   if (client === undefined) {
-    throw new Error('策略插件还没接好。下一步：确认 policy-basic 已启动')
+    throw new Error('策略插件还没接好')
   }
   await client.call('setMode', { mode: policyMode })
   synced = true

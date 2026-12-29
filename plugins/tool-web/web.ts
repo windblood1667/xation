@@ -53,20 +53,20 @@ function isBlockedHostname(rawHost: string): boolean {
 
 function parseUrl(raw: string, label: string): URL {
   if (raw.trim().length === 0) {
-    throw new Error(`${label}缺少地址。下一步：传一个 http 或 https 地址`)
+    throw new Error(`${label}缺少地址`)
   }
 
   let url: URL
   try {
     url = new URL(raw)
   } catch {
-    throw new Error(`${label}地址无效：${raw}。下一步：使用完整的 http 或 https 地址`)
+    throw new Error(`${label}地址无效：${raw}`)
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`${label}只支持 http 或 https：${url.protocol}。下一步：换成网页地址`)
+    throw new Error(`${label}只支持 http 或 https：${url.protocol}`)
   }
   if (isBlockedHostname(url.hostname)) {
-    throw new Error(`${label}拒绝访问本机或内网地址：${url.hostname}。下一步：换成公网 http 或 https 地址`)
+    throw new Error(`${label}拒绝访问本机或内网地址：${url.hostname}`)
   }
   return url
 }
@@ -84,7 +84,7 @@ async function readLimited(response: Response, maxBytes: number): Promise<string
     total += next.value.byteLength
     if (total > maxBytes) {
       await reader.cancel()
-      throw new Error(`响应超过 ${maxBytes} 字节。下一步：换一个更小的资源，或直接查看原始地址`)
+      throw new Error(`响应超过 ${maxBytes} 字节`)
     }
     chunks.push(next.value)
   }
@@ -134,10 +134,10 @@ export function createWebTools(options: WebOptions = {}): Tools {
         if (response.status >= 300 && response.status < 400) {
           const location = response.headers.get('location')
           if (location === null || location.length === 0) {
-            throw new Error(`${label}跳转缺少目标地址。下一步：换一个直接可访问的地址`)
+            throw new Error(`${label}跳转缺少目标地址`)
           }
           if (hop === MAX_REDIRECTS) {
-            throw new Error(`${label}跳转次数过多。下一步：使用最终地址重试`)
+            throw new Error(`${label}跳转次数过多`)
           }
           current = parseUrl(new URL(location, current).href, label)
           continue
@@ -145,15 +145,15 @@ export function createWebTools(options: WebOptions = {}): Tools {
         const body = await readLimited(response, MAX_RESPONSE_BYTES)
         if (!response.ok) {
           throw new Error(
-            `${label}失败（${response.status}）。下一步：检查地址是否可访问，或稍后重试`,
+            `${label}失败（${response.status}）`,
           )
         }
         return { response, body }
       }
-      throw new Error(`${label}跳转次数过多。下一步：使用最终地址重试`)
+      throw new Error(`${label}跳转次数过多`)
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error(`${label}超时（${timeoutMs}ms）。下一步：检查网络或缩短响应内容`)
+        throw new Error(`${label}超时（${timeoutMs}ms）`)
       }
       throw error
     } finally {
@@ -211,7 +211,7 @@ export function createWebTools(options: WebOptions = {}): Tools {
           type.includes('xml') ||
           type.includes('javascript')
         if (!isHtml && !isText) {
-          throw new Error(`网页抓取不支持 ${type.split(';')[0] || '二进制'} 内容。下一步：直接下载原始文件再处理`)
+          throw new Error(`网页抓取不支持 ${type.split(';')[0] || '二进制'} 内容`)
         }
 
         const text = isHtml ? stripHtml(body) : body.trim()
@@ -228,7 +228,7 @@ export function createWebTools(options: WebOptions = {}): Tools {
       if (call.name === 'web_search') {
         const query = String(call.args['query'] ?? '').trim()
         if (query.length === 0) {
-          throw new Error('网页搜索需要关键词。下一步：传 query')
+          throw new Error('网页搜索需要关键词')
         }
         const limit = boundedInteger(
           call.args['limit'],
@@ -253,7 +253,7 @@ export function createWebTools(options: WebOptions = {}): Tools {
           .join('\n\n')
       }
 
-      throw new Error(`没有这个联网工具：${call.name}。下一步：用 web_fetch 或 web_search`)
+      throw new Error(`没有这个联网工具：${call.name}`)
     },
   }
 }

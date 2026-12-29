@@ -287,7 +287,7 @@ export function createModeStore(options: ModeStoreOptions = {}): ModeStore {
       const profile = registry.get(target)
       if (profile === undefined) {
         const names = [...registry.keys()].join(' / ')
-        throw new Error(`未知模式：${name}。下一步：改用 ${names}，或新增 ~/.xation/modes/${target || 'custom'}.json 后执行 /mode reload`)
+        throw new Error(`未知模式：${name}'custom'}.json 后执行 /mode reload`)
       }
       if (options.applyPolicy !== undefined) {
         await options.applyPolicy(profile.policy)
@@ -311,7 +311,7 @@ export function createModeStore(options: ModeStoreOptions = {}): ModeStore {
     setWorkspace(directory: string) {
       const target = path.resolve(directory)
       if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
-        throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
+        throw new Error(`工作目录不存在：${target}`)
       }
       workspace = fs.realpathSync(target)
       scan()

@@ -68,7 +68,7 @@ class Server {
 
     const command = this.config.command
     if (command === undefined || command.length === 0) {
-      throw new Error(`MCP 服务器 ${this.name} 缺少 command 或 url。下一步：在 mcp.json 里补上`)
+      throw new Error(`MCP 服务器 ${this.name} 缺少 command 或 url`)
     }
 
     this.child = spawn(command, [...(this.config.args ?? [])], {
@@ -149,7 +149,7 @@ class Server {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`MCP 请求超时：${this.name}/${method}。下一步：检查服务器是否响应`))
+        reject(new Error(`MCP 请求超时：${this.name}/${method}`))
       }, TIMEOUT_MS)
 
       this.pending.set(id, { resolve, reject, timer })
@@ -183,7 +183,7 @@ class Server {
       if (session !== null && session.length > 0) this.sessionId = session
 
       if (!response.ok) {
-        throw new Error(`MCP HTTP ${response.status}：${(await response.text()).slice(0, 200)}。下一步：检查地址、鉴权头与服务器状态`)
+        throw new Error(`MCP HTTP ${response.status}：${(await response.text()).slice(0, 200)}`)
       }
       if (id === undefined) return null
 
@@ -199,14 +199,14 @@ class Server {
               error?: { message?: string }
             }
             if (message.id !== id) continue
-            if (message.error !== undefined) throw new Error(`${message.error.message ?? 'MCP 调用失败'}。下一步：检查工具参数与服务器日志`)
+            if (message.error !== undefined) throw new Error(`${message.error.message ?? 'MCP 调用失败'}`)
             return message.result
           } catch (error) {
             if (error instanceof SyntaxError) continue
             throw error
           }
         }
-        throw new Error(`MCP SSE 没有返回请求 ${id} 的结果。下一步：检查服务器是否按 JSON-RPC 返回`)
+        throw new Error(`MCP SSE 没有返回请求 ${id} 的结果`)
       }
 
       const message = (await response.json()) as {
@@ -214,7 +214,7 @@ class Server {
         result?: unknown
         error?: { message?: string }
       }
-      if (message.error !== undefined) throw new Error(`${message.error.message ?? 'MCP 调用失败'}。下一步：检查工具参数与服务器日志`)
+      if (message.error !== undefined) throw new Error(`${message.error.message ?? 'MCP 调用失败'}`)
       return message.result
     } finally {
       clearTimeout(timer)
@@ -355,13 +355,13 @@ export async function createMcpBridge(options: McpOptions): Promise<McpBridge> {
       const rest = name.slice(prefix.length)
       const separator = rest.indexOf('__')
       if (!name.startsWith(prefix) || separator === -1) {
-        throw new Error(`没有这个 MCP 工具：${name}。下一步：向 list 查询可用工具`)
+        throw new Error(`没有这个 MCP 工具：${name}`)
       }
       const serverName = rest.slice(0, separator)
       const toolName = rest.slice(separator + 2)
       const server = servers.find((entry) => entry.name === serverName && entry.has(toolName))
       if (server === undefined) {
-        throw new Error(`没有这个 MCP 工具：${name}。下一步：向 list 查询可用工具`)
+        throw new Error(`没有这个 MCP 工具：${name}`)
       }
       return server.call(toolName, args)
     },

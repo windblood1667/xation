@@ -12,7 +12,7 @@ let cachedModel: ReturnType<typeof createModel> | undefined
 async function currentOptions() {
   const client = settings
   if (client === undefined) {
-    throw new Error('设置还没接好。下一步：确认宿主已启动')
+    throw new Error('设置还没接好')
   }
 
   const stored = (await client.call('all', {})) as Record<string, string>

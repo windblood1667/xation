@@ -53,7 +53,7 @@ export function createToolSources(specs: readonly ToolSourceSpec[]): ToolSources
           const existing = owners.get(tool.name)
           if (existing !== undefined) {
             throw new Error(
-              `工具名冲突：${tool.name}（${existing} 与 ${result.value.spec.name}）。下一步：移除其中一个工具来源，或给工具改名`,
+              `工具名冲突：${tool.name}（${existing} 与 ${result.value.spec.name}）`,
             )
           }
           owners.set(tool.name, result.value.spec.name)
@@ -75,7 +75,7 @@ export function createToolSources(specs: readonly ToolSourceSpec[]): ToolSources
         signal?.throwIfAborted()
         return callOn(result.value.spec, name, args, signal)
       }
-      throw new Error(`没有这个工具：${name}。下一步：向 list 查询可用工具`)
+      throw new Error(`没有这个工具：${name}`)
     },
 
     async setWorkspace(path) {
@@ -98,7 +98,7 @@ export function createToolSources(specs: readonly ToolSourceSpec[]): ToolSources
 
       if (specs.length > 0 && succeeded === 0) {
         throw new Error(
-          `所有工具来源都切换失败：${warnings.join('；')}。下一步：检查工具插件状态`,
+          `所有工具来源都切换失败：${warnings.join('；')}`,
         )
       }
 
@@ -139,7 +139,7 @@ export function createHubToolSources(
     async call(name, args, signal) {
       signal?.throwIfAborted()
       if (excluded.has(name)) {
-        throw new Error(`子代理不能调用 ${name}。下一步：直接使用其他工作区工具`)
+        throw new Error(`子代理不能调用 ${name}`)
       }
       return (await toolClient.call(
         'call',

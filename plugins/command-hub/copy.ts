@@ -113,7 +113,7 @@ const EN = {
   trustStatus: (workspace: string, file: string) => `Trusted: ${workspace} (${file})`,
   trustNotGranted: (workspace: string) => `Not trusted: ${workspace}`,
   exportExists: (target: string) =>
-    `Export target already exists: ${target}. Next step: choose another path or add --force`,
+    `Export target already exists: ${target}`,
   exported: (count: number, target: string) => `Exported ${count} records to ${target}`,
   gitDiffFailed: (error: string) => `Cannot run git diff: ${error}; check that this is a git workspace`,
   skillsTitle: 'Skills:',
@@ -264,7 +264,7 @@ const ZH_CN: typeof EN = {
   trustGrantedReload: (workspace) => `已信任 ${workspace}；执行 /cd . 重新加载项目 MCP 配置`,
   trustStatus: (workspace, file) => `已信任：${workspace}（${file}）`,
   trustNotGranted: (workspace) => `未信任：${workspace}`,
-  exportExists: (target) => `导出目标已存在：${target}。下一步：换路径或加 --force`,
+  exportExists: (target) => `导出目标已存在：${target}`,
   exported: (count, target) => `已导出 ${count} 条记录到 ${target}`,
   gitDiffFailed: (error) => `无法执行 git diff：${error}；请确认当前是 git 工作区`,
   skillsTitle: '技能：',

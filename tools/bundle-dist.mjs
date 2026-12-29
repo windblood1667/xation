@@ -5,7 +5,7 @@ import { build } from 'esbuild'
 async function bundlePlugin(name, root, target) {
   const source = path.join(root, 'plugins', name)
   if (!fs.existsSync(source)) {
-    throw new Error(`找不到插件源码 ${name}。下一步：检查 tools/default-plugins.json 与 tools/dist-presets.json`)
+    throw new Error(`找不到插件源码 ${name}`)
   }
   fs.mkdirSync(target, { recursive: true })
 
@@ -60,14 +60,14 @@ function resolvePluginList(root, presetName, preset) {
   for (const name of resolved) {
     const manifestPath = path.join(root, 'plugins', name, 'manifest.json')
     if (!fs.existsSync(manifestPath)) {
-      throw new Error(`预设 ${presetName} 引用了不存在的插件 ${name}。下一步：检查 tools/dist-presets.json`)
+      throw new Error(`预设 ${presetName} 引用了不存在的插件 ${name}`)
     }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
     for (const capability of Object.keys(manifest.provides ?? {})) {
       const owner = providers.get(capability)
       if (owner !== undefined) {
         throw new Error(
-          `预设 ${presetName} 中能力 ${capability} 冲突：${owner} 与 ${name}。下一步：检查 tools/dist-presets.json`,
+          `预设 ${presetName} 中能力 ${capability} 冲突：${owner} 与 ${name}`,
         )
       }
       providers.set(capability, name)
@@ -112,7 +112,7 @@ if (args[0] === '--plugins-pack') {
 
 const [home, root, presetName = 'standard'] = args
 if (!home || !root) {
-  console.error('用法：node tools/bundle-dist.mjs <数据根> <仓库根> [预设名]。下一步：由 build-dist 调用')
+  console.error('用法：node tools/bundle-dist.mjs <数据根> <仓库根> [预设名]')
   process.exit(2)
 }
 
@@ -120,7 +120,7 @@ const config = loadPresets(root)
 const preset = config.presets[presetName]
 if (preset === undefined) {
   const names = Object.keys(config.presets).join(', ')
-  console.error(`未知预设：${presetName}（可选：${names}）。下一步：检查 XATION_PRESET 参数`)
+  console.error(`未知预设：${presetName}（可选：${names}）`)
   process.exit(2)
 }
 

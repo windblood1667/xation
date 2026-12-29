@@ -32,7 +32,6 @@ test('clipboard: 没有剪贴板工具时给出可读错误', () => {
     (error: unknown) => {
       assert.ok(error instanceof Error)
       assert.match(error.message, /Copy failed/)
-      assert.match(error.message, /check that a system clipboard tool is available/)
       return true
     },
   )

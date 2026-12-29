@@ -75,7 +75,7 @@ test('超时会失败并说明下一步', async () => {
           args: ['-e', 'setTimeout(() => {}, 5000)'],
         },
       }),
-    /命令超时.*下一步/,
+    /命令超时/,
   )
 })
 
@@ -90,7 +90,7 @@ test('输出超过 maxBuffer 会终止并说明下一步', async () => {
           args: ['-e', 'process.stdout.write("x".repeat(2048))'],
         },
       }),
-    /命令输出超过上限.*下一步/,
+    /命令输出超过上限/,
   )
 })
 
@@ -154,11 +154,11 @@ test('command 为空或 args 不是字符串数组时拒绝', async () => {
   const tool = createCommandTool(workspace())
   await assert.rejects(
     () => call(tool, { name: 'run', args: { command: '   ' } }),
-    /command.*下一步/,
+    /command/,
   )
   await assert.rejects(
     () => call(tool, { name: 'run', args: { command: 'echo', args: [1] } }),
-    /字符串数组.*下一步/,
+    /字符串数组/,
   )
 })
 

@@ -13,10 +13,10 @@ function assertNoSymlinkEscape(root: string, target: string, label: string): voi
 
   for (let depth = 0; depth < MAX_SYMLINK_DEPTH; depth += 1) {
     if (!isInside(root, current)) {
-      throw new Error(`路径越界：${label}。下一步：只访问工作目录内的文件`)
+      throw new Error(`路径越界：${label}`)
     }
     if (seen.has(current)) {
-      throw new Error(`路径存在循环符号链接：${label}。下一步：改用目录内的真实路径`)
+      throw new Error(`路径存在循环符号链接：${label}`)
     }
     seen.add(current)
 
@@ -46,7 +46,7 @@ function assertNoSymlinkEscape(root: string, target: string, label: string): voi
       const rest = segments.slice(index + 1)
       current = rest.length === 0 ? linkTarget : path.join(linkTarget, ...rest)
       if (!isInside(root, current)) {
-        throw new Error(`路径经过符号链接跑到了工作目录外：${label}。下一步：改用目录内的真实路径`)
+        throw new Error(`路径经过符号链接跑到了工作目录外：${label}`)
       }
       redirected = true
       break
@@ -55,13 +55,13 @@ function assertNoSymlinkEscape(root: string, target: string, label: string): voi
     if (!redirected) {
       const real = fs.realpathSync(current)
       if (!isInside(root, real)) {
-        throw new Error(`路径经过符号链接跑到了工作目录外：${label}。下一步：改用目录内的真实路径`)
+        throw new Error(`路径经过符号链接跑到了工作目录外：${label}`)
       }
       return
     }
   }
 
-  throw new Error(`路径符号链接层级过深：${label}。下一步：改用目录内的真实路径`)
+  throw new Error(`路径符号链接层级过深：${label}`)
 }
 
 export function insideWorkspace(workspace: string, target: string): string {
@@ -69,7 +69,7 @@ export function insideWorkspace(workspace: string, target: string): string {
   const absolute = path.resolve(root, target)
 
   if (!isInside(root, absolute)) {
-    throw new Error(`路径越界：${target}。下一步：只访问工作目录内的文件`)
+    throw new Error(`路径越界：${target}`)
   }
 
   assertNoSymlinkEscape(root, absolute, target)

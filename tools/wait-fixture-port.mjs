@@ -15,7 +15,7 @@ function finish(port) {
   if (/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {
     process.stdout.write(port)
   } else {
-    console.error(`离线假服务未报告有效端口：${file}。下一步：检查启动日志及本地监听权限。`)
+    console.error(`离线假服务未报告有效端口：${file}`)
     process.exitCode = 1
   }
 }

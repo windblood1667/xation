@@ -4,7 +4,7 @@ import path from 'node:path'
 
 const script = process.argv[2]
 if (script === undefined) {
-  console.error('用法：node tools/run-shell.mjs <脚本>。下一步：给出一个 sh 脚本路径')
+  console.error('用法：node tools/run-shell.mjs <脚本>')
   process.exit(2)
 }
 

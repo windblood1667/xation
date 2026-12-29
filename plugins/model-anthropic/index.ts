@@ -12,7 +12,7 @@ let cachedModel: ReturnType<typeof createModel> | undefined
 async function currentOptions() {
   const rt = activeRuntime
   if (rt === undefined) {
-    throw new Error('模型还没装配完成。下一步：确认宿主已启动')
+    throw new Error('模型还没装配完成')
   }
   const settings = await rt.available('settings') ? rt.client('settings') : undefined
   const stored =

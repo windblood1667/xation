@@ -99,6 +99,9 @@ test('主题创建激活与 settings 读取脱敏', async () => {
   try {
     const settingsStore: Record<string, string> = {
       'model.apiKey': 'sk-secret-value',
+      'model.providers': JSON.stringify([
+        { name: 'Test', baseUrl: 'https://example.test', apiKey: 'sk-nested-provider-key' },
+      ]),
       'recap.enabled': 'true',
     }
     const tools = createConfigTools({
@@ -118,7 +121,12 @@ test('主题创建激活与 settings 读取脱敏', async () => {
 
     const readSettings = await tools.call({ name: 'config_read', args: { target: 'settings' } })
     assert.ok(!readSettings.includes('sk-secret-value'))
+    assert.ok(!readSettings.includes('sk-nested-provider-key'))
     assert.match(readSettings, /REDACTED/)
+
+    const themes = JSON.parse(await tools.call({ name: 'config_read', args: { target: 'themes' } }))
+    assert.ok(Array.isArray(themes.bundledThemes))
+    assert.ok(themes.bundledThemes.includes('claude-code'))
 
     await tools.call({
       name: 'config_configure',

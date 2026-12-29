@@ -157,37 +157,37 @@ const IMAGE_MIME_TYPES = new Set([
 function normalizeImages(input: unknown): ImageAttachment[] {
   if (input === undefined) return []
   if (!Array.isArray(input)) {
-    throw new Error('图片附件格式不对。下一步：传入图片数组')
+    throw new Error('图片附件格式不对')
   }
   if (input.length > MAX_IMAGES) {
-    throw new Error(`一次最多附带 ${MAX_IMAGES} 张图片。下一步：减少图片数量后重试`)
+    throw new Error(`一次最多附带 ${MAX_IMAGES} 张图片`)
   }
 
   let totalBytes = 0
   return input.map((value, index) => {
     if (value === null || typeof value !== 'object') {
-      throw new Error(`第 ${index + 1} 张图片格式不对。下一步：提供 MIME 类型和 base64 数据`)
+      throw new Error(`第 ${index + 1} 张图片格式不对`)
     }
     const record = value as Record<string, unknown>
     const mimeType = typeof record['mimeType'] === 'string' ? record['mimeType'] : ''
     const data = typeof record['data'] === 'string' ? record['data'] : ''
     if (!IMAGE_MIME_TYPES.has(mimeType)) {
       throw new Error(
-        `第 ${index + 1} 张图片格式不支持：${mimeType || '未知'}。下一步：改用 PNG、JPEG、WebP 或 GIF`,
+        `第 ${index + 1} 张图片格式不支持：${mimeType || '未知'}`,
       )
     }
     if (data.length === 0 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
-      throw new Error(`第 ${index + 1} 张图片数据不是合法 base64。下一步：重新读取图片后重试`)
+      throw new Error(`第 ${index + 1} 张图片数据不是合法 base64`)
     }
     const bytes = Buffer.from(data, 'base64').byteLength
     if (bytes > MAX_IMAGE_BYTES) {
       throw new Error(
-        `第 ${index + 1} 张图片超过 ${MAX_IMAGE_BYTES} 字节。下一步：压缩或裁剪图片后重试`,
+        `第 ${index + 1} 张图片超过 ${MAX_IMAGE_BYTES} 字节`,
       )
     }
     totalBytes += bytes
     if (totalBytes > MAX_IMAGE_TOTAL_BYTES) {
-      throw new Error(`图片总大小超过 ${MAX_IMAGE_TOTAL_BYTES} 字节。下一步：减少图片数量或压缩图片后重试`)
+      throw new Error(`图片总大小超过 ${MAX_IMAGE_TOTAL_BYTES} 字节`)
     }
     const name =
       typeof record['name'] === 'string' && record['name'].trim().length > 0
@@ -310,7 +310,7 @@ export function createTurn(
     }
     if (storage !== undefined) {
       throw new Error(
-        '当前会话存储不支持指定格式。下一步：安装 session-router 和对应存储插件',
+        '当前会话存储不支持指定格式',
       )
     }
     return `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
@@ -447,7 +447,7 @@ export function createTurn(
   }> {
     const selected = transcript[index]
     if (selected === undefined || selected.role !== 'user') {
-      throw new Error('只能回退到用户消息。下一步：在列表里选一条用户消息')
+      throw new Error('只能回退到用户消息')
     }
 
     const removed = transcript.slice(index)
@@ -531,7 +531,7 @@ export function createTurn(
   function setWorkspace(input: { readonly path: string }): { readonly workspace: string } {
     const target = path.resolve(input.path)
     if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
-      throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
+      throw new Error(`工作目录不存在：${target}`)
     }
     runningGoal?.abort()
     process.chdir(target)
@@ -653,12 +653,12 @@ export function createTurn(
       wanted = ref?.id ?? ''
     }
     if (wanted.length === 0) {
-      throw new Error('没有可恢复的会话。下一步：先用 /sessions 查看')
+      throw new Error('没有可恢复的会话')
     }
 
     const data = await loadSession(wanted)
     if (data === null) {
-      throw new Error(`没有这个会话：${wanted}。下一步：用 /sessions 查看列表`)
+      throw new Error(`没有这个会话：${wanted}`)
     }
 
     adoptSession(data)
@@ -1458,7 +1458,7 @@ export function createTurn(
     readonly converted: boolean
   }> {
     if (!(await supports('convert'))) {
-      throw new Error('当前会话存储不支持格式转换。下一步：安装 session-router 和两种存储插件')
+      throw new Error('当前会话存储不支持格式转换')
     }
     return (await session.call('convert', input)) as {
       sessionId: string

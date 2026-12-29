@@ -104,8 +104,7 @@ test('attachments: 剪贴板没有图片时给出下一步', () => {
         platform: 'linux',
         spawn: fakeSpawn,
         language: 'zh-CN',
-      }),
-    /下一步/,
+      }), /./,
   )
   assert.equal(attachmentCount('en', 1), '1 image')
   assert.equal(attachmentCount('zh-CN', 2), '2 张图片')

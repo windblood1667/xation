@@ -187,8 +187,7 @@ test('memory_edit supports replace and delete and reports actionable errors', ()
             action: 'append',
             content: '缺原因',
           },
-        }),
-      /下一步/,
+        }), /./,
     )
 
     assert.throws(

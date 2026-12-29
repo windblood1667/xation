@@ -18,7 +18,7 @@ await serve({
     list: () => tools.list(),
     call: (payload) => {
       if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-        throw new ConfigToolError('tool-config 调用参数必须是对象。下一步：提供 name 和 args')
+        throw new ConfigToolError('tool-config 调用参数必须是对象')
       }
       return tools.call(payload as ToolCall)
     },

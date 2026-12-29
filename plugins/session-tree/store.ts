@@ -90,7 +90,7 @@ export function createSessionStore(
     }
 
     throw new Error(
-      `会话文件损坏：${target}。下一步：备份后删除该文件，或从同目录的 .bak 恢复`,
+      `会话文件损坏：${target}`,
     )
   }
 
@@ -118,10 +118,10 @@ export function createSessionStore(
 
   function normalizeRecord(record: SessionRecord): SessionRecord {
     if (record === null || typeof record !== 'object') {
-      throw new Error('会话记录形状不对。下一步：至少提供 role、content、at 三个字段')
+      throw new Error('会话记录形状不对')
     }
     if (typeof record.role !== 'string' || typeof record.content !== 'string') {
-      throw new Error('会话记录缺少 role 或 content。下一步：至少提供 role、content、at 三个字段')
+      throw new Error('会话记录缺少 role 或 content')
     }
     return {
       ...record,
@@ -143,7 +143,7 @@ export function createSessionStore(
   function pathRecords(data: SessionTreeData): readonly SessionRecord[] {
     if (data.leaf === null) {
       if (data.nodes.length > 0) {
-        throw new Error(`会话 ${data.id} 没有当前叶子。下一步：备份后检查该会话文件`)
+        throw new Error(`会话 ${data.id} 没有当前叶子`)
       }
       return []
     }
@@ -155,12 +155,12 @@ export function createSessionStore(
 
     while (current !== null) {
       if (seen.has(current)) {
-        throw new Error(`会话 ${data.id} 的节点链有环。下一步：备份后检查该会话文件`)
+        throw new Error(`会话 ${data.id} 的节点链有环`)
       }
       seen.add(current)
       const node = byId.get(current)
       if (node === undefined) {
-        throw new Error(`会话 ${data.id} 的叶子节点不存在。下一步：备份后检查该会话文件`)
+        throw new Error(`会话 ${data.id} 的叶子节点不存在`)
       }
       records.push(node.record)
       current = node.parentId
@@ -226,10 +226,10 @@ export function createSessionStore(
     checkout({ sessionId, nodeId }) {
       const data = read(sessionId)
       if (data === null) {
-        throw new Error(`会话不存在：${sessionId}。下一步：先追加一条记录`)
+        throw new Error(`会话不存在：${sessionId}`)
       }
       if (!data.nodes.some((node) => node.id === nodeId)) {
-        throw new Error(`节点不存在：${nodeId}。下一步：先调用 tree 拿到有效节点 id`)
+        throw new Error(`节点不存在：${nodeId}`)
       }
       write({ ...data, leaf: nodeId })
       return { leaf: nodeId }
@@ -238,10 +238,10 @@ export function createSessionStore(
     appendAt({ sessionId, parentId, record }) {
       const existing = read(sessionId)
       if (existing === null) {
-        throw new Error(`会话不存在：${sessionId}。下一步：先追加一条记录`)
+        throw new Error(`会话不存在：${sessionId}`)
       }
       if (parentId !== null && !existing.nodes.some((node) => node.id === parentId)) {
-        throw new Error(`父节点不存在：${parentId}。下一步：先调用 tree 拿到有效节点 id`)
+        throw new Error(`父节点不存在：${parentId}`)
       }
 
       const node = makeNode(existing, parentId, normalizeRecord(record))

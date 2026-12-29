@@ -210,15 +210,32 @@ function isForbiddenKey(key: string): boolean {
   return FORBIDDEN_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))
 }
 
+function redactValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactValue)
+  if (isRecord(value)) return redactRecord(value)
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (Array.isArray(parsed) || isRecord(parsed)) {
+          return JSON.stringify(redactValue(parsed))
+        }
+      } catch {
+        // 普通字符串恰好以 { 或 [ 开头时保持原样
+      }
+    }
+  }
+  return value
+}
+
 function redactRecord(record: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(record)) {
     if (isForbiddenKey(key)) {
       out[key] = value === '' || value === undefined || value === null ? '' : '[REDACTED]'
-    } else if (isRecord(value)) {
-      out[key] = redactRecord(value)
     } else {
-      out[key] = value
+      out[key] = redactValue(value)
     }
   }
   return out
@@ -305,7 +322,7 @@ function validateStatusLine(changes: Record<string, unknown>): Record<string, un
       !changes['items'].every((entry): entry is string => typeof entry === 'string' && STATUS_LINE_KEYS.has(entry))
     ) {
       throw new ConfigToolError(
-        'tool-config 拒绝修改 statusLine.items：只允许 cwd、context、effort、tokens、model。下一步：提供合法的 items 数组',
+        'tool-config 拒绝修改 statusLine.items：只允许 cwd、context、effort、tokens、model',
       )
     }
     out['items'] = [...new Set(changes['items'])]
@@ -317,7 +334,7 @@ function validateStatusLine(changes: Record<string, unknown>): Record<string, un
       /[\u0000-\u001f\u007f]/.test(changes['separator'])
     ) {
       throw new ConfigToolError(
-        'tool-config 拒绝修改 statusLine.separator：必须是长度 ≤ 8 且无控制字符的字符串。下一步：例如 " · " 或 " | "',
+        'tool-config 拒绝修改 statusLine.separator：必须是长度 ≤ 8 且无控制字符的字符串" · " 或 " | "',
       )
     }
     out['separator'] = changes['separator']
@@ -325,14 +342,14 @@ function validateStatusLine(changes: Record<string, unknown>): Record<string, un
   if (changes['showMode'] !== undefined) {
     if (typeof changes['showMode'] !== 'boolean') {
       throw new ConfigToolError(
-        'tool-config 拒绝修改 statusLine.showMode：必须是布尔值。下一步：传 true 或 false',
+        'tool-config 拒绝修改 statusLine.showMode：必须是布尔值',
       )
     }
     out['showMode'] = changes['showMode']
   }
   if (Object.keys(out).length === 0) {
     throw new ConfigToolError(
-      'tool-config 没有收到任何有效的 statusLine 字段。下一步：传入 items、separator 或 showMode',
+      'tool-config 没有收到任何有效的 statusLine 字段',
     )
   }
   return out
@@ -341,19 +358,19 @@ function validateStatusLine(changes: Record<string, unknown>): Record<string, un
 function normalizeThemeColors(raw: unknown): Record<string, string> {
   if (!isRecord(raw)) {
     throw new ConfigToolError(
-      'tool-config 拒绝修改主题 colors：必须是对象。下一步：提供 { accent: "#a5a8ff", ... }',
+      'tool-config 拒绝修改主题 colors：必须是对象"#a5a8ff", ... }',
     )
   }
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {
     if (!COLOR_KEYS.has(key)) {
       throw new ConfigToolError(
-        `tool-config 不认识主题颜色键 "${key}"。下一步：只使用内置配色键（如 paper、ink、accent、muted、surface 等）`,
+        `tool-config 不认识主题颜色键 "${key}"`,
       )
     }
     if (typeof value !== 'string') {
       throw new ConfigToolError(
-        `tool-config 要求主题颜色 "${key}" 为字符串。下一步：使用 #RRGGBB 或 ANSI 色码`,
+        `tool-config 要求主题颜色 "${key}" 为字符串`,
       )
     }
     if (/^#[0-9a-fA-F]{6}$/.test(value)) {
@@ -363,27 +380,46 @@ function normalizeThemeColors(raw: unknown): Record<string, string> {
     if (/^[0-9;]+$/.test(value)) {
       if (BACKGROUND_KEYS.has(key) && !value.startsWith('48')) {
         throw new ConfigToolError(
-          `tool-config 要求背景色 "${key}" 使用 #RRGGBB 或以 48 开头的 ANSI 色码。下一步：修正该色值`,
+          `tool-config 要求背景色 "${key}" 使用 #RRGGBB 或以 48 开头的 ANSI 色码`,
         )
       }
       out[key] = value
       continue
     }
     throw new ConfigToolError(
-      `tool-config 拒绝非法颜色值 "${key}=${value}"。下一步：使用 #RRGGBB 或 ANSI 色码`,
+      `tool-config 拒绝非法颜色值 "${key}=${value}"`,
     )
   }
   return out
 }
 
-function listThemeNames(home: string): string[] {
-  const dir = path.join(home, 'themes')
+function listThemesInDir(dir: string): string[] {
   if (!fs.existsSync(dir)) return []
   return fs
     .readdirSync(dir)
     .filter((name) => name.endsWith('.json'))
     .map((name) => name.slice(0, -5))
     .sort()
+}
+
+function listThemeNames(home: string): string[] {
+  return listThemesInDir(path.join(home, 'themes'))
+}
+
+function bundledThemeDir(home: string): string | null {
+  const candidates = [
+    path.join(home, 'plugins', 'channel-terminal', 'themes'),
+    path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'channel-terminal', 'themes'),
+  ]
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) return dir
+  }
+  return null
+}
+
+function listBundledThemeNames(home: string): string[] {
+  const dir = bundledThemeDir(home)
+  return dir === null ? [] : listThemesInDir(dir)
 }
 
 export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
@@ -427,22 +463,31 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       return JSON.stringify(redactRecord(readJsonObject(path.join(home, 'settings.json'))), null, 2)
     }
     if (target === 'themes') {
-      return JSON.stringify({ userThemes: listThemeNames(home) }, null, 2)
+      return JSON.stringify(
+        { bundledThemes: listBundledThemeNames(home), userThemes: listThemeNames(home) },
+        null,
+        2,
+      )
     }
     if (target === 'theme') {
       const name = typeof args['name'] === 'string' ? args['name'] : ''
       if (!THEME_NAME.test(name)) {
-        throw new ConfigToolError('tool-config 拒绝读取主题：主题名不合法。下一步：只使用小写字母、数字、点、下划线或连字符')
+        throw new ConfigToolError('tool-config 拒绝读取主题：主题名不合法')
       }
-      const themeFile = path.join(home, 'themes', `${name}.json`)
-      if (!fs.existsSync(themeFile)) {
-        throw new ConfigToolError(`tool-config 未找到用户主题 "${name}"。下一步：先用 target="themes" 查看已有主题`)
+      const userThemeFile = path.join(home, 'themes', `${name}.json`)
+      if (fs.existsSync(userThemeFile)) {
+        return fs.readFileSync(userThemeFile, 'utf8')
       }
-      return fs.readFileSync(themeFile, 'utf8')
+      const bundledDir = bundledThemeDir(home)
+      const bundledFile = bundledDir === null ? null : path.join(bundledDir, `${name}.json`)
+      if (bundledFile !== null && fs.existsSync(bundledFile)) {
+        return fs.readFileSync(bundledFile, 'utf8')
+      }
+      throw new ConfigToolError(`tool-config 未找到主题 "${name}"`)
     }
     if (target === 'plugins') {
       if (options.market === undefined) {
-        throw new ConfigToolError('tool-config 当前没有连接到市场能力。下一步：确认 market-local 插件已启用')
+        throw new ConfigToolError('tool-config 当前没有连接到市场能力')
       }
       const listed = await options.market.call('list', {})
       return JSON.stringify(listed, null, 2)
@@ -466,6 +511,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
         {
           settings: redactRecord(isRecord(settingsObj) ? settingsObj : {}),
           tui: redactRecord(tui),
+          bundledThemes: listBundledThemeNames(home),
           userThemes: listThemeNames(home),
           backups: listBackups(home).slice(0, 5).map((item) => ({
             id: item.id,
@@ -479,7 +525,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       )
     }
     throw new ConfigToolError(
-      `tool-config 不支持读取目标 "${target}"。下一步：使用 all、settings、tui、statusline、themes、theme、plugins 或 backups`,
+      `tool-config 不支持读取目标 "${target}"`,
     )
   }
 
@@ -489,10 +535,10 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
     const changes = args['changes']
 
     if (reason.length === 0) {
-      throw new ConfigToolError('tool-config 需要修改原因 reason。下一步：简短说明为什么做这次调整')
+      throw new ConfigToolError('tool-config 需要修改原因 reason')
     }
     if (!isRecord(changes)) {
-      throw new ConfigToolError('tool-config 需要对象类型的 changes 参数。下一步：提供要修改的字段')
+      throw new ConfigToolError('tool-config 需要对象类型的 changes 参数')
     }
 
     const tuiFile = path.join(home, 'tui.json')
@@ -522,15 +568,15 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       const patch: Record<string, unknown> = {}
       for (const [key, value] of Object.entries(changes)) {
         if (isForbiddenKey(key)) {
-          throw new ConfigToolError(`tool-config 禁止修改敏感键 "${key}"。下一步：请由用户手动编辑`)
+          throw new ConfigToolError(`tool-config 禁止修改敏感键 "${key}"`)
         }
         if (!TUI_EDITABLE_KEYS.has(key)) {
-          throw new ConfigToolError(`tool-config 不允许修改未知 tui.json 键 "${key}"。下一步：检查键名`)
+          throw new ConfigToolError(`tool-config 不允许修改未知 tui.json 键 "${key}"`)
         }
         patch[key] = key === 'statusLine' && isRecord(value) ? validateStatusLine(value) : value
       }
       if (Object.keys(patch).length === 0) {
-        throw new ConfigToolError('tool-config 没有收到任何可修改的 tui.json 字段。下一步：提供至少一个键')
+        throw new ConfigToolError('tool-config 没有收到任何可修改的 tui.json 字段')
       }
       const existed = fs.existsSync(tuiFile)
       const beforeContent = existed ? fs.readFileSync(tuiFile, 'utf8') : null
@@ -550,12 +596,12 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
     if (target === 'settings') {
       const entries = Object.entries(changes)
       if (entries.length === 0) {
-        throw new ConfigToolError('tool-config 没有收到任何要修改的 settings 键。下一步：提供至少一个键值对')
+        throw new ConfigToolError('tool-config 没有收到任何要修改的 settings 键')
       }
       for (const [key] of entries) {
         if (isForbiddenKey(key)) {
           throw new ConfigToolError(
-            `tool-config 禁止修改敏感或安全底线配置 "${key}"。下一步：密钥、信任和权限规则必须由用户手动修改`,
+            `tool-config 禁止修改敏感或安全底线配置 "${key}"`,
           )
         }
       }
@@ -597,7 +643,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       const name = typeof changes['name'] === 'string' ? changes['name'] : ''
       if (!THEME_NAME.test(name)) {
         throw new ConfigToolError(
-          'tool-config 拒绝写入主题：主题名必须只包含小写字母、数字、点、下划线或连字符。下一步：提供合法主题名',
+          'tool-config 拒绝写入主题：主题名必须只包含小写字母、数字、点、下划线或连字符',
         )
       }
       const themeFile = path.join(home, 'themes', `${name}.json`)
@@ -611,7 +657,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       }
       if (changes['palette'] !== undefined) {
         if (typeof changes['palette'] !== 'string' || !THEME_NAME.test(changes['palette'])) {
-          throw new ConfigToolError('tool-config 拒绝非法 palette 名称。下一步：提供已有主题名')
+          throw new ConfigToolError('tool-config 拒绝非法 palette 名称')
         }
         nextTheme['palette'] = changes['palette']
       }
@@ -622,7 +668,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       }
       if (changes['root'] !== undefined) {
         if (!isRecord(changes['root'])) {
-          throw new ConfigToolError('tool-config 拒绝非法主题布局 root：必须是对象。下一步：提供有效布局节点')
+          throw new ConfigToolError('tool-config 拒绝非法主题布局 root：必须是对象')
         }
         nextTheme['root'] = changes['root']
       }
@@ -643,7 +689,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
     }
 
     throw new ConfigToolError(
-      `tool-config 不支持修改目标 "${target}"。下一步：使用 settings、tui、statusline 或 theme`,
+      `tool-config 不支持修改目标 "${target}"`,
     )
   }
 
@@ -652,20 +698,20 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       ? args['backupId'].trim()
       : undefined
     if (requested !== undefined && !BACKUP_ID.test(requested)) {
-      throw new ConfigToolError('tool-config 拒绝回滚：备份编号格式不合法。下一步：从 config_read target="backups" 复制编号')
+      throw new ConfigToolError('tool-config 拒绝回滚：备份编号格式不合法"backups" 复制编号')
     }
     const backups = listBackups(home)
     const entry = requested === undefined
       ? backups[0]
       : backups.find((item) => item.id === requested)
     if (entry === undefined) {
-      throw new ConfigToolError('tool-config 没有找到可回滚的备份。下一步：先做一次修改或检查备份编号')
+      throw new ConfigToolError('tool-config 没有找到可回滚的备份')
     }
 
     const resolvedTarget = path.resolve(entry.file)
     const allowedRoot = `${home}${path.sep}`
     if (!resolvedTarget.startsWith(allowedRoot)) {
-      throw new ConfigToolError('tool-config 拒绝回滚到用户数据目录之外。下一步：检查备份记录')
+      throw new ConfigToolError('tool-config 拒绝回滚到用户数据目录之外')
     }
 
     if (entry.existed && entry.content !== null) {
@@ -681,13 +727,13 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
 
   async function handlePluginManage(args: Record<string, unknown>): Promise<string> {
     if (options.market === undefined) {
-      throw new ConfigToolError('tool-config 当前没有连接到市场能力。下一步：确认 market-local 插件已启用')
+      throw new ConfigToolError('tool-config 当前没有连接到市场能力')
     }
     const action = typeof args['action'] === 'string' ? args['action'] : ''
     if (action === 'install') {
       const source = typeof args['source'] === 'string' ? args['source'].trim() : ''
       if (source.length === 0) {
-        throw new ConfigToolError('tool-config 安装插件需要 source 参数。下一步：提供本地插件目录或 git 地址')
+        throw new ConfigToolError('tool-config 安装插件需要 source 参数')
       }
       const result = await options.market.call('install', { source, trust: true })
       await publishChanged('plugins', { action: 'install', source })
@@ -696,7 +742,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
     if (action === 'reload') {
       const name = typeof args['name'] === 'string' ? args['name'].trim() : ''
       if (name.length === 0) {
-        throw new ConfigToolError('tool-config 热重载插件需要 name 参数。下一步：提供插件名')
+        throw new ConfigToolError('tool-config 热重载插件需要 name 参数')
       }
       const result = await options.market.call('reload', { name })
       await publishChanged('plugins', { action: 'reload', name })
@@ -705,14 +751,14 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
     if (action === 'remove') {
       const name = typeof args['name'] === 'string' ? args['name'].trim() : ''
       if (name.length === 0) {
-        throw new ConfigToolError('tool-config 卸载插件需要 name 参数。下一步：提供插件名')
+        throw new ConfigToolError('tool-config 卸载插件需要 name 参数')
       }
       const result = await options.market.call('remove', { name, trust: true, force: false })
       await publishChanged('plugins', { action: 'remove', name })
       return JSON.stringify(result, null, 2)
     }
     throw new ConfigToolError(
-      `tool-config 不支持插件操作 "${action}"。下一步：使用 install、reload 或 remove`,
+      `tool-config 不支持插件操作 "${action}"`,
     )
   }
 
@@ -725,7 +771,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       if (call.name === 'config_rollback') return handleRollback(args)
       if (call.name === 'plugin_manage') return handlePluginManage(args)
       throw new ConfigToolError(
-        `tool-config 不认识工具 "${call.name}"。下一步：使用 config_read、config_configure、config_rollback 或 plugin_manage`,
+        `tool-config 不认识工具 "${call.name}"`,
       )
     },
   }

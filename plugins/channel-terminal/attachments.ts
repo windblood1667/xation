@@ -54,14 +54,14 @@ function attachmentText(language: TuiLanguage): AttachmentText {
       detachedOne: (name) => `已移除图片：${name}`,
       noAttachments: '还没有待发送图片；用 /attach 添加',
       invalidIndex: (raw) => `没有这张待发送图片：${raw}；用 /detach 查看并清空`,
-      unreadable: (target, error) => `读取图片失败：${target}（${error}）。下一步：检查路径和权限`,
-      notFile: (target) => `不是普通文件：${target}。下一步：指向一张图片文件`,
+      unreadable: (target, error) => `读取图片失败：${target}（${error}）`,
+      notFile: (target) => `不是普通文件：${target}`,
       tooLarge: (target, maxMb) =>
-        `图片太大：${target}（上限 ${maxMb} MB）。下一步：压缩或裁剪后重试`,
+        `图片太大：${target}（上限 ${maxMb} MB）`,
       unsupported: (target) =>
-        `不支持的图片格式：${target}。下一步：使用 PNG、JPEG、WebP 或 GIF`,
+        `不支持的图片格式：${target}`,
       clipboardFailed:
-        '读取剪贴板图片失败。下一步：复制一张图片后重试，或改用 /attach <图片路径>',
+        '读取剪贴板图片失败',
       imageCount: (count) => `${count} 张图片`,
     }
   }
@@ -76,14 +76,14 @@ function attachmentText(language: TuiLanguage): AttachmentText {
     noAttachments: 'No pending images; add one with /attach',
     invalidIndex: (raw) => `No pending image at index ${raw}; use /detach to clear all`,
     unreadable: (target, error) =>
-      `Failed to read image: ${target} (${error}). Next step: check the path and permissions`,
-    notFile: (target) => `Not a regular file: ${target}. Next step: point to an image file`,
+      `Failed to read image: ${target} (${error})`,
+    notFile: (target) => `Not a regular file: ${target}`,
     tooLarge: (target, maxMb) =>
-      `Image is too large: ${target} (limit ${maxMb} MB). Next step: compress or crop it`,
+      `Image is too large: ${target} (limit ${maxMb} MB)`,
     unsupported: (target) =>
-      `Unsupported image: ${target}. Next step: use PNG, JPEG, WebP, or GIF`,
+      `Unsupported image: ${target}`,
     clipboardFailed:
-      'Failed to read an image from the clipboard. Next step: copy an image and retry, or use /attach <path>',
+      'Failed to read an image from the clipboard',
     imageCount: (count) => `${count} image${count === 1 ? '' : 's'}`,
   }
 }

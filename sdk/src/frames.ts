@@ -10,7 +10,7 @@ export type Message = Record<string, unknown>
 export function writeFrame(stream: Writable, message: Message): void {
   const payload = Buffer.from(JSON.stringify(message), 'utf8')
   if (payload.length > MAX_FRAME) {
-    throw new Error('消息太大。下一步：拆成多条消息')
+    throw new Error('消息太大')
   }
 
   const header = Buffer.alloc(4)

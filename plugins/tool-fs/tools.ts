@@ -18,7 +18,7 @@ const CHECKPOINT_KEEP = 20
 function parsePositiveIntArg(value: unknown, field: string): number | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value) || value < 1) {
-    throw new Error(`read 的 ${field} 必须是大于等于 1 的整数。下一步：传入合法的 ${field} 后重试`)
+    throw new Error(`read 的 ${field} 必须是大于等于 1 的整数`)
   }
   return value
 }
@@ -46,7 +46,7 @@ function readFileSlice(
 
   if (options.size > MAX_PAGINATED_FILE_BYTES) {
     throw new Error(
-      `文件超过分页读取上限（${options.size} 字节）。下一步：改用 grep 定向检索或缩小文件`,
+      `文件超过分页读取上限（${options.size} 字节）`,
     )
   }
 
@@ -127,7 +127,7 @@ function git(workspace: string, args: readonly string[]): string {
   if (result.error !== undefined || result.status !== 0) {
     const detail = (result.stderr || result.stdout || result.error?.message || '').trim()
     throw new Error(
-      `git ${args.join(' ')} 失败：${detail || '没有输出'}。下一步：确认这是 git 仓库且工作区干净`,
+      `git ${args.join(' ')} 失败：${detail || '没有输出'}`,
     )
   }
 
@@ -136,7 +136,7 @@ function git(workspace: string, args: readonly string[]): string {
 
 function branchName(value: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes('..') || value.startsWith('-')) {
-    throw new Error(`分支名不合法：${value}。下一步：只用字母、数字、点、下划线、斜杠`)
+    throw new Error(`分支名不合法：${value}`)
   }
   return value
 }
@@ -411,12 +411,12 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         case 'read': {
           const target = inside(workspace, String(call.args['path'] ?? ''))
           const stats = fs.statSync(target)
-          if (!stats.isFile()) throw new Error(`${target} 不是文件。下一步：用 list 查看目录`)
+          if (!stats.isFile()) throw new Error(`${target} 不是文件`)
           const offset = parsePositiveIntArg(call.args['offset'], 'offset')
           const limit = parsePositiveIntArg(call.args['limit'], 'limit')
           const rawLineNumbers = call.args['lineNumbers']
           if (rawLineNumbers !== undefined && typeof rawLineNumbers !== 'boolean') {
-            throw new Error('read 的 lineNumbers 必须是布尔值。下一步：传入 true 或 false')
+            throw new Error('read 的 lineNumbers 必须是布尔值')
           }
           return readFileSlice(target, {
             offset,
@@ -431,7 +431,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           const content = String(call.args['content'] ?? '')
           const parent = path.dirname(target)
           if (!fs.existsSync(parent)) {
-            throw new Error(`目录不存在：${parent}。下一步：先创建目录，或换一个已存在的路径`)
+            throw new Error(`目录不存在：${parent}`)
           }
           if (!fs.existsSync(target)) {
             snapshot(target)
@@ -448,34 +448,34 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         case 'edit': {
           const target = inside(workspace, String(call.args['path'] ?? ''))
           if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-            throw new Error(`要修改的文件不存在：${target}。下一步：先用 read 确认路径`)
+            throw new Error(`要修改的文件不存在：${target}`)
           }
 
           const raw = call.args['edits']
           if (!Array.isArray(raw) || raw.length === 0) {
-            throw new Error('edit 需要至少一项替换。下一步：提供 edits 数组')
+            throw new Error('edit 需要至少一项替换')
           }
 
           let content = fs.readFileSync(target, 'utf8')
           let applied = 0
           for (const entry of raw) {
             if (entry === null || typeof entry !== 'object') {
-              throw new Error('edit 的替换项格式不对。下一步：每个替换项提供 oldText 和 newText')
+              throw new Error('edit 的替换项格式不对')
             }
             const record = entry as { oldText?: unknown; newText?: unknown }
             const oldText = typeof record.oldText === 'string' ? record.oldText : ''
             const newText = typeof record.newText === 'string' ? record.newText : ''
             if (oldText.length === 0) {
-              throw new Error('edit 的 oldText 不能为空。下一步：给出足够的上下文，让替换唯一命中')
+              throw new Error('edit 的 oldText 不能为空')
             }
 
             const first = content.indexOf(oldText)
             if (first === -1) {
-              throw new Error(`没有找到要替换的文本：${oldText.slice(0, 80)}。下一步：先 read 文件并复制准确原文`)
+              throw new Error(`没有找到要替换的文本：${oldText.slice(0, 80)}`)
             }
             const second = content.indexOf(oldText, first + oldText.length)
             if (second !== -1) {
-              throw new Error(`要替换的文本出现多次：${oldText.slice(0, 80)}。下一步：补充上下文，保证只命中一处`)
+              throw new Error(`要替换的文本出现多次：${oldText.slice(0, 80)}`)
             }
 
             content = content.slice(0, first) + newText + content.slice(first + oldText.length)
@@ -535,7 +535,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
 
           if (checkpoint === null) {
             throw new Error(
-              `没有可回退的检查点${target === undefined ? '' : `：${wanted}`}。下一步：先写入一次文件再回退`,
+              `没有可回退的检查点${target === undefined ? '' : `：${wanted}`}`,
             )
           }
 
@@ -551,12 +551,12 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           if (action === 'list') return git(workspace, ['worktree', 'list', '--porcelain'])
 
           if (relative.length === 0) {
-            throw new Error(`worktree ${action} 需要 path。下一步：给出工作目录内的相对路径`)
+            throw new Error(`worktree ${action} 需要 path`)
           }
 
           const target = inside(workspace, relative)
           if (target === workspace) {
-            throw new Error('worktree 不能直接占用工作目录本身。下一步：用一个子目录，例如 .worktrees/name')
+            throw new Error('worktree 不能直接占用工作目录本身')
           }
 
           if (action === 'create') {
@@ -570,7 +570,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
 
           if (action === 'remove') return git(workspace, ['worktree', 'remove', target])
 
-          throw new Error(`未知 worktree 操作：${action}。下一步：用 list / create / remove`)
+          throw new Error(`未知 worktree 操作：${action}`)
         }
 
         case 'list': {
@@ -595,7 +595,7 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
               return options.lsp.rename(file, line, character, String(call.args['newName'] ?? ''))
             }
           }
-          throw new Error(`没有这个工具：${call.name}。下一步：向 list 查询可用工具`)
+          throw new Error(`没有这个工具：${call.name}`)
       }
     },
 

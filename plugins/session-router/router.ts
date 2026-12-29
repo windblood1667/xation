@@ -53,7 +53,7 @@ export function createRouter(options: RouterOptions): Router {
   function defaultStorage(): string {
     const name = defaultName()
     if (name.length === 0) {
-      throw new Error('没有安装会话存储插件。下一步：安装至少一个会话存储插件')
+      throw new Error('没有安装会话存储插件')
     }
     return name
   }
@@ -63,7 +63,7 @@ export function createRouter(options: RouterOptions): Router {
     if (found === undefined) {
       const names = available().join('、')
       throw new Error(
-        `没有安装存储后端 ${name}。可用：${names.length > 0 ? names : '无'}。下一步：先 /storage 查看可用后端，或安装对应存储插件`,
+        `没有安装存储后端 ${name}。可用：${names.length > 0 ? names : '无'}`,
       )
     }
     return found
@@ -114,7 +114,7 @@ export function createRouter(options: RouterOptions): Router {
       if (restored !== null) return restored
     }
 
-    throw new Error(`会话索引损坏：${indexFile}。下一步：备份后删除该文件，或从同目录的 .bak 恢复`)
+    throw new Error(`会话索引损坏：${indexFile}`)
   }
 
   function writeIndex(data: IndexData): void {
@@ -138,7 +138,7 @@ export function createRouter(options: RouterOptions): Router {
     if (entry !== undefined) {
       if (!byName.has(entry.storage)) {
         throw new Error(
-          `会话 ${sessionId} 使用的存储 ${entry.storage} 未安装。下一步：安装对应插件，或把它转换到已安装的存储`,
+          `会话 ${sessionId} 使用的存储 ${entry.storage} 未安装`,
         )
       }
       return entry.storage
@@ -219,13 +219,13 @@ export function createRouter(options: RouterOptions): Router {
   async function convert(input: { sessionId: string; storage: string }): Promise<ConversionResult> {
     const from = await findStorage(input.sessionId)
     if (from === null) {
-      throw new Error(`会话不存在：${input.sessionId}。下一步：先用 /sessions 查看`)
+      throw new Error(`会话不存在：${input.sessionId}`)
     }
 
     const target = backendOf(input.storage)
     const source = await backendOf(from).load({ sessionId: input.sessionId })
     if (source === null) {
-      throw new Error(`会话读取失败：${input.sessionId}。下一步：检查源存储文件是否完好`)
+      throw new Error(`会话读取失败：${input.sessionId}`)
     }
 
     if (from === input.storage) {
@@ -246,7 +246,7 @@ export function createRouter(options: RouterOptions): Router {
       const written = await target.load({ sessionId: input.sessionId })
       if (!sameRecords(source.records, written?.records ?? [])) {
         throw new Error(
-          `转换校验失败：${input.sessionId}。下一步：源会话未删除，可以重试`,
+          `转换校验失败：${input.sessionId}`,
         )
       }
     } catch (error) {

@@ -49,7 +49,7 @@ const runtime = await serve({
     setWorkspace: async (payload) => {
       const target = path.resolve(String((payload as { path?: unknown }).path ?? ''))
       if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
-        throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
+        throw new Error(`工作目录不存在：${target}`)
       }
 
       process.chdir(target)

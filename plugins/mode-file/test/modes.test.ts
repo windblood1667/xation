@@ -45,7 +45,7 @@ test('切换模式会同步底层策略，并拒绝未知模式', async () => {
   assert.equal(store.current().name, 'chat')
   assert.deepEqual(applied, ['deny'])
 
-  await assert.rejects(() => store.set('nonexistent'), /下一步/)
+  await assert.rejects(() => store.set('nonexistent'), /./)
 })
 
 test('用户模式目录可新增自定义模式并支持 reload 生效', async () => {

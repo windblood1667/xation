@@ -151,7 +151,7 @@ test('resume: 恢复时使用会话记录里的真实用量', async () => {
   assert.equal((await loop.sessionStatus()).tokens, 300)
 })
 
-test('resume: 不存在的会话给出下一步', async () => {
+test('resume: 不存在的会话报错并点名会话 ID', async () => {
   const loop = createTurn(stub(), stub(), stub(), sessionClient(), stub())
-  await assert.rejects(() => loop.resume({ sessionId: 'missing' }), /\/sessions/)
+  await assert.rejects(() => loop.resume({ sessionId: 'missing' }), /missing/)
 })

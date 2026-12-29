@@ -96,7 +96,7 @@ function collectFiles(
 ): string[] {
   const root = insideWorkspace(workspace, base)
   if (!fs.existsSync(root)) {
-    throw new Error(`搜索目录不存在：${base}。下一步：用 list 查看工作目录`)
+    throw new Error(`搜索目录不存在：${base}`)
   }
 
   const stats = fs.statSync(root)
@@ -113,7 +113,7 @@ function collectFiles(
 export function globFiles(input: GlobInput): string {
   const pattern = input.pattern.trim()
   if (pattern.length === 0) {
-    throw new Error('glob 需要文件模式。下一步：例如传 **/*.ts')
+    throw new Error('glob 需要文件模式')
   }
 
   const limit = normalizedLimit(input.limit, DEFAULT_LIMIT, MAX_LIMIT)
@@ -156,7 +156,7 @@ function quote(lines: readonly string[], index: number, context: number): string
 export function grepFiles(input: GrepInput): string {
   const source = input.pattern
   if (source.length === 0) {
-    throw new Error('grep 需要匹配模式。下一步：传一个正则或文本模式')
+    throw new Error('grep 需要匹配模式')
   }
 
   let expression: RegExp
@@ -164,7 +164,7 @@ export function grepFiles(input: GrepInput): string {
     expression = new RegExp(source, input.caseSensitive === false ? 'i' : '')
   } catch (error) {
     throw new Error(
-      `grep 模式无法解析：${error instanceof Error ? error.message : String(error)}。下一步：修正正则表达式`,
+      `grep 模式无法解析：${error instanceof Error ? error.message : String(error)}`,
     )
   }
 

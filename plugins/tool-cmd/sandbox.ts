@@ -11,7 +11,7 @@ export interface SandboxPlan {
 
 export class SandboxUnavailableError extends Error {
   constructor(reason: string) {
-    super(`${reason}。下一步：安装对应沙箱工具，或用 XATION_SANDBOX=off 显式关闭`)
+    super(`${reason}`)
     this.name = 'SandboxUnavailableError'
   }
 }

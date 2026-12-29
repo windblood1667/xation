@@ -25,14 +25,14 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 
 function record(value: unknown, path: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${path} 必须是对象。下一步：检查 UI 注册参数`)
+    throw new TypeError(`${path} 必须是对象`)
   }
   return value as Record<string, unknown>
 }
 
 function text(value: unknown, path: string, max = 4096): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > max) {
-    throw new TypeError(`${path} 必须是不超过 ${max} 字符的字符串。下一步：检查 UI 注册参数`)
+    throw new TypeError(`${path} 必须是不超过 ${max} 字符的字符串`)
   }
   return value
 }
@@ -40,7 +40,7 @@ function text(value: unknown, path: string, max = 4096): string {
 function id(value: unknown, path: string): string {
   const result = text(value, path, 128)
   if (!ID.test(result)) {
-    throw new TypeError(`${path} 只能包含字母、数字、点、下划线和连字符。下一步：检查 UI 注册参数`)
+    throw new TypeError(`${path} 只能包含字母、数字、点、下划线和连字符`)
   }
   return result
 }
@@ -60,11 +60,11 @@ function componentOf(value: unknown): UiComponentRegistration {
           })
         : null
   if (actions === null) {
-    throw new TypeError('component.actions 必须是数组。下一步：检查 UI 注册参数')
+    throw new TypeError('component.actions 必须是数组')
   }
   const height = raw['height']
   if (height !== undefined && (typeof height !== 'number' || !Number.isInteger(height) || height < 1 || height > 200)) {
-    throw new TypeError('component.height 必须是 1 到 200 的整数。下一步：检查 UI 注册参数')
+    throw new TypeError('component.height 必须是 1 到 200 的整数')
   }
   return {
     id: id(raw['id'], 'component.id'),
@@ -72,7 +72,7 @@ function componentOf(value: unknown): UiComponentRegistration {
     body: typeof raw['body'] === 'string' && raw['body'].length <= 16_384
       ? raw['body']
       : (() => {
-          throw new TypeError('component.body 必须是不超过 16384 字符的字符串。下一步：检查 UI 注册参数')
+          throw new TypeError('component.body 必须是不超过 16384 字符的字符串')
         })(),
     ...(height === undefined ? {} : { height }),
     ...(actions === undefined ? {} : { actions }),
@@ -136,7 +136,7 @@ export function createUiRegistry() {
       const component = componentOf(raw['component'])
       const existing = components.get(component.id)
       if (existing !== undefined && existing.owner !== owner) {
-        throw new Error(`UI 组件 ${component.id} 已被 ${existing.owner} 占用。下一步：使用带插件前缀的组件 id`)
+        throw new Error(`UI 组件 ${component.id} 已被 ${existing.owner} 占用`)
       }
       components.set(component.id, { owner, component })
       changed()
@@ -160,7 +160,7 @@ export function createUiRegistry() {
       const variable = variableOf(raw['variable'])
       const existing = variables.get(variable.id)
       if (existing !== undefined && existing.owner !== owner) {
-        throw new Error(`UI 变量 ${variable.id} 已被 ${existing.owner} 占用。下一步：使用带插件前缀的变量名`)
+        throw new Error(`UI 变量 ${variable.id} 已被 ${existing.owner} 占用`)
       }
       variables.set(variable.id, { owner, variable })
       changed()
@@ -252,13 +252,13 @@ export function createUiRegistry() {
       const actionId = id(raw['actionId'], 'actionId')
       const component = components.get(componentId)
       if (component === undefined) {
-        throw new Error(`UI 组件 ${componentId} 未注册。下一步：检查提供它的插件是否已启动`)
+        throw new Error(`UI 组件 ${componentId} 未注册`)
       }
       const presence = owners.get(component.owner)
       if (presence === undefined) {
         const queue = pendingActions.get(component.owner) ?? []
         if (queue.length >= 128) {
-          throw new Error(`UI 组件 ${componentId} 积压了过多操作。下一步：等待提供者连接`)
+          throw new Error(`UI 组件 ${componentId} 积压了过多操作`)
         }
         queue.push({
           requestId: `ui-${++sequence}`,
@@ -270,7 +270,7 @@ export function createUiRegistry() {
         return { delivered: 1 }
       }
       if (presence.queue.length >= 128) {
-        throw new Error(`UI 组件 ${componentId} 积压了过多操作。下一步：等待当前操作完成`)
+        throw new Error(`UI 组件 ${componentId} 积压了过多操作`)
       }
       presence.queue.push({
         requestId: `ui-${++sequence}`,

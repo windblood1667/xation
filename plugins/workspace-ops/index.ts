@@ -25,7 +25,7 @@ function currentDir(): string {
 
 function currentSwitcher(): ReturnType<typeof createWorkspaceSwitch> {
   if (switchWorkspace === undefined) {
-    throw new Error('工作区插件还没装配完成。下一步：确认宿主已启动')
+    throw new Error('工作区插件还没装配完成')
   }
   return switchWorkspace
 }

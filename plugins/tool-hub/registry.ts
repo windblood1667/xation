@@ -23,14 +23,14 @@ export interface ToolSourceRegistry {
 
 function record(value: unknown, field: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${field} 必须是对象。下一步：检查工具来源登记参数`)
+    throw new TypeError(`${field} 必须是对象`)
   }
   return value as Record<string, unknown>
 }
 
 function nonEmpty(value: unknown, field: string, max = 512): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > max) {
-    throw new TypeError(`${field} 必须是非空字符串（不超过 ${max} 字符）。下一步：检查工具来源登记参数`)
+    throw new TypeError(`${field} 必须是非空字符串（不超过 ${max} 字符）`)
   }
   return value
 }
@@ -38,7 +38,7 @@ function nonEmpty(value: unknown, field: string, max = 512): string {
 function identifier(value: unknown, field: string): string {
   const text = nonEmpty(value, field, 128)
   if (!ID.test(text)) {
-    throw new TypeError(`${field} 只能包含字母、数字、点、冒号、下划线和连字符。下一步：更换合法的工具来源名称`)
+    throw new TypeError(`${field} 只能包含字母、数字、点、冒号、下划线和连字符`)
   }
   return text
 }
@@ -67,7 +67,7 @@ export function createToolSourceRegistry(
 
       const existing = entries.get(name)
       if (existing !== undefined && existing.owner !== owner) {
-        throw new Error(`工具来源 ${name} 已被 ${existing.owner} 占用。下一步：更换唯一的来源名称`)
+        throw new Error(`工具来源 ${name} 已被 ${existing.owner} 占用`)
       }
       if (existing !== undefined) {
         existing.close()

@@ -25,10 +25,10 @@ export async function testConnection(
     return reply.trim()
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error(`${copy.timeout(timeoutMs)}。下一步：确认网络、端点与密钥`)
+      throw new Error(`${copy.timeout(timeoutMs)}`)
     }
     if (error instanceof Error) throw error
-    throw new Error(`${copy.failed}。下一步：确认网络、端点与密钥`)
+    throw new Error(`${copy.failed}`)
   } finally {
     clearTimeout(timer)
   }

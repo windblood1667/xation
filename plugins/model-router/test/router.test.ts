@@ -175,7 +175,7 @@ test('model-router: 无后端或未知协议报可读错误（含下一步与可
         // 期望抛错
       }
     },
-    /没有可用的模型后端.*下一步/,
+    /没有可用的模型后端/,
   )
 
   const c1 = new AbortController()
@@ -190,7 +190,7 @@ test('model-router: 无后端或未知协议报可读错误（含下一步与可
         // 期望抛错
       }
     },
-    /unknown-x.*echo.*下一步/,
+    /unknown-x.*echo/,
   )
   await handle.close()
 })
@@ -222,7 +222,7 @@ test('model-router: 异主重名被拒；同主热重载替换旧项且旧流退
       )
       await iter[Symbol.asyncIterator]().next()
     },
-    /owner-a.*下一步/,
+    /owner-a/,
   )
 
   const c2 = new AbortController()
@@ -261,7 +261,7 @@ test('model-router: describe 与 discover 正确路由，缺失 discover 回退 
       return {
         backend: makeBackend(name, owner, protocols, 'm', {
           discover: async () => {
-            throw new Error('peer → discover：没有这个方法。下一步：检查插件状态')
+            throw new Error('peer → discover：没有这个方法检查插件状态')
           },
         }),
         close() {},

@@ -103,7 +103,7 @@ export function createSettings(
 
     set({ key, value }) {
       if (key.trim().length === 0) {
-        throw new Error('设置键不能为空。下一步：用一个带点的名字，例如 model.baseUrl')
+        throw new Error('设置键不能为空')
       }
       const data = read()
       data[key] = value
@@ -115,21 +115,21 @@ export function createSettings(
     register({ plugin, items }) {
       const name = cleanLabel(plugin)
       if (name.length === 0 || !KEY.test(name)) {
-        throw new Error('插件名不能为空，且只能包含字母、数字、点、下划线、连字符。下一步：用插件清单里的 name')
+        throw new Error('插件名不能为空，且只能包含字母、数字、点、下划线、连字符')
       }
       if (!Array.isArray(items)) {
-        throw new Error('配置项必须是数组。下一步：提供 key、label、kind')
+        throw new Error('配置项必须是数组')
       }
 
       const keys = new Set<string>()
       const normalized = items.map((item) => {
         if (!isField(item)) {
           throw new Error(
-            `配置项不合法：${JSON.stringify(item)}。下一步：key 用字母数字点下划线，kind 用 boolean/choice/text/secret`,
+            `配置项不合法：${JSON.stringify(item)}`,
           )
         }
         if (keys.has(item.key)) {
-          throw new Error(`配置键重复：${item.key}。下一步：同一插件内每个 key 只能注册一次`)
+          throw new Error(`配置键重复：${item.key}`)
         }
         keys.add(item.key)
         return {

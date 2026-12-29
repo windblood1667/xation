@@ -37,7 +37,7 @@ function collectProtocols(backends: readonly ModelBackend[]): string[] {
 function pickBackend(backends: readonly ModelBackend[], rawProtocol: string | undefined): ModelBackend {
   const first = backends[0]
   if (first === undefined) {
-    throw new Error('没有可用的模型后端。下一步：安装并启用至少一个模型插件')
+    throw new Error('没有可用的模型后端')
   }
 
   const requested = normalizeProtocol(rawProtocol)
@@ -51,7 +51,7 @@ function pickBackend(backends: readonly ModelBackend[], rawProtocol: string | un
     if (requested !== 'auto') {
       const available = collectProtocols(backends).join(', ')
       throw new Error(
-        `未找到支持协议 ${requested} 的模型后端（当前可用：${available}）。下一步：切换到已安装的模型协议或安装对应模型插件`,
+        `未找到支持协议 ${requested} 的模型后端（当前可用：${available}）`,
       )
     }
   }

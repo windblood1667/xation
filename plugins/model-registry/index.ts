@@ -8,7 +8,7 @@ let registry: ReturnType<typeof createModelRegistry> | undefined
 
 function current(): ReturnType<typeof createModelRegistry> {
   if (registry === undefined) {
-    throw new Error('模型档案插件还没装配完成。下一步：确认宿主已启动')
+    throw new Error('模型档案插件还没装配完成')
   }
   return registry
 }

@@ -55,7 +55,7 @@ export function dial(address: string, port?: number, signal?: AbortSignal): Prom
     const timer = setTimeout(() => {
       cleanup()
       socket.destroy()
-      reject(new Error(`插件连接超时：${address}。下一步：检查插件是否运行`))
+      reject(new Error(`插件连接超时：${address}`))
     }, 10_000)
 
     const cleanup = () => {

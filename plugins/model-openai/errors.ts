@@ -12,7 +12,7 @@ export class ModelNotConfiguredError extends ModelError {
   constructor(missing: readonly string[]) {
     super(
       'MODEL_NOT_CONFIGURED',
-      `未配置模型：缺少 ${missing.join('、')}。下一步：设置这些环境变量后重试。`,
+      `未配置模型：缺少 ${missing.join('、')}`,
     )
   }
 }
@@ -29,7 +29,7 @@ export class ProtocolUnsupportedError extends ModelError {
   constructor(protocol: string, status: number, body: string) {
     super(
       'MODEL_PROTOCOL_UNSUPPORTED',
-      `请求失败（${status}）：${extractError(body)}。下一步：将模型协议设为 Responses 后重试，或换一个支持 Chat Completions 的模型。`,
+      `请求失败（${status}）：${extractError(body)}`,
     )
     this.protocol = protocol
   }

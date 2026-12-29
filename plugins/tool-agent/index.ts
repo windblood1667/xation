@@ -10,7 +10,7 @@ let subagents: ReturnType<typeof createSubagents> | undefined
 let sources: ToolSources | undefined
 
 function current(): ReturnType<typeof createSubagents> {
-  if (subagents === undefined) throw new Error('子代理还没装配完成。下一步：确认宿主已启动')
+  if (subagents === undefined) throw new Error('子代理还没装配完成')
   return subagents
 }
 
@@ -36,7 +36,7 @@ await serve({
           ? (input.args as Record<string, unknown>)
           : {}
       if (name !== 'agent') {
-        throw new Error(`没有这个工具：${name}。下一步：向 list 查询可用工具`)
+        throw new Error(`没有这个工具：${name}`)
       }
       return current().run(args, context.signal)
     },
@@ -50,7 +50,7 @@ await serve({
           ? (input.args as Record<string, unknown>)
           : {}
       if (name !== 'agent') {
-        throw new Error(`没有这个工具：${name}。下一步：向 list 查询可用工具`)
+        throw new Error(`没有这个工具：${name}`)
       }
       const sessionId =
         typeof input.sessionId === 'string' && input.sessionId.length > 0
@@ -71,7 +71,7 @@ await serve({
     setWorkspace: async (payload) => {
       const target = path.resolve(String((payload as { path?: unknown }).path ?? ''))
       if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
-        throw new Error(`工作目录不存在：${target}。下一步：确认路径是一个目录`)
+        throw new Error(`工作目录不存在：${target}`)
       }
       const pool = sources
       const result =

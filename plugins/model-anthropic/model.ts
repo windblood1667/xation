@@ -80,7 +80,7 @@ export class ModelNotConfiguredError extends ModelError {
   constructor(missing: readonly string[]) {
     super(
       'MODEL_NOT_CONFIGURED',
-      `未配置模型：缺少 ${missing.join('、')}。下一步：设置这些环境变量后重试。`,
+      `未配置模型：缺少 ${missing.join('、')}`,
     )
   }
 }
@@ -328,13 +328,13 @@ export function createModel(options: AnthropicOptions): ChatModel {
             retryDelay = retryDelayMs(response, attempt, baseRetryMs)
           } else {
             throw new ModelRequestError(
-              `请求失败（${response.status}）：${extractError(body)}。下一步：检查密钥、地址与模型名后重试。`,
+              `请求失败（${response.status}）：${extractError(body)}`,
             )
           }
         } else {
 
       if (response.body === null) {
-        throw new ModelRequestError('响应没有内容。下一步：确认服务端支持流式输出后重试。')
+        throw new ModelRequestError('响应没有内容')
       }
 
       const reader = response.body.getReader()
@@ -356,7 +356,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
           try {
             payload = JSON.parse(event)
           } catch {
-            throw new ModelRequestError('流式数据无法解析。下一步：确认端点兼容 Anthropic 流式格式')
+            throw new ModelRequestError('流式数据无法解析')
           }
           if (!isRecord(payload)) continue
 
@@ -422,7 +422,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
               const error = payload['error']
               const detail = isRecord(error) ? error['message'] : error
               throw new ModelRequestError(
-                `服务端在流中报错：${typeof detail === 'string' ? detail : '未说明原因'}。下一步：检查配额后重试。`,
+                `服务端在流中报错：${typeof detail === 'string' ? detail : '未说明原因'}`,
               )
             }
           }
@@ -467,7 +467,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
 
       if (!finished && !streamOptions.signal.aborted) {
         throw new ModelRequestError(
-          '流在结束事件前断开，回答可能不完整。下一步：重试一次，或检查端点兼容性。',
+          '流在结束事件前断开，回答可能不完整',
         )
       }
 
@@ -483,7 +483,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
             args = JSON.parse(block.args)
           } catch {
             throw new ModelRequestError(
-              `工具参数不是合法 JSON：${block.args.slice(0, 120)}。下一步：检查模型输出`,
+              `工具参数不是合法 JSON：${block.args.slice(0, 120)}`,
             )
           }
         }
@@ -529,7 +529,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
         retryDelay = retryDelayMs(undefined, attempt, baseRetryMs)
       } else {
         if (controller.signal.aborted) {
-          throw new ModelRequestError(`请求超时（${timeoutMs} 毫秒）。下一步：网络恢复后重试`, {
+          throw new ModelRequestError(`请求超时（${timeoutMs} 毫秒）`, {
             cause: error,
           })
         }
@@ -537,7 +537,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
         if (error instanceof ModelError) throw error
 
         throw new ModelRequestError(
-          `请求失败：${error instanceof Error ? String(error) : '未知原因'}。下一步：检查网络与地址后重试。`,
+          `请求失败：${error instanceof Error ? String(error) : '未知原因'}`,
           { cause: error },
         )
       }
@@ -556,7 +556,7 @@ export function createModel(options: AnthropicOptions): ChatModel {
           yield { type: 'done', reason: 'aborted' }
           return
         }
-        throw new ModelRequestError('重试等待被意外中断。下一步：重试请求')
+        throw new ModelRequestError('重试等待被意外中断')
       }
       attempt += 1
       continue
