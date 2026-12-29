@@ -144,35 +144,6 @@ const drawXation = (() => {
       ctx.fill(chip.path)
       ctx.restore()
     }
-    const blade = (x1,y1,x2,y2,alpha) => {
-      if (alpha <= 0) return
-      ctx.save()
-      ctx.strokeStyle = ink
-      ctx.globalAlpha = alpha * .16
-      ctx.lineWidth = 4.5
-      ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke()
-      ctx.globalAlpha = alpha
-      ctx.lineWidth = 1.45
-      ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke()
-      ctx.fillStyle = ink
-      ctx.beginPath(); ctx.arc(x2,y2,2.2,0,Math.PI*2); ctx.fill()
-      ctx.restore()
-    }
-    if (seconds >= 2.03 && seconds <= 2.13) {
-      const y = mix(-53, topCutY, progress(2.03,2.11))
-      blade(-33,y,-6,y,clamp((seconds-2.03)/.03)*clamp((2.13-seconds)/.03))
-    }
-    if (seconds >= 2.11 && seconds <= 2.21) {
-      const bx = mix(34, rightCutX, progress(2.11,2.19))
-      blade(bx,25,bx,51,clamp((seconds-2.11)/.03)*clamp((2.21-seconds)/.03))
-    }
-    if (seconds >= 2.19 && seconds <= 2.29) {
-      const corner = progress(2.19,2.27)
-      const x = mix(-33, -25.5, corner)
-      const y = mix(33.72, 44.4, corner)
-      blade(-33,44.4,x,44.4,clamp((seconds-2.19)/.03)*clamp((2.29-seconds)/.03))
-      blade(x,y,x,51,clamp((seconds-2.19)/.03)*clamp((2.29-seconds)/.03))
-    }
     const reveal = progress(3.02,3.53)
     if (reveal) {
       ctx.save(); ctx.rotate((1-reveal)*Math.PI/4)
