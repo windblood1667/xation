@@ -7,7 +7,7 @@
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
   const S = 64
   const HALF_GRID = 5 // 10x10 field: indices -5..4 (center 2x2 is -1..0)
-  const LOOP_MS = 10400
+  const LOOP_MS = 9200
 
   function clamp(v, min = 0, max = 1) {
     return v < min ? min : v > max ? max : v
@@ -25,8 +25,14 @@
     return 1 - Math.pow(1 - t, 3)
   }
 
-  // Deterministic interlocking edge orientation so every shared edge matches identically.
-  // Returns +1 or -1.
+  // Smooth raised-cosine pulse in [0, 1] over [-halfWidth, +halfWidth] (zero abrupt edge)
+  function smoothPulse(dist, center, halfWidth) {
+    const d = Math.abs(dist - center)
+    if (d >= halfWidth) return 0
+    return 0.5 * (1 + Math.cos((Math.PI * d) / halfWidth))
+  }
+
+  // Deterministic interlocking edge orientation so adjacent pieces share identical seams.
   function hEdgeSign(gx, gy) {
     return ((gx + gy) & 1) === 0 ? 1 : -1
   }
@@ -35,36 +41,42 @@
     return ((gx + gy) & 1) === 0 ? -1 : 1
   }
 
-  // Trace one edge of a classic jigsaw piece from (x0,y0) to (x1,y1).
-  // `dir` = +1 means tab protrudes outward (to the left of travel vector when going clockwise).
+  // Classic axisymmetric mushroom-shaped jigsaw tab/notch (mirrored strictly around t = 0.5).
+  // `dir` = +1 protrudes outward; -1 recesses inward.
   function traceJigsawEdge(c, x0, y0, x1, y1, dir) {
     const dx = x1 - x0
     const dy = y1 - y0
     const len = Math.hypot(dx, dy)
     const ux = dx / len
     const uy = dy / len
-    // Outward normal for clockwise traversal of a screen-space rectangle
     const nx = uy * dir
     const ny = -ux * dir
     const px = (t, n) => [x0 + ux * (t * len) + nx * (n * len), y0 + uy * (t * len) + ny * (n * len)]
 
-    const a = px(0.35, 0)
+    const a = px(0.36, 0)
     c.lineTo(a[0], a[1])
 
-    const c1 = px(0.38, 0.0)
-    const c2 = px(0.34, 0.14)
-    const p1 = px(0.41, 0.21)
+    // Left half: pinched neck curving into a rounded mushroom cap crest at (0.50, 0.25)
+    const c1 = px(0.425, 0.005)
+    const c2 = px(0.415, 0.065)
+    const p1 = px(0.375, 0.115)
     c.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], p1[0], p1[1])
 
-    const c3 = px(0.46, 0.26)
-    const c4 = px(0.54, 0.26)
-    const p2 = px(0.59, 0.21)
-    c.bezierCurveTo(c3[0], c3[1], c4[0], c4[1], p2[0], p2[1])
+    const c3 = px(0.325, 0.175)
+    const c4 = px(0.385, 0.25)
+    const top = px(0.5, 0.25)
+    c.bezierCurveTo(c3[0], c3[1], c4[0], c4[1], top[0], top[1])
 
-    const c5 = px(0.66, 0.14)
-    const c6 = px(0.62, 0.0)
-    const b = px(0.65, 0)
-    c.bezierCurveTo(c5[0], c5[1], c6[0], c6[1], b[0], b[1])
+    // Right half: exact mirror image (t -> 1 - t) around centerline t = 0.5
+    const c5 = px(0.615, 0.25)
+    const c6 = px(0.675, 0.175)
+    const p2 = px(0.625, 0.115)
+    c.bezierCurveTo(c5[0], c5[1], c6[0], c6[1], p2[0], p2[1])
+
+    const c7 = px(0.585, 0.065)
+    const c8 = px(0.575, 0.005)
+    const b = px(0.64, 0)
+    c.bezierCurveTo(c7[0], c7[1], c8[0], c8[1], b[0], b[1])
 
     c.lineTo(x1, y1)
   }
@@ -72,7 +84,6 @@
   function tracePiece(c, gx, gy, size) {
     const x = gx * size
     const y = gy * size
-    // Outward normal sign for each edge of piece (gx, gy)
     const top = hEdgeSign(gx, gy)
     const right = -vEdgeSign(gx + 1, gy)
     const bottom = -hEdgeSign(gx, gy + 1)
@@ -100,39 +111,41 @@
     }
   }
 
-  function parseHex(color) {
+  function parseColor(color) {
     const c = color.trim()
-    const rgbMatch = c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i)
-    if (rgbMatch) return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])]
+    const m = c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i)
+    if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])]
     const h = c.replace('#', '')
     const full = h.length === 3 ? h.split('').map(ch => ch + ch).join('') : h.slice(0, 6)
     const num = parseInt(full, 16)
-    return [(num >> 16) & 255, (num >> 8) & 255, num & 255]
+    return [(num >> 16) & 255, (num >> 8) & 255, num & 255, 1]
   }
 
-  function rgba(hex, alpha) {
-    const [r, g, b] = parseHex(hex)
-    return `rgba(${r},${g},${b},${alpha})`
-  }
-
-  function mixHex(a, b, t) {
-    const ca = parseHex(a)
-    const cb = parseHex(b)
+  function mixColor(a, b, t) {
+    const ca = parseColor(a)
+    const cb = parseColor(b)
     const r = Math.round(lerp(ca[0], cb[0], t))
     const g = Math.round(lerp(ca[1], cb[1], t))
     const bl = Math.round(lerp(ca[2], cb[2], t))
-    return `rgb(${r},${g},${bl})`
+    const al = lerp(ca[3], cb[3], t)
+    return al >= 0.999 ? `rgb(${r},${g},${bl})` : `rgba(${r},${g},${bl},${al.toFixed(3)})`
+  }
+
+  function withAlpha(color, alpha) {
+    const [r, g, b] = parseColor(color)
+    return `rgba(${r},${g},${b},${alpha.toFixed(3)})`
   }
 
   function isCenter2x2(gx, gy) {
     return (gx === -1 || gx === 0) && (gy === -1 || gy === 0)
   }
 
-  // Chebyshev ring distance from the center 2x2 (center = 0, immediate surround = 1, etc.)
-  function ringDistance(gx, gy) {
-    const dx = gx < -1 ? -1 - gx : gx > 0 ? gx : 0
-    const dy = gy < -1 ? -1 - gy : gy > 0 ? gy : 0
-    return Math.max(dx, dy)
+  // Euclidean radial distance from the exact center of the 2x2 ((-0.5, -0.5) in grid coordinates).
+  // Yields friendly rounded pixel-circle rings instead of harsh square rings.
+  function radialDistance(gx, gy) {
+    const dx = gx + 0.5
+    const dy = gy + 0.5
+    return Math.hypot(dx, dy)
   }
 
   function drawPiece(gx, gy, opts) {
@@ -145,10 +158,8 @@
       offsetY = 0,
       scale = 1,
       shadow = 0,
-      glow = 0,
-      glowColor = '#5054d8',
     } = opts
-    if (alpha <= 0.005) return
+    if (alpha <= 0.004) return
 
     ctx.save()
     ctx.globalAlpha = alpha
@@ -161,21 +172,19 @@
     tracePiece(ctx, gx, gy, S)
 
     if (shadow > 0) {
-      ctx.shadowColor = `rgba(18,18,38,${shadow})`
-      ctx.shadowBlur = 18 * shadow + 6
-      ctx.shadowOffsetY = 6 * shadow + 2
-    } else if (glow > 0) {
-      ctx.shadowColor = rgba(glowColor, glow * 0.5)
-      ctx.shadowBlur = 16 * glow
-      ctx.shadowOffsetY = 0
+      ctx.shadowColor = `rgba(18,18,38,${(shadow * 0.28).toFixed(3)})`
+      ctx.shadowBlur = 14 * shadow
+      ctx.shadowOffsetY = 5 * shadow
     }
 
     ctx.fillStyle = fill
     ctx.fill()
 
-    ctx.shadowColor = 'transparent'
-    ctx.shadowBlur = 0
-    ctx.shadowOffsetY = 0
+    if (shadow > 0) {
+      ctx.shadowColor = 'transparent'
+      ctx.shadowBlur = 0
+      ctx.shadowOffsetY = 0
+    }
 
     ctx.lineWidth = lineWidth
     ctx.lineJoin = 'round'
@@ -205,109 +214,111 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, width, height)
 
-    // Base camera scale so the 2x2 (plus outward tabs) sits comfortably inside the card
-    const baseZoom = Math.min(width, height) / (2.75 * S)
+    const baseZoom = Math.min(width, height) / (2.82 * S)
     const farZoom = Math.min(width, height) / (8.4 * S)
+    const baseStrokeAlpha = theme.isDark ? 0.48 : 0.36
+    const baseStroke = withAlpha(theme.accent, baseStrokeAlpha)
+    const baseLineWidth = 1.45
 
-    // Phases
-    const liftT = easeOutCubic(clamp((t - 850) / 450))
-    const swapT = easeInOutCubic(clamp((t - 1350) / 1650))
-    const dropT = easeOutCubic(clamp((t - 3000) / 500))
-    const zoomOutT = easeInOutCubic(clamp((t - 3550) / 1550))
-    const rippleElapsed = t - 5100 // 5100..8250
-    const zoomInT = easeInOutCubic(clamp((t - 8250) / 1550))
+    // Smooth, zero-dead-time choreography
+    const liftT = easeOutCubic(clamp((t - 650) / 380))
+    const swapT = easeInOutCubic(clamp((t - 1030) / 1450))
+    const dropT = easeOutCubic(clamp((t - 2480) / 420))
+    const zoomOutT = easeInOutCubic(clamp((t - 2950) / 1350))
+    const rippleT = t - 4200 // Starts immediately as zoom-out completes (~4.2s..7.0s)
+    const zoomInT = easeInOutCubic(clamp((t - 7100) / 1450))
 
-    // Camera zoom factor
     let camScale = baseZoom
-    if (t >= 3550 && t < 8250) {
+    if (t >= 2950 && t < 7100) {
       camScale = lerp(baseZoom, farZoom, zoomOutT)
-    } else if (t >= 8250 && t < 9800) {
+    } else if (t >= 7100 && t < 8550) {
       camScale = lerp(farZoom, baseZoom, zoomInT)
     }
 
-    // Outer rings visibility
     let outerAlpha = 0
-    if (t >= 3550 && t < 8250) {
-      outerAlpha = easeOutCubic(clamp((t - 3650) / 1100))
-    } else if (t >= 8250 && t < 9800) {
-      outerAlpha = 1 - easeInOutCubic(clamp((t - 8250) / 1150))
+    if (t >= 2950 && t < 7100) {
+      outerAlpha = easeOutCubic(clamp((t - 3050) / 950))
+    } else if (t >= 7100 && t < 8550) {
+      outerAlpha = 1 - easeInOutCubic(clamp((t - 7100) / 1050))
     }
 
-    // How much the rose tint on the newly swapped piece settles back into the base palette during the ripple
-    const harmonizeT = t >= 5100 && t < 8250 ? easeInOutCubic(clamp((t - 5300) / 900)) : t >= 8250 ? 1 : 0
+    // Rose -> purple assimilation wave starts right as the center 2x2 lights up
+    const harmonizeT = t >= 4200 && t < 7100
+      ? easeInOutCubic(clamp((t - 4320) / 680))
+      : t >= 7100
+        ? 1
+        : 0
 
-    // Center active slot (top-right of the 2x2)
+    // Rounded radial wave front traveling smoothly outward from center 2x2 (dist 0.71) to edge (~5.2)
+    const waveSpeed = 0.0022 // grid units per ms
+    const waveCenter = rippleT >= 0 ? 0.55 + rippleT * waveSpeed : -10
+    const waveHalfWidth = 1.05
+
     const slotX = 0
     const slotY = -1
 
-    // Radial vignette mask fade so outer edges blend softly into the card paper
     ctx.save()
     ctx.translate(width / 2, height / 2)
     ctx.scale(camScale, camScale)
 
-    // 1. Draw outer rings first (behind center 2x2)
-    if (outerAlpha > 0.01) {
+    // 1. Surrounding interlocking lattice (drawn without shadowBlur for silky 60-120fps)
+    if (outerAlpha > 0.008) {
+      const outerStrokeW = baseLineWidth / Math.max(camScale / baseZoom, 0.52)
       for (let gy = -HALF_GRID; gy < HALF_GRID; gy++) {
         for (let gx = -HALF_GRID; gx < HALF_GRID; gx++) {
           if (isCenter2x2(gx, gy)) continue
-          const ring = ringDistance(gx, gy)
-          const ringPulseCenter = ring * 440 + 220
-          const wave = rippleElapsed > 0 ? Math.exp(-Math.pow((rippleElapsed - ringPulseCenter) / 290, 2)) : 0
-          const distFade = clamp(1 - (ring - 1) * 0.14, 0.25, 1)
-          const fill = wave > 0.01
-            ? mixHex(theme.tint, theme.accent, wave * (theme.isDark ? 0.55 : 0.42))
+          const dist = radialDistance(gx, gy)
+          const wave = rippleT >= 0 ? smoothPulse(dist, waveCenter, waveHalfWidth) : 0
+          // Soft circular vignette matching the rounded pixel-circle wave
+          const distFade = clamp(1 - (dist - 1.4) * 0.17, 0.18, 1)
+          const fill = wave > 0.005
+            ? mixColor(theme.paper, theme.accent, wave * (theme.isDark ? 0.42 : 0.28))
             : theme.paper
-          const stroke = wave > 0.01
-            ? mixHex(theme.line, theme.accent, wave * 0.85)
+          const stroke = wave > 0.005
+            ? mixColor(theme.line, theme.accent, wave * 0.78)
             : theme.line
 
           drawPiece(gx, gy, {
             fill,
             stroke,
-            lineWidth: 1.25 / Math.max(camScale / baseZoom, 0.55),
-            alpha: outerAlpha * distFade * (0.72 + wave * 0.28),
-            glow: wave * 0.65,
-            glowColor: theme.accent,
+            lineWidth: outerStrokeW,
+            alpha: outerAlpha * distFade * (0.78 + wave * 0.22),
           })
         }
       }
     }
 
-    // 2. Draw the 3 stationary pieces of the center 2x2
-    const centerWave = rippleElapsed > 0 ? Math.exp(-Math.pow((rippleElapsed - 160) / 310, 2)) : 0
+    // 2. Stationary 3 pieces of center 2x2
+    const centerWave = rippleT >= 0 ? smoothPulse(0.707, waveCenter, waveHalfWidth) : 0
     for (let gy = -1; gy <= 0; gy++) {
       for (let gx = -1; gx <= 0; gx++) {
         if (gx === slotX && gy === slotY) continue
-        const fill = centerWave > 0.01
-          ? mixHex(theme.tint, theme.accent, centerWave * (theme.isDark ? 0.58 : 0.45))
+        const fill = centerWave > 0.005
+          ? mixColor(theme.tint, theme.accent, centerWave * (theme.isDark ? 0.5 : 0.36))
           : theme.tint
-        const stroke = centerWave > 0.01
-          ? mixHex(theme.accent, theme.paper, centerWave * 0.1)
-          : rgba(theme.accent, theme.isDark ? 0.48 : 0.36)
+        const stroke = centerWave > 0.005
+          ? mixColor(baseStroke, theme.accent, centerWave * 0.85)
+          : baseStroke
 
         drawPiece(gx, gy, {
           fill,
           stroke,
-          lineWidth: 1.45,
-          glow: centerWave * 0.85,
-          glowColor: theme.accent,
+          lineWidth: baseLineWidth,
         })
       }
     }
 
-    // 3. Draw the active slot (paired horizontal swap: old leaves LEFT, new enters from RIGHT at exact same velocity)
+    // 3. Active slot: paired horizontal swap (old leaves LEFT, new enters RIGHT at exact same velocity)
     const travel = 2.9 * S
-    const isSwappingWindow = t >= 850 && t < 3550
-    const oldPresent = t < 3000
-    const newPresent = t >= 1350
+    const oldPresent = t < 2480
+    const newPresent = t >= 1030
 
-    // Subtle socket outline visible during swap gap
-    if (isSwappingWindow && swapT > 0.02 && swapT < 0.98) {
+    if (t >= 950 && t < 2600 && swapT > 0.02 && swapT < 0.98) {
       ctx.save()
       tracePiece(ctx, slotX, slotY, S)
       ctx.setLineDash([4, 4])
-      ctx.lineWidth = 1.25
-      ctx.strokeStyle = rgba(theme.accent, 0.35)
+      ctx.lineWidth = 1.2
+      ctx.strokeStyle = withAlpha(theme.accent, 0.32)
       ctx.stroke()
       ctx.restore()
     }
@@ -319,37 +330,39 @@
       const fadeOut = 1 - easeInOutCubic(clamp((swapT - 0.55) / 0.45))
       drawPiece(slotX, slotY, {
         fill: theme.tint,
-        stroke: rgba(theme.accent, theme.isDark ? 0.5 : 0.4),
-        lineWidth: 1.45,
+        stroke: baseStroke,
+        lineWidth: baseLineWidth,
         offsetX: dx,
         scale: liftScale,
-        shadow: liftT * 0.32,
+        shadow: liftT * (1 - clamp((swapT - 0.65) / 0.35)),
         alpha: fadeOut,
       })
     }
 
-    // Incoming piece (glides from RIGHT -> LEFT at exact same paired speed, tinted soft rose until ripple harmonizes it)
+    // Incoming piece: arrives soft rose, then assimilates seamlessly into EXACT base fill, stroke, and width
     if (newPresent) {
       const dx = (1 - swapT) * travel
       const elevated = 1 - dropT
       const pieceScale = lerp(1, 1.045, elevated)
-      const fadeIn = easeOutCubic(clamp(swapT / 0.32))
-      const roseFill = mixHex(theme.paper, theme.rose, theme.isDark ? 0.24 : 0.16)
-      const baseFill = centerWave > 0.01
-        ? mixHex(theme.tint, theme.accent, centerWave * (theme.isDark ? 0.58 : 0.45))
+      const fadeIn = easeOutCubic(clamp(swapT / 0.3))
+      const roseFill = mixColor(theme.paper, theme.rose, theme.isDark ? 0.24 : 0.16)
+      const targetFill = centerWave > 0.005
+        ? mixColor(theme.tint, theme.accent, centerWave * (theme.isDark ? 0.5 : 0.36))
         : theme.tint
-      const fill = mixHex(roseFill, baseFill, harmonizeT)
-      const stroke = mixHex(theme.rose, rgba(theme.accent, theme.isDark ? 0.5 : 0.4).startsWith('rgb') ? theme.accent : theme.accent, harmonizeT)
+      const targetStroke = centerWave > 0.005
+        ? mixColor(baseStroke, theme.accent, centerWave * 0.85)
+        : baseStroke
+      const fill = mixColor(roseFill, targetFill, harmonizeT)
+      const stroke = mixColor(theme.rose, targetStroke, harmonizeT)
+      const lineWidth = lerp(1.6, baseLineWidth, harmonizeT)
 
       drawPiece(slotX, slotY, {
         fill,
         stroke,
-        lineWidth: 1.6,
+        lineWidth,
         offsetX: dx,
         scale: pieceScale,
-        shadow: elevated * 0.36,
-        glow: centerWave * 0.85,
-        glowColor: theme.accent,
+        shadow: elevated,
         alpha: fadeIn,
       })
     }
@@ -361,7 +374,7 @@
   if (reduce.matches) {
     renderAt(0)
   } else {
-    let start = performance.now()
+    const start = performance.now()
     const loop = now => {
       renderAt(now - start)
       requestAnimationFrame(loop)
