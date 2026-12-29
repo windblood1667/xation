@@ -95,12 +95,12 @@ h3 {font-size:30px;letter-spacing:-.04em;font-weight:500;margin:13px 0}
 #preset-note {font-size:15px;margin-bottom:20px}
 .systems {margin:0 0 18px}
 .download-row {margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-.nightly-cta {background:#ff2d2d;color:#fff;box-shadow:0 6px 20px #ff2d2d45}
-.nightly-cta:hover {background:#e01e1e;box-shadow:0 10px 28px #ff2d2d66}
-:root[data-theme=dark] .nightly-cta {background:#ff3b30;color:#fff;box-shadow:0 6px 22px #ff3b3055}
-:root[data-theme=dark] .nightly-cta:hover {background:#ff5247;box-shadow:0 10px 28px #ff3b3070}
-.secondary-link {display:inline-flex;align-items:center;gap:10px;padding:13px 24px;border-radius:30px;font-weight:500;border:1px solid var(--line);background:var(--paper);transition:transform .2s,box-shadow .2s}
-.secondary-link span {font-size:19px;line-height:1}
+.primary.nightly-cta,.nightly-cta {background:#ff2d2d;color:#fff;box-shadow:0 6px 20px #ff2d2d45;border-radius:999px}
+.primary.nightly-cta:hover,.nightly-cta:hover {background:#e01e1e;box-shadow:0 10px 28px #ff2d2d66}
+:root[data-theme=dark] .primary.nightly-cta,:root[data-theme=dark] .nightly-cta {background:#ff3b30;color:#fff;box-shadow:0 6px 22px #ff3b3055}
+:root[data-theme=dark] .primary.nightly-cta:hover,:root[data-theme=dark] .nightly-cta:hover {background:#ff5247;box-shadow:0 10px 28px #ff3b3070}
+.secondary-link {display:inline-flex;align-items:center;gap:12px;padding:13px 24px;border-radius:999px;font-weight:500;border:1px solid var(--line);background:var(--paper);color:var(--ink);transition:transform .2s,box-shadow .2s}
+.secondary-link span {font-size:21px;line-height:1}
 .secondary-link:hover {transform:translateY(-3px);box-shadow:0 8px 26px var(--shadow);color:var(--accent)}
 .snippet {background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:18px 24px;overflow-x:auto}
 .snippet code {white-space:pre}
@@ -144,7 +144,7 @@ body:has(#intro[open]),body:has(#nightly-warning[open]) {overflow:hidden}
   .screen {padding:24px 18px}.line {grid-template-columns:65px 1fr}.terminal {font-size:14px}
   .commands {padding:14px;gap:2px;font-size:12px}.commands button {padding:7px 5px}
   form {margin:0 14px}.toolbar {padding:12px 15px;font-size:12px}
-  .actions {font-size:14px}.primary,#replay {padding:12px 16px;gap:8px}
+  .actions {font-size:14px}.primary,#replay,.secondary-link {padding:12px 16px;gap:8px}
 }
 @media(max-width:450px){
   h1 {font-size:15vw}.hero p {font-size:16px;max-width:320px}
