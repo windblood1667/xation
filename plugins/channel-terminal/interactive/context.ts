@@ -292,7 +292,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     .filter((value) => value !== null)
     .join(terminalCopy(loaded.config.language).common.clause)
   if (startupWarning.length > 0) {
-    initial = applyEvent(initial, { type: 'system', text: startupWarning })
+    initial = applyEvent(initial, { type: 'block.append', kind: 'system', text: startupWarning })
   }
   if (shared.planModeActive) shared.workflow.begin()
 
@@ -398,7 +398,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
       ctx.set({ type: 'scroll', scroll })
     },
     setError: (text) => {
-      ctx.set({ type: 'system', text, tone: 'error' })
+      ctx.set({ type: 'block.append', kind: 'system', text, tone: 'error' })
     },
     showCompaction: (compaction) => {
       if (ctx.compactionTimer !== null) clearTimeout(ctx.compactionTimer)
@@ -504,7 +504,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
       try {
         await ctx.applyMode(next)
       } catch (error) {
-        ctx.set({ type: 'system', text: messageOf(error) })
+        ctx.set({ type: 'block.append', kind: 'system', text: messageOf(error) })
       }
     },
     saveEffort: async (value, announce = true) => {
@@ -564,7 +564,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
         system: 0,
       }
       for (const message of ctx.state.messages) {
-        counts[message.role] = (counts[message.role] ?? 0) + estimateTokens(message.text)
+        counts[message.kind] = (counts[message.kind] ?? 0) + estimateTokens(message.text)
       }
       let stored: Record<string, string> = {}
       let settingsWarning = false

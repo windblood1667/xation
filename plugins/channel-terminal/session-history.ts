@@ -53,7 +53,7 @@ export function buildHistoryMessages(
       if (record.content.trim().length > 0) {
         messages.push({
           id: `history-${index}`,
-          role: 'assistant',
+          kind: 'assistant',
           text: record.content,
           done: true,
         })
@@ -61,7 +61,7 @@ export function buildHistoryMessages(
       if (record.worked !== undefined) {
         messages.push({
           id: `worked-${index}`,
-          role: 'worked',
+          kind: 'worked',
           text: formatWorked({ ...record.worked, tokens: turnTokens || record.worked.tokens }),
           done: true,
         })
@@ -77,7 +77,7 @@ export function buildHistoryMessages(
           : undefined
       messages.push({
         id: `history-${index}`,
-        role: 'tool',
+        kind: 'tool',
         title: record.toolName ?? copy.common.tool,
         text:
           question === undefined
@@ -90,7 +90,7 @@ export function buildHistoryMessages(
 
     messages.push({
       id: `history-${index}`,
-      role: record.role,
+      kind: record.role,
       text: record.content,
       done: true,
     })

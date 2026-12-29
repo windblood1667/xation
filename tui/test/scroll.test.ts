@@ -14,7 +14,7 @@ function screen() {
 test('全屏滚动：正文和滚动条成对同步，一帧一次写入，窗口变化同样处理', () => {
   const { writes, renderer, terminal } = screen()
   try {
-    let state = applyEvent(initialState('fullscreen'), { type: 'user', text: Array.from({ length: 100 }, (_, i) => `Row ${i}`).join('\n') })
+    let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: Array.from({ length: 100 }, (_, i) => `Row ${i}`).join('\n') })
     renderer.render(state)
     for (const columns of [100, 70]) {
       writes.length = 0
@@ -44,7 +44,7 @@ test('滚动不重复读取历史正文；流式追加复用旧消息，换宽�
     reads = 0
     renderer.render(applyEvent(state, { type: 'scroll', scroll: 12 }))
     assert.equal(reads, 0)
-    state = applyEvent(state, { type: 'assistant.delta', id: 'stream', text: 'new line' })
+    state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'stream', text: 'new line' })
     renderer.render(state)
     assert.equal(reads, 0)
     assert.ok(writes.at(-1)?.includes('new line'))
@@ -67,7 +67,7 @@ test('滚动不重复读取历史正文；流式追加复用旧消息，换宽�
 
 test('经典视图走原生行流：不进备用屏幕、不接管鼠标，也不做全屏定址', () => {
   const { writes, renderer } = screen()
-  renderer.render(applyEvent(initialState(), { type: 'user', text: 'normal' }))
+  renderer.render(applyEvent(initialState(), { type: 'block.append', kind: 'user', text: 'normal' }))
   const frame = writes.join('')
   renderer.close()
   assert.ok(!frame.includes('\x1b[?1049h'))

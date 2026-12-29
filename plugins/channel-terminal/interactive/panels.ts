@@ -627,7 +627,7 @@ export function createPanels(
     try {
       const list = (await clients.loop.call('sessions', {})) as SessionSummary[]
       if (!Array.isArray(list) || list.length === 0) {
-        ctx.set({ type: 'system', text: ctx.copy().sessions.noSaved })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().sessions.noSaved })
         return
       }
       ctx.sessionChoices = list
@@ -659,7 +659,7 @@ export function createPanels(
     if (recap === null) return
     const when = recap.at > 0 ? new Date(recap.at).toLocaleString() : ''
     ctx.set({
-      type: 'system',
+      type: 'block.append', kind: 'system',
       text:
         when.length > 0
           ? ctx.copy().sessions.recapWithTime(when, recap.text)
@@ -688,7 +688,7 @@ export function createPanels(
       }
       if ((after.id ?? '') !== id || (after.messages ?? 0) !== messages) return
       saveRecap(xationHome(), id, messages, text)
-      ctx.set({ type: 'system', text: ctx.copy().sessions.recap(text) })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().sessions.recap(text) })
     } catch (error) {
       ctx.setError(ctx.copy().sessions.autoRecapFailed(messageOf(error)))
     }
@@ -716,7 +716,7 @@ export function createPanels(
     readonly latest?: boolean
   }): Promise<void> {
     if (ctx.active !== null) {
-      ctx.set({ type: 'system', text: ctx.copy().sessions.resumeBlocked })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().sessions.resumeBlocked })
       return
     }
     try {
@@ -824,7 +824,7 @@ export function createPanels(
 
   async function openRewind(): Promise<void> {
     if (ctx.active !== null) {
-      ctx.set({ type: 'system', text: ctx.copy().rewind.blocked })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().rewind.blocked })
       return
     }
     try {
@@ -833,7 +833,7 @@ export function createPanels(
         .map((record, index) => ({ index, record }))
         .filter((entry) => entry.record.role === 'user')
       if (ctx.rewindChoices.length === 0) {
-        ctx.set({ type: 'system', text: ctx.copy().rewind.noUserMessages })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().rewind.noUserMessages })
         return
       }
       ctx.rewindIndex = ctx.rewindChoices.length - 1
@@ -941,7 +941,7 @@ export function createPanels(
         )
       }
 
-      ctx.set({ type: 'system', text: messages.join('\n') })
+      ctx.set({ type: 'block.append', kind: 'system', text: messages.join('\n') })
     } catch (error) {
       ctx.setError(c.failed(messageOf(error)))
     }
@@ -1008,7 +1008,7 @@ export function createPanels(
       })
       ctx.set({ type: 'status', status: { tokens: 0 } })
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: c.storagePanel.started(
           result.id,
           storage === undefined ? null : storageLabel(storage, c),
@@ -1029,7 +1029,7 @@ export function createPanels(
         readonly converted: boolean
       }
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: result.converted
           ? c.converted(
               sessionId,
@@ -1083,7 +1083,7 @@ export function createPanels(
       }
       const available = Array.isArray(info.available) ? info.available : []
       if (available.length === 0) {
-        ctx.set({ type: 'system', text: ctx.copy().storagePanel.noStoragePlugins })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().storagePanel.noStoragePlugins })
         return
       }
       if (available.length === 1) {
@@ -1156,11 +1156,11 @@ export function createPanels(
       const current = (await clients.loop.call('sessionStorage', {})) as { storage?: string | null }
       const available = Array.isArray(info.available) ? info.available : []
       if (available.length === 0) {
-        ctx.set({ type: 'system', text: c.storagePanel.noStoragePlugins })
+        ctx.set({ type: 'block.append', kind: 'system', text: c.storagePanel.noStoragePlugins })
         return
       }
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: [
           c.command.storageAvailable(
             available.map((storage) => storageLabel(storage, c)).join(c.common.listSeparator),
@@ -1188,7 +1188,7 @@ export function createPanels(
       sessionId = info.id ?? ''
     }
     if (sessionId.length === 0) {
-      ctx.set({ type: 'system', text: ctx.copy().storagePanel.noSessionToConvert })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().storagePanel.noSessionToConvert })
       return
     }
     if (storage.length === 0) {

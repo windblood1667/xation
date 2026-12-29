@@ -142,7 +142,7 @@ function filledConversation(count = 5): {
   const { screen, renderer, base } = setup()
   let state = base()
   for (let index = 0; index < count; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `msg ${index}` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `msg ${index}` })
     renderer.render(state)
   }
   return { screen, renderer, state }
@@ -188,14 +188,14 @@ test('classic: 流式回答完成后进入滚动区，历史顺序完整且不�
   const { screen, renderer, base } = setup()
   let state = base()
   for (let index = 0; index < 3; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `msg ${index}` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `msg ${index}` })
     renderer.render(state)
   }
   for (let index = 1; index <= 25; index += 1) {
-    state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: `line-${index}\n` })
+    state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: `line-${index}\n` })
     renderer.render(state)
   }
-  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
+  state = applyEvent(state, { type: 'block.end', id: 'a1' })
   renderer.render(state)
 
   const combined = [...screen.scrollback(), ...screen.grid()].map((line) => line.trimEnd())
@@ -230,7 +230,7 @@ test('classic: 弹窗期间完成的新消息在关闭后按顺序出现，不�
   })
   renderer.render(current)
   const scrollbackDuring = screen.scrollback()
-  current = applyEvent(current, { type: 'user', text: 'arrived during modal' })
+  current = applyEvent(current, { type: 'block.append', kind: 'user', text: 'arrived during modal' })
   renderer.render(current)
   assert.deepEqual(screen.scrollback(), scrollbackDuring)
   assert.ok(!screen.grid().join('\n').includes('arrived during modal'))

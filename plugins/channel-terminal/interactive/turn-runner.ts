@@ -93,7 +93,7 @@ export function createTurnRunner(
       images.length > 0 && displayText === text
         ? `${text}  [${attachmentCount(ctx.tuiConfig.language, images.length)}]`
         : displayText
-    ctx.set({ type: 'user', text: shownText })
+    ctx.set({ type: 'block.append', kind: 'user', text: shownText })
     if (ctx.tuiConfig.scrollOnSend === 'on') {
       ctx.set({ type: 'scroll', scroll: 0 })
       ctx.renderer.scrollToBottom()
@@ -127,9 +127,9 @@ export function createTurnRunner(
           tokens += estimateTokens(chunk)
           answerText += chunk
           shared.lastAnswer = answerText
-          ctx.set({ type: 'assistant.delta', id: answerId, text: chunk })
+          ctx.set({ type: 'block.delta', id: answerId, kind: 'assistant', text: chunk, skipEmptyStart: true })
         },
-        (chunk) => ctx.set({ type: 'thinking.delta', id: thinkingId, text: chunk }),
+        (chunk) => ctx.set({ type: 'block.delta', id: thinkingId, kind: 'thinking', text: chunk, skipEmptyStart: true }),
         (usage) => {
           shared.sessionInput += usage.inputTokens
           shared.sessionOutput += usage.outputTokens
@@ -146,7 +146,8 @@ export function createTurnRunner(
         },
         (name, output, question, id) => {
           ctx.set({
-            type: 'tool',
+            type: 'block.append',
+            kind: 'tool',
             ...(id !== undefined && id.length > 0 ? { id } : {}),
             title: name,
             text:
@@ -159,8 +160,8 @@ export function createTurnRunner(
           } else if (name === 'plugin_manage') {
             void ctx.refreshPlugins()
           }
-          ctx.set({ type: 'assistant.end', id: answerId })
-          ctx.set({ type: 'thinking.end', id: thinkingId })
+          ctx.set({ type: 'block.end', id: answerId })
+          ctx.set({ type: 'block.end', id: thinkingId })
           step += 1
           answerId = `a-${Date.now()}-${step}`
           thinkingId = `t-${answerId}`
@@ -169,30 +170,39 @@ export function createTurnRunner(
         },
         (agent) => {
           if (agent.phase === 'start') {
-            ctx.set({ type: 'agent.start', id: agent.id, title: agent.name, text: agent.task ?? '' })
+            ctx.set({
+              type: 'block.append',
+              id: agent.id,
+              kind: 'agent',
+              title: agent.name,
+              text: agent.task ?? '',
+              done: false,
+              agentStatus: 'running',
+            })
             return
           }
           if (agent.phase === 'delta') {
             ctx.set({
-              type: 'agent.delta',
+              type: 'block.delta',
               id: agent.id,
+              kind: 'agent',
               text: (agent.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ''),
             })
             return
           }
           if (agent.phase === 'tool') {
             ctx.set({
-              type: 'agent.tool',
+              type: 'block.delta',
               id: agent.id,
-              tool: agent.tool ?? '',
-              text: (agent.output ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ''),
+              kind: 'agent',
+              text: `\n\n▸ ${agent.tool ?? ''}\n${(agent.output ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')}`,
             })
             return
           }
           ctx.set({
-            type: 'agent.end',
+            type: 'block.end',
             id: agent.id,
-            status:
+            agentStatus:
               agent.status === 'cancelled' || agent.status === 'failed' ? agent.status : 'done',
           })
         },
@@ -210,15 +220,15 @@ export function createTurnRunner(
         controller.signal,
         images.map((entry) => entry.image),
         (id, name, delta) => {
-          ctx.set({ type: 'tool.delta', id, title: name, text: delta })
+          ctx.set({ type: 'block.delta', id, kind: 'tool', title: name, text: delta, maxLength: 40_000 })
         },
         (items) => ctx.set({ type: 'tasks', items }),
         (note) => {
-          ctx.set({ type: 'system', text: ctx.copy().approval.steerApplied(note) })
+          ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().approval.steerApplied(note) })
         },
       )
-      ctx.set({ type: 'assistant.end', id: answerId })
-      ctx.set({ type: 'thinking.end', id: thinkingId })
+      ctx.set({ type: 'block.end', id: answerId })
+      ctx.set({ type: 'block.end', id: thinkingId })
 
       if (shared.planModeActive && !/^\/goal(?:\s|$)/.test(text)) {
         const pc = workflowCopy(ctx.tuiConfig.language)
@@ -227,7 +237,7 @@ export function createTurnRunner(
           ctx.tuiConfig.language,
           saveWorkflowPlan,
         )
-        if (savedName !== null) ctx.set({ type: 'system', text: pc.saved(savedName) })
+        if (savedName !== null) ctx.set({ type: 'block.append', kind: 'system', text: pc.saved(savedName) })
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -255,7 +265,8 @@ export function createTurnRunner(
       const completedWork = worked.value
       if (!failed && completedWork !== null && !controller.signal.aborted && interrupted.value === null) {
         ctx.set({
-          type: 'worked',
+          type: 'block.append',
+          kind: 'worked',
           text: ctx.formatWorked({ ...completedWork, tokens: reported || completedWork.tokens }),
         })
       } else if (!failed) {
@@ -266,7 +277,9 @@ export function createTurnRunner(
             : null)
         if (interruptedWork !== null) {
           ctx.set({
-            type: 'interrupted',
+            type: 'block.append',
+            kind: 'interrupted',
+            sealLive: true,
             text: interruptSummary(interruptedWork.durationMs, reported || interruptedWork.tokens),
           })
         }
@@ -285,13 +298,13 @@ export function createTurnRunner(
       if (autoMode === 'percent') {
         const percent = Number(stored['autocompact.percent'] ?? '80')
         ctx.set({
-          type: 'system',
+          type: 'block.append', kind: 'system',
           text: window > 0 ? c.context(percent, window) : c.noWindow(percent),
         })
       } else if (autoMode === 'tokens') {
-        ctx.set({ type: 'system', text: c.tokens(stored['autocompact.tokens'] ?? '100000') })
+        ctx.set({ type: 'block.append', kind: 'system', text: c.tokens(stored['autocompact.tokens'] ?? '100000') })
       } else {
-        ctx.set({ type: 'system', text: c.off })
+        ctx.set({ type: 'block.append', kind: 'system', text: c.off })
       }
       return
     }
@@ -300,7 +313,7 @@ export function createTurnRunner(
     if (normalized === 'off') {
       await clients.settings.call('set', { key: 'autocompact.mode', value: 'off' })
       ctx.set({ type: 'context.threshold', compactionPct: null })
-      ctx.set({ type: 'system', text: c.disabled })
+      ctx.set({ type: 'block.append', kind: 'system', text: c.disabled })
       return
     }
 
@@ -312,13 +325,13 @@ export function createTurnRunner(
         return
       }
       if (window <= 0) {
-        ctx.set({ type: 'system', text: c.noPercentWindow })
+        ctx.set({ type: 'block.append', kind: 'system', text: c.noPercentWindow })
         return
       }
       await clients.settings.call('set', { key: 'autocompact.mode', value: 'percent' })
       await clients.settings.call('set', { key: 'autocompact.percent', value: String(percent) })
       ctx.set({ type: 'context.threshold', compactionPct: percent })
-      ctx.set({ type: 'system', text: c.percentSet(percent) })
+      ctx.set({ type: 'block.append', kind: 'system', text: c.percentSet(percent) })
       return
     }
 
@@ -335,11 +348,11 @@ export function createTurnRunner(
         type: 'context.threshold',
         compactionPct: window > 0 ? (tokens / window) * 100 : null,
       })
-      ctx.set({ type: 'system', text: c.tokenSet(tokens) })
+      ctx.set({ type: 'block.append', kind: 'system', text: c.tokenSet(tokens) })
       return
     }
 
-    ctx.set({ type: 'system', text: c.usage })
+    ctx.set({ type: 'block.append', kind: 'system', text: c.usage })
   }
 
   async function doctorReport(): Promise<string[]> {
@@ -527,7 +540,7 @@ export function createTurnRunner(
 
     if (request.kind === 'enter') {
       await enterWorkflowMode()
-      ctx.set({ type: 'system', text: pc.enter })
+      ctx.set({ type: 'block.append', kind: 'system', text: pc.enter })
       return
     }
 
@@ -539,7 +552,7 @@ export function createTurnRunner(
         request.kind === 'resume' ||
         request.kind === 'stop')
     ) {
-      ctx.set({ type: 'system', text: ctx.copy().view.busy })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.busy })
       return
     }
 
@@ -554,18 +567,18 @@ export function createTurnRunner(
       await enterWorkflowMode()
       shared.workflow.ensureName()
       if (request.value.length > 0) await runTurn(request.value)
-      else ctx.set({ type: 'system', text: pc.enter })
+      else ctx.set({ type: 'block.append', kind: 'system', text: pc.enter })
       return
     }
 
     if (request.kind === 'list') {
       const plans = await listPlans()
       if (plans.length === 0) {
-        ctx.set({ type: 'system', text: ctx.copy().command.outlineNoPlans })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().command.outlineNoPlans })
         return
       }
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: plans
           .map((entry) => pc.listEntry(entry.name, entry.status, new Date(entry.at).toISOString()))
           .join('\n'),
@@ -577,17 +590,17 @@ export function createTurnRunner(
       const saved = await loadPlanState()
       if (saved === null || (await readPlan(saved.name)) === null) {
         await clients.workspace.call('planStateClear', {})
-        ctx.set({ type: 'system', text: pc.noActive })
+        ctx.set({ type: 'block.append', kind: 'system', text: pc.noActive })
         return
       }
-      ctx.set({ type: 'system', text: pc.status(saved.name, saved.status, shared.mode) })
+      ctx.set({ type: 'block.append', kind: 'system', text: pc.status(saved.name, saved.status, shared.mode) })
       return
     }
 
     if (request.kind === 'show') {
       const name = await selectedPlan(request.value)
       if (name === null) {
-        ctx.set({ type: 'system', text: pc.noActive })
+        ctx.set({ type: 'block.append', kind: 'system', text: pc.noActive })
         return
       }
       const body = await readPlan(name)
@@ -595,14 +608,14 @@ export function createTurnRunner(
         ctx.setError(pc.noPlan(name))
         return
       }
-      ctx.set({ type: 'system', text: body })
+      ctx.set({ type: 'block.append', kind: 'system', text: body })
       return
     }
 
     if (request.kind === 'approve' || request.kind === 'resume') {
       const name = await selectedPlan(request.value)
       if (name === null) {
-        ctx.set({ type: 'system', text: pc.noActive })
+        ctx.set({ type: 'block.append', kind: 'system', text: pc.noActive })
         return
       }
       const body = await readPlan(name)
@@ -618,7 +631,7 @@ export function createTurnRunner(
         updatedAt: Date.now(),
       })
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: request.kind === 'approve' ? pc.approved(name) : pc.resumed(name),
       })
       await runTurn(
@@ -630,14 +643,14 @@ export function createTurnRunner(
 
     if (request.kind === 'stop') {
       await stopWorkflowMode()
-      ctx.set({ type: 'system', text: pc.stopped(shared.mode) })
+      ctx.set({ type: 'block.append', kind: 'system', text: pc.stopped(shared.mode) })
       return
     }
 
     if (request.kind === 'done') {
       const name = await selectedPlan(request.value)
       if (name === null) {
-        ctx.set({ type: 'system', text: pc.noActive })
+        ctx.set({ type: 'block.append', kind: 'system', text: pc.noActive })
         return
       }
       if ((await readPlan(name)) === null) {
@@ -655,7 +668,7 @@ export function createTurnRunner(
 
     if (request.kind === 'delete') {
       if (request.value.length === 0) {
-        ctx.set({ type: 'system', text: pc.deleteUsage })
+        ctx.set({ type: 'block.append', kind: 'system', text: pc.deleteUsage })
         return
       }
       const res = (await clients.workspace.call('planDelete', {
@@ -673,7 +686,7 @@ export function createTurnRunner(
   function handleAttach(rest: string): void {
     const language = ctx.tuiConfig.language
     if (rest.trim().length === 0) {
-      ctx.set({ type: 'system', text: attachmentUsage(language) })
+      ctx.set({ type: 'block.append', kind: 'system', text: attachmentUsage(language) })
       return
     }
     try {

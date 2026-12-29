@@ -76,8 +76,8 @@ test('卡片长标题和展开内容按屏幕宽度换行，换行后的尾部�
   for (const width of [24, 48, 76]) {
     const terminal = fakeTerminal(width, 60)
     const renderer = createRenderer(terminal, { layout: { spacing: 0, language: 'en' } })
-    let state = applyEvent(initialState('fullscreen'), { type: 'tool', title: 'tool_'.repeat(18) + 'NAME', text: '工具'.repeat(35) + 'Z' })
-    state = applyEvent(state, { type: 'thinking.delta', id: 'thought', text: '思考'.repeat(35) + 'Q' })
+    let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'tool', title: 'tool_'.repeat(18) + 'NAME', text: '工具'.repeat(35) + 'Z' })
+    state = applyEvent(state, { type: 'block.delta', kind: 'thinking', skipEmptyStart: true, id: 'thought', text: '思考'.repeat(35) + 'Q' })
     state = applyEvent(state, { type: 'expand.tools', expanded: true })
     renderer.render(state)
     const rows = renderedRows(terminal).slice(1, -6).map(stripAnsi)
@@ -95,7 +95,7 @@ test('卡片长标题和展开内容按屏幕宽度换行，换行后的尾部�
 test('全屏拖选：反向跨行、高亮、中文宽字符和清除', () => {
   const terminal = resizableTerminal(48, 14)
   const renderer = createRenderer(terminal)
-  const state = applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'first', text: 'abc中文\nxyz' })
+  const state = applyEvent(initialState('fullscreen'), { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'first', text: 'abc中文\nxyz' })
   renderer.render(state)
   assert.equal(renderer.beginSelection(3, 14), false)
   assert.equal(renderer.beginSelection(4, 3), true)
@@ -113,9 +113,9 @@ test('全屏拖选：反向跨行、高亮、中文宽字符和清除', () => {
 test('从树左侧拖过多条消息：不选中角色、节点或树线，保留正文中的同形符号', () => {
   const terminal = fakeTerminal(96, 24)
   const renderer = createRenderer(terminal, { layout: { spacing: 0 } })
-  let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'question' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'first', text: 'answer\n│ literal' })
-  state = applyEvent(state, { type: 'worked', text: 'finished' })
+  let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'question' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'first', text: 'answer\n│ literal' })
+  state = applyEvent(state, { type: 'block.append', kind: 'worked', text: 'finished' })
   renderer.render(state)
   const rows = renderedRows(terminal)
   const start = rows.findIndex(line => line.includes('question')) + 1
@@ -137,7 +137,7 @@ test('复制选区后就近短暂提示，重复复制重新计时，不写进�
   context.mock.timers.enable({ apis: ['setTimeout'] })
   const terminal = resizableTerminal(48, 14)
   const renderer = createRenderer(terminal, { layout: { language: 'zh-CN' } })
-  const state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
+  const state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'hello' })
   renderer.render(state)
   renderer.beginSelection(1, 2)
   renderer.endSelection(35, 2)
@@ -160,7 +160,7 @@ test('复制选区后就近短暂提示，重复复制重新计时，不写进�
 test('从树节点起笔可连树复制，从正文反向拖过节点则只选正文', () => {
   const terminal = fakeTerminal(96, 20)
   const renderer = createRenderer(terminal, { layout: { spacing: 0, language: 'en' } })
-  renderer.render(applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'a', text: 'hello\nworld' }))
+  renderer.render(applyEvent(initialState('fullscreen'), { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a', text: 'hello\nworld' }))
   const rows = renderedRows(terminal)
   const start = rows.findIndex(row => row.includes('Agent')) + 1
   assert.ok(start > 0)
@@ -177,7 +177,7 @@ test('输入和状态栏分开复制，提示不进入选区、不破坏点击�
   context.mock.timers.enable({ apis: ['setTimeout'] })
   const terminal = resizableTerminal(96, 20)
   const renderer = createRenderer(terminal, { layout: { language: 'en' } })
-  const chat = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
+  const chat = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'hello' })
   const state = applyEvent(chat, { type: 'input', text: 'draft' })
   renderer.render(state)
   const rows = renderedRows(terminal)
@@ -207,7 +207,7 @@ test('输入和状态栏分开复制，提示不进入选区、不破坏点击�
 test('转录拖选：单击不复制、松开位置生效，调整窗口清除选区', () => {
   const terminal = resizableTerminal(48, 14)
   const renderer = createRenderer(terminal, { layout: { language: 'en' } })
-  const state = applyEvent(applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' }), { type: 'transcript', open: true })
+  const state = applyEvent(applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'hello' }), { type: 'transcript', open: true })
   renderer.render(state)
   assert.equal(renderer.beginSelection(3, 13), true)
   assert.equal(renderer.endSelection(3, 13), 'click')
@@ -238,7 +238,7 @@ test('经典视图原生输出：已完成内容留在主屏幕，交互区只�
   assert.equal(terminal.output(), first, '重复渲染不产生多余写入')
 
   const beforeUser = terminal.output()
-  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
   renderer.render(state)
   const afterUser = terminal.output().slice(beforeUser.length)
   assert.ok(stripControl(afterUser).includes('> hello'))
@@ -248,17 +248,17 @@ test('经典视图原生输出：已完成内容留在主屏幕，交互区只�
   assert.ok(!terminal.output().includes('\x1b[?1006h'))
 
   const committed = terminal.output().length
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'world' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: 'world' })
   renderer.render(state)
   const streamed = stripControl(terminal.output().slice(committed))
   assert.ok(streamed.includes('world'))
   assert.ok(!streamed.includes('> hello'), '已完成历史不重写')
   assert.ok(stripControl(terminal.output()).includes('manual'))
 
-  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
+  state = applyEvent(state, { type: 'block.end', id: 'a1' })
   renderer.render(state)
   const beforeNext = terminal.output()
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a2', text: 'next' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a2', text: 'next' })
   renderer.render(state)
   const afterNext = stripControl(terminal.output().slice(beforeNext.length))
   assert.ok(afterNext.includes('next'))
@@ -317,8 +317,8 @@ test('切到全屏会进备用屏幕并画出状态与输入行', () => {
 
   let state = initialState()
   state = applyEvent(state, { type: 'mode', mode: 'fullscreen' })
-  state = applyEvent(state, { type: 'user', text: '你好' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '在的' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: '在的' })
   state = applyEvent(state, { type: 'status', status: { model: 'echo' } })
 
   renderer.render(state)
@@ -340,7 +340,7 @@ test('切回普通视图会离开备用屏幕并把历史重新打印', () => {
 
   let state = initialState()
   state = applyEvent(state, { type: 'mode', mode: 'fullscreen' })
-  state = applyEvent(state, { type: 'user', text: '第一句' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '第一句' })
   renderer.render(state)
 
   state = applyEvent(state, { type: 'mode', mode: 'inline' })
@@ -423,7 +423,7 @@ test('fullscreen: scrolling reveals older lines and hides the newest', () => {
 
   let state = initialState('fullscreen')
   for (let index = 0; index < 40; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
   }
   state = applyEvent(state, { type: 'scroll', scroll: 40 })
   renderer.render(state)
@@ -463,7 +463,7 @@ test('fullscreen: resize clears and repaints at the new size', () => {
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
   renderer.render(state)
 
   terminal.reset()
@@ -603,7 +603,7 @@ test('fullscreen: Working 行有流光高亮', () => {
 test('fullscreen: 模型尚未回答时 Working 显示在新开的 Agent 栏下', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
-  let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
+  let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'hello' })
   state = applyEvent(state, { type: 'busy', busy: true })
   renderer.render(state)
 
@@ -623,8 +623,8 @@ test('fullscreen: 模型尚未回答时 Working 显示在新开的 Agent 栏下'
     color: false,
     layout: { language: 'en' },
   })
-  let answered = applyEvent(initialState('fullscreen'), { type: 'user', text: 'hello' })
-  answered = applyEvent(answered, { type: 'assistant.delta', id: 'a', text: 'Hi' })
+  let answered = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'hello' })
+  answered = applyEvent(answered, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a', text: 'Hi' })
   answered = applyEvent(answered, { type: 'busy', busy: true })
   answeredRenderer.render(answered)
   const openers = renderedRows(answeredTerminal).filter(
@@ -638,7 +638,7 @@ test('fullscreen: 模型尚未回答时 Working 显示在新开的 Agent 栏下'
 test('classic: 模型尚未回答时 Working 显示在新开的 Agent 栏下', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
-  let state = applyEvent(initialState(), { type: 'user', text: 'hello' })
+  let state = applyEvent(initialState(), { type: 'block.append', kind: 'user', text: 'hello' })
   state = applyEvent(state, { type: 'busy', busy: true })
   renderer.render(state)
 
@@ -709,7 +709,7 @@ test('tabs: 状态面板显示标签栏并返回点击热区', () => {
 test('modal: 经典视图的弹窗在底部交互区渲染，不切换全屏也不接管鼠标', () => {
   const terminal = fakeTerminal(60, 16)
   const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
-  let state = applyEvent(initialState(), { type: 'user', text: 'kept in scrollback' })
+  let state = applyEvent(initialState(), { type: 'block.append', kind: 'user', text: 'kept in scrollback' })
   renderer.render(state)
   assert.ok(stripControl(terminal.output()).includes('kept in scrollback'))
   const committed = terminal.output().length
@@ -767,7 +767,7 @@ test('classic: 原生滚动与选择：不启用应用内命中区、悬停或�
   let state = initialState('inline')
   state = applyEvent(state, { type: 'status', status: { model: 'echo' } })
   for (let index = 0; index < 40; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
   }
   renderer.render(state)
   assert.ok(!terminal.output().includes('\x1b[?1049h'))
@@ -834,7 +834,7 @@ test('panel: 消息在上、标签面板在中、输入框在下', () => {
   const terminal = fakeTerminal(80, 24)
   const renderer = createRenderer(terminal)
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '上面的消息' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '上面的消息' })
   state = applyEvent(state, {
     type: 'modal',
     modal: { title: '插件', lines: ['面板内容'], tabs: ['已安装', '运行'], tabIndex: 0 },
@@ -979,8 +979,8 @@ test('fullscreen: messages are separated by a blank line', () => {
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '第一句' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '第二句' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '第一句' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: '第二句' })
   renderer.render(state)
 
   const raw = terminal.output()
@@ -998,10 +998,10 @@ test('fullscreen: worked summary branches from the end of the agent message', ()
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '你好' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '完成' })
-  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
-  state = applyEvent(state, { type: 'worked', text: 'Worked for 3m 4s, took 3465 tok.' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: '完成' })
+  state = applyEvent(state, { type: 'block.end', id: 'a1' })
+  state = applyEvent(state, { type: 'block.append', kind: 'worked', text: 'Worked for 3m 4s, took 3465 tok.' })
   renderer.render(state)
 
   const visible = stripControl(terminal.output())
@@ -1020,9 +1020,9 @@ test('fullscreen: Working spinner aligns with Worked branch', () => {
     layout: { language: 'en' },
   })
   let workingState = initialState('fullscreen')
-  workingState = applyEvent(workingState, { type: 'user', text: 'task' })
+  workingState = applyEvent(workingState, { type: 'block.append', kind: 'user', text: 'task' })
   workingState = applyEvent(workingState, {
-    type: 'assistant.delta',
+    type: 'block.delta', kind: 'assistant', skipEmptyStart: true,
     id: 'a1',
     text: 'working',
   })
@@ -1035,15 +1035,15 @@ test('fullscreen: Working spinner aligns with Worked branch', () => {
     layout: { language: 'en' },
   })
   let workedState = initialState('fullscreen')
-  workedState = applyEvent(workedState, { type: 'user', text: 'task' })
+  workedState = applyEvent(workedState, { type: 'block.append', kind: 'user', text: 'task' })
   workedState = applyEvent(workedState, {
-    type: 'assistant.delta',
+    type: 'block.delta', kind: 'assistant', skipEmptyStart: true,
     id: 'a1',
     text: 'done',
   })
-  workedState = applyEvent(workedState, { type: 'assistant.end', id: 'a1' })
+  workedState = applyEvent(workedState, { type: 'block.end', id: 'a1' })
   workedState = applyEvent(workedState, {
-    type: 'worked',
+    type: 'block.append', kind: 'worked',
     text: 'Worked for 1s, took 1 tok.',
   })
   workedRenderer.render(workedState)
@@ -1107,7 +1107,7 @@ test('compaction: 经典视图也走统一框架刷新，取消后恢复输入�
 test('compaction: 树末尾显示独立 spinner，不进入消息历史', () => {
   const terminal = fakeTerminal(80, 18)
   const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
-  let state = applyEvent(initialState('fullscreen'), { type: 'assistant.delta', id: 'a1', text: 'before' })
+  let state = applyEvent(initialState('fullscreen'), { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: 'before' })
   state = applyEvent(state, { type: 'compaction', compaction: { phase: 'running' } })
   renderer.render(state)
   const rows = renderedRows(terminal)
@@ -1127,9 +1127,9 @@ test('fullscreen: 无模型输出时中断仍显示助手树和中断结束节�
     layout: { language: 'en' },
   })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '你好' })
   state = applyEvent(state, {
-    type: 'interrupted',
+    type: 'block.append', kind: 'interrupted', sealLive: true,
     text: 'Interrupted after 0s, took 0 tok.',
   })
   renderer.render(state)
@@ -1157,14 +1157,14 @@ test('fullscreen: 已有输出后中断不重复打开助手树', () => {
     layout: { language: 'en' },
   })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '你好' })
   state = applyEvent(state, {
-    type: 'assistant.delta',
+    type: 'block.delta', kind: 'assistant', skipEmptyStart: true,
     id: 'a1',
     text: '先看一部分',
   })
   state = applyEvent(state, {
-    type: 'interrupted',
+    type: 'block.append', kind: 'interrupted', sealLive: true,
     text: 'Interrupted after 2s, took 3 tok.',
   })
   renderer.render(state)
@@ -1191,7 +1191,7 @@ test('fullscreen: 消息区与补全和输入区之间保留一行间距', () =>
   })
   let state = initialState('fullscreen')
   for (let index = 0; index < 30; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
   }
   state = applyEvent(state, { type: 'input', text: '/' })
   renderer.render(state)
@@ -1211,7 +1211,7 @@ test('fullscreen: 消息区与配置面板之间保留一行间距', () => {
   })
   let state = initialState('fullscreen')
   for (let index = 0; index < 30; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
   }
   state = applyEvent(state, {
     type: 'modal',
@@ -1237,8 +1237,8 @@ test('layout: compact spacing removes the blank line between messages', () => {
   const renderer = createRenderer(terminal, { layout: { spacing: 0 } })
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '第一句' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '第二句' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '第一句' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: '第二句' })
   renderer.render(state)
 
   assert.equal(rowOf(terminal.output(), '第二句') - rowOf(terminal.output(), '第一句'), 1)
@@ -1313,7 +1313,7 @@ test('statusline: 完整工作区路径位于右对齐区最左侧并以圆点�
   const renderer = createRenderer(terminal, { color: false })
   const cwd = '/Volumes/Netac US9/!Projects/Agent'
   let state = applyEvent(statusState(), { type: 'cwd', text: cwd })
-  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
   renderer.render(state)
 
   const status = [...terminal.output().matchAll(/\x1b\[(\d+);1H\x1b\[K([^\x1b]*)/g)]
@@ -1326,7 +1326,7 @@ test('statusline: 完整工作区路径放不下时不挤掉 effort', () => {
   const renderer = createRenderer(terminal, { color: false })
   const cwd = '/a/very/long/workspace/path/that/does/not/fit'
   let state = applyEvent(statusState(), { type: 'cwd', text: cwd })
-  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
   renderer.render(state)
 
   const status = [...terminal.output().matchAll(/\x1b\[(\d+);1H\x1b\[K([^\x1b]*)/g)]
@@ -1357,7 +1357,7 @@ test('statusline: 弹窗打开时不可切换项目不再显示悬停反馈', ()
     colors: MARGIN_DARK_COLORS,
   })
   let state = applyEvent(statusState(), { type: 'effort', effort: null })
-  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
   renderer.render(state)
 
   const statusRow = Array.from({ length: terminal.rows }, (_, index) => index + 1).find(
@@ -1549,7 +1549,7 @@ test('link hit: 点击 Markdown 链接返回 URL', () => {
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: '[文档](https://example.com)' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: '[文档](https://example.com)' })
   renderer.render(state)
 
   const raw = terminal.output()
@@ -1566,7 +1566,7 @@ test('tool card: 默认折叠，展开后显示完整输出', () => {
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'tool', title: 'read', text: '文件内容\n第二行' })
+  state = applyEvent(state, { type: 'block.append', kind: 'tool', title: 'read', text: '文件内容\n第二行' })
   renderer.render(state)
   let visible = stripControl(terminal.output())
   assert.ok(visible.includes('read'))
@@ -1587,7 +1587,7 @@ test('tool card: 点击卡片热区返回消息 id', () => {
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'tool', title: 'read', text: '文件内容' })
+  state = applyEvent(state, { type: 'block.append', kind: 'tool', title: 'read', text: '文件内容' })
   renderer.render(state)
 
   let row = 0
@@ -1610,8 +1610,8 @@ test('cards: 悬停高亮随鼠标离开消失，键盘焦点独立保留', () =
     colors: MARGIN_DARK_COLORS,
   })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: 'check' })
-  state = applyEvent(state, { type: 'tool', title: 'Read', text: 'detail' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'check' })
+  state = applyEvent(state, { type: 'block.append', kind: 'tool', title: 'Read', text: 'detail' })
   renderer.render(state)
 
   const row = Array.from({ length: 24 }, (_, index) => index + 1).find(
@@ -1637,7 +1637,7 @@ test('transcript: 全屏显示历史消息并支持滚动', () => {  const termi
 
   let state = initialState('inline')
   for (let index = 0; index < 20; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `第 ${index} 条` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `第 ${index} 条` })
   }
   state = applyEvent(state, { type: 'transcript', open: true })
   renderer.render(state)
@@ -1710,7 +1710,7 @@ test('fullscreen: 英文引导与转录使用统一词表', () => {
     layout: { language: 'en' },
   })
   let transcriptState = applyEvent(initialState('fullscreen'), {
-    type: 'user',
+    type: 'block.append', kind: 'user',
     text: 'hello',
   })
   transcriptState = applyEvent(transcriptState, { type: 'transcript', open: true })
@@ -1751,7 +1751,7 @@ test('fullscreen: 内容从顶部开始向下排列，不贴底', () => {
   const renderer = createRenderer(terminal)
 
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '你好' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '你好' })
   renderer.render(state)
 
   const rows = terminal.output().split(/\x1b\[\d+;1H/)
@@ -1766,7 +1766,7 @@ test('fullscreen: 向上滚动时显示回到底部按钮', () => {
 
   let state = initialState('fullscreen')
   for (let index = 0; index < 30; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `第 ${index} 条` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `第 ${index} 条` })
   }
   state = applyEvent(state, { type: 'scroll', scroll: 5 })
   state = applyEvent(state, { type: 'unread', unread: 2 })
@@ -1806,7 +1806,7 @@ test('fullscreen: 回到底部按钮与未读计数跟随语言', () => {
 
     let state = initialState('fullscreen')
     for (let index = 0; index < 30; index += 1) {
-      state = applyEvent(state, { type: 'user', text: `message-${index}` })
+      state = applyEvent(state, { type: 'block.append', kind: 'user', text: `message-${index}` })
     }
     state = applyEvent(state, { type: 'scroll', scroll: 5 })
     state = applyEvent(state, { type: 'unread', unread: 2 })
@@ -2228,7 +2228,7 @@ test('panel: 80×20 下弹窗不会挤掉输入框', () => {
   const terminal = fakeTerminal(80, 20)
   const renderer = createRenderer(terminal, { color: false, layout: { panelHeight: 8 } })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '消息' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '消息' })
   state = applyEvent(state, {
     type: 'modal',
     modal: {
@@ -2362,9 +2362,9 @@ test('scrollbar: scrolling 模式在停止滚动 5 秒后消失', () => {
       layout: { scrollbar: 'scrolling' },
     })
     let state = initialState('fullscreen')
-    state = applyEvent(state, { type: 'user', text: '早先的消息' })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: '早先的消息' })
     for (let index = 0; index < 20; index += 1) {
-      state = applyEvent(state, { type: 'system', text: `line-${index}` })
+      state = applyEvent(state, { type: 'block.append', kind: 'system', text: `line-${index}` })
     }
     renderer.render(state)
 
@@ -2397,7 +2397,7 @@ test('scrollbar: scrolling 模式悬停时保持可见，移出后消失', () =>
     })
     let state = initialState('fullscreen')
     for (let index = 0; index < 40; index += 1) {
-      state = applyEvent(state, { type: 'user', text: `line-${index}` })
+      state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
     }
     renderer.render(state)
     state = applyEvent(state, { type: 'scroll', scroll: 3 })
@@ -2435,7 +2435,7 @@ test('scrollbar: 轨道点击定位、滑块拖动和悬停反馈', () => {
   })
   let state = initialState('fullscreen')
   for (let index = 0; index < 80; index += 1) {
-    state = applyEvent(state, { type: 'user', text: `line-${index}` })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
   }
   state = applyEvent(state, { type: 'scroll', scroll: 5 })
   renderer.render(state)
@@ -2477,7 +2477,7 @@ test('scrollbar: 未悬停时保留页面底色，悬停后才叠加交互底色
     })
     let state = initialState('fullscreen')
     for (let index = 0; index < 80; index += 1) {
-      state = applyEvent(state, { type: 'user', text: `line-${index}` })
+      state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
     }
     renderer.render(state)
     state = applyEvent(state, { type: 'scroll', scroll: 5 })
@@ -2521,7 +2521,7 @@ test('scrollbar: 自动隐藏后清空的单元格仍恢复页面底色', () => 
     })
     let state = initialState('fullscreen')
     for (let index = 0; index < 80; index += 1) {
-      state = applyEvent(state, { type: 'user', text: `line-${index}` })
+      state = applyEvent(state, { type: 'block.append', kind: 'user', text: `line-${index}` })
     }
     renderer.render(state)
     state = applyEvent(state, { type: 'scroll', scroll: 5 })
@@ -2579,7 +2579,7 @@ test('scrollbar: 隐藏设置与无溢出内容不产生鼠标命中', () => {
   })
   let hiddenState = initialState('fullscreen')
   for (let index = 0; index < 40; index += 1) {
-    hiddenState = applyEvent(hiddenState, { type: 'user', text: `line-${index}` })
+    hiddenState = applyEvent(hiddenState, { type: 'block.append', kind: 'user', text: `line-${index}` })
   }
   hiddenRenderer.render(hiddenState)
   for (let y = 1; y <= 12; y += 1) {
@@ -2592,7 +2592,7 @@ test('scrollbar: 隐藏设置与无溢出内容不产生鼠标命中', () => {
     color: false,
     layout: { scrollbar: 'overflow' },
   })
-  const shortState = applyEvent(initialState('fullscreen'), { type: 'user', text: 'short' })
+  const shortState = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'short' })
   shortRenderer.render(shortState)
   for (let y = 1; y <= 12; y += 1) {
     assert.equal(shortRenderer.hitScrollbar(60, y), null)
@@ -2769,7 +2769,7 @@ test('cards: 工具卡片使用左侧竖线与标题底色', () => {
   const terminal = fakeTerminal(60, 18)
   const renderer = createRenderer(terminal, { color: true })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'tool', text: '输出', title: 'read' })
+  state = applyEvent(state, { type: 'block.append', kind: 'tool', text: '输出', title: 'read' })
   renderer.render(state)
   const visible = stripControl(terminal.output())
   assert.ok(visible.includes('│ read'))
@@ -2780,7 +2780,7 @@ test('cards: 卡片聚焦时不再同时显示输入框光标', () => {
   const terminal = fakeTerminal(60, 18)
   const renderer = createRenderer(terminal, { color: true })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'tool', text: '输出', title: 'read' })
+  state = applyEvent(state, { type: 'block.append', kind: 'tool', text: '输出', title: 'read' })
   state = applyEvent(state, { type: 'focus.card', index: 0 })
   renderer.render(state)
 
@@ -2792,7 +2792,7 @@ test('messages: 错误与成功使用独立前缀颜色', () => {
   const errorTerminal = fakeTerminal(60, 18)
   const errorRenderer = createRenderer(errorTerminal, { color: true })
   let errorState = initialState('fullscreen')
-  errorState = applyEvent(errorState, { type: 'system', text: '出错了', tone: 'error' })
+  errorState = applyEvent(errorState, { type: 'block.append', kind: 'system', text: '出错了', tone: 'error' })
   errorRenderer.render(errorState)
   assert.ok(errorTerminal.output().includes('\x1b[38;2;224;108;117m! '))
   assert.ok(stripControl(errorTerminal.output()).includes('! 出错了'))
@@ -2800,7 +2800,7 @@ test('messages: 错误与成功使用独立前缀颜色', () => {
   const successTerminal = fakeTerminal(60, 18)
   const successRenderer = createRenderer(successTerminal, { color: true })
   let successState = initialState('fullscreen')
-  successState = applyEvent(successState, { type: 'system', text: '已完成', tone: 'success' })
+  successState = applyEvent(successState, { type: 'block.append', kind: 'system', text: '已完成', tone: 'success' })
   successRenderer.render(successState)
   assert.ok(successTerminal.output().includes('\x1b[38;2;126;198;153m✓ '))
   assert.ok(stripControl(successTerminal.output()).includes('✓ 已完成'))
@@ -2919,7 +2919,7 @@ test('ask 与 transcript: 底部取消/返回提示可以悬停并点击', () =>
     layout: { language: 'en' },
   })
   let transcriptState = initialState('fullscreen')
-  transcriptState = applyEvent(transcriptState, { type: 'user', text: 'hello' })
+  transcriptState = applyEvent(transcriptState, { type: 'block.append', kind: 'user', text: 'hello' })
   transcriptState = applyEvent(transcriptState, { type: 'transcript', open: true })
   transcriptRenderer.render(transcriptState)
   let transcriptRow = 0
@@ -2957,9 +2957,9 @@ for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
   test(`timeline: ${colors.paper} hover, toggle and modal isolation`, () => {
     const terminal = fakeTerminal(88, 28)
     const renderer = createRenderer(terminal, { colors, layout: { language: 'en' } })
-    let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'check' })
-    state = applyEvent(state, { type: 'tool', title: 'Read', text: 'detail' })
-    state = applyEvent(state, { type: 'assistant.delta', id: 'reply', text: 'Ready' })
+    let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'check' })
+    state = applyEvent(state, { type: 'block.append', kind: 'tool', title: 'Read', text: 'detail' })
+    state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'reply', text: 'Ready' })
     renderer.render(state)
     assert.ok(terminal.output().includes(`\x1b[${colors.paper}m`))
     assert.ok(stripControl(terminal.output()).includes('Agent'))
@@ -2985,11 +2985,11 @@ test('timeline: 助手开头菱形固定在最上方，独立于思考和工具'
   for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
     const terminal = fakeTerminal(100, 32)
     const renderer = createRenderer(terminal, { colors, color: false, layout: { language: 'en' } })
-    let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'check' })
-    state = applyEvent(state, { type: 'tool', title: 'ask', text: 'Question\nAnswer' })
-    state = applyEvent(state, { type: 'thinking.delta', id: 't', text: 'Reasoning' })
-    state = applyEvent(state, { type: 'thinking.end', id: 't' })
-    state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'Ready' })
+    let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'check' })
+    state = applyEvent(state, { type: 'block.append', kind: 'tool', title: 'ask', text: 'Question\nAnswer' })
+    state = applyEvent(state, { type: 'block.delta', kind: 'thinking', skipEmptyStart: true, id: 't', text: 'Reasoning' })
+    state = applyEvent(state, { type: 'block.end', id: 't' })
+    state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a', text: 'Ready' })
     renderer.render(state)
 
     const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map((row) => row.trimEnd())
@@ -3013,7 +3013,7 @@ test('Margin: real empty workspace and input baseline survive startup notices', 
     const terminal = fakeTerminal(120, 40)
     const renderer = createRenderer(terminal, { colors, layout: { language: 'en', prompt: 'Enter >' } })
     let state = applyEvent(initialState('fullscreen'), { type: 'cwd', text: '/work/studio' })
-    state = applyEvent(state, { type: 'system', text: 'Notice' })
+    state = applyEvent(state, { type: 'block.append', kind: 'system', text: 'Notice' })
     renderer.render(state)
     const text = stripControl(terminal.output())
     for (const label of ['studio', 'Project', '/settings', 'Notice', 'Enter Send']) assert.ok(text.includes(label), label)
@@ -3063,7 +3063,7 @@ test('fullscreen: 顶部工作区与就绪状态栏已移除', () => {
   const renderer = createRenderer(terminal, { color: false })
   let state = initialState('fullscreen')
   state = applyEvent(state, { type: 'cwd', text: '/work/studio' })
-  state = applyEvent(state, { type: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
   renderer.render(state)
 
   const raw = terminal.output()
@@ -3117,14 +3117,14 @@ test('system notices align with You and Agent margin before or after an agent tr
   for (const colors of [MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS]) {
     const terminal = fakeTerminal(100, 32)
     const renderer = createRenderer(terminal, { colors, color: false, layout: { language: 'en' } })
-    let state = applyEvent(initialState('fullscreen'), { type: 'system', text: 'Startup' })
-    state = applyEvent(state, { type: 'user', text: 'check' })
-    state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'Answer' })
-    state = applyEvent(state, { type: 'assistant.end', id: 'a' })
-    state = applyEvent(state, { type: 'worked', text: 'Worked for 1s, took 1 tok.' })
-    state = applyEvent(state, { type: 'system', text: 'Notice\ncontinued' })
-    state = applyEvent(state, { type: 'system', tone: 'success', text: 'Done' })
-    state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
+    let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'system', text: 'Startup' })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'check' })
+    state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a', text: 'Answer' })
+    state = applyEvent(state, { type: 'block.end', id: 'a' })
+    state = applyEvent(state, { type: 'block.append', kind: 'worked', text: 'Worked for 1s, took 1 tok.' })
+    state = applyEvent(state, { type: 'block.append', kind: 'system', text: 'Notice\ncontinued' })
+    state = applyEvent(state, { type: 'block.append', kind: 'system', tone: 'success', text: 'Done' })
+    state = applyEvent(state, { type: 'block.append', kind: 'system', tone: 'error', text: 'Failed' })
     renderer.render(state)
     const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map(row => row.trimEnd())
     for (const expected of [
@@ -3149,12 +3149,12 @@ test('narrow layout removes indentation from You, Agent and system notices toget
     color: false,
     layout: { language: 'en' },
   })
-  let state = applyEvent(initialState('fullscreen'), { type: 'system', text: 'Startup' })
-  state = applyEvent(state, { type: 'user', text: 'check' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'Answer' })
-  state = applyEvent(state, { type: 'assistant.end', id: 'a' })
-  state = applyEvent(state, { type: 'worked', text: 'Worked for 1s, took 1 tok.' })
-  state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
+  let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'system', text: 'Startup' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'check' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a', text: 'Answer' })
+  state = applyEvent(state, { type: 'block.end', id: 'a' })
+  state = applyEvent(state, { type: 'block.append', kind: 'worked', text: 'Worked for 1s, took 1 tok.' })
+  state = applyEvent(state, { type: 'block.append', kind: 'system', tone: 'error', text: 'Failed' })
   renderer.render(state)
   const rows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).map(row => row.trimEnd())
   assert.ok(rows.includes('· Startup'))
@@ -3171,12 +3171,12 @@ test('system notices during an open agent tree stay inside without splitting it'
     color: true,
     layout: { language: 'en' },
   })
-  let state = applyEvent(initialState('fullscreen'), { type: 'user', text: 'check' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'First' })
-  state = applyEvent(state, { type: 'assistant.end', id: 'a1' })
-  state = applyEvent(state, { type: 'system', text: 'Notice\ncontinued' })
-  state = applyEvent(state, { type: 'system', tone: 'error', text: 'Failed' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a2', text: 'Second' })
+  let state = applyEvent(initialState('fullscreen'), { type: 'block.append', kind: 'user', text: 'check' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: 'First' })
+  state = applyEvent(state, { type: 'block.end', id: 'a1' })
+  state = applyEvent(state, { type: 'block.append', kind: 'system', text: 'Notice\ncontinued' })
+  state = applyEvent(state, { type: 'block.append', kind: 'system', tone: 'error', text: 'Failed' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a2', text: 'Second' })
   renderer.render(state)
 
   const rows = renderedRows(terminal)
@@ -3205,23 +3205,18 @@ test('fullscreen: 子代理显示名称、状态和最近进度', () => {
   const terminal = fakeTerminal(100, 30)
   const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
   let state = applyEvent(initialState('fullscreen'), {
-    type: 'agent.start',
+    type: 'block.append', kind: 'agent', done: false, agentStatus: 'running',
     id: 'agent-1',
     title: 'reviewer',
     text: 'Inspect code',
   })
   state = applyEvent(state, {
-    type: 'agent.delta',
+    type: 'block.delta', kind: 'agent',
     id: 'agent-1',
     text: 'Reading files',
   })
-  state = applyEvent(state, {
-    type: 'agent.tool',
-    id: 'agent-1',
-    tool: 'read',
-    text: 'a.ts',
-  })
-  state = applyEvent(state, { type: 'agent.end', id: 'agent-1', status: 'done' })
+  state = applyEvent(state, { type: 'block.delta', id: 'agent-1', kind: 'agent', text: '\n\n▸ read\na.ts' })
+  state = applyEvent(state, { type: 'block.end', id: 'agent-1', agentStatus: 'done' })
   renderer.render(state)
 
   const visible = stripControl(terminal.output())
@@ -3235,7 +3230,7 @@ test('panel: 小窗口保留最小消息区并自动压缩弹窗行数', () => {
   const terminal = fakeTerminal(80, 12)
   const renderer = createRenderer(terminal, { color: false, layout: { panelHeight: 8 } })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: '消息' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: '消息' })
   state = applyEvent(state, {
     type: 'modal',
     modal: {

@@ -17,7 +17,7 @@ test('会话恢复：Worked 显示本轮输入加输出，跨工具多次调用�
     { at: 5, role: 'assistant', content: 'done', usage: { inputTokens: 23, outputTokens: 2, contextWindow: 8192 }, worked: { durationMs: 1200, tokens: 5 } },
   ]
   const history = buildHistoryMessages(records, 'en', summary => String(summary.tokens))
-  assert.deepEqual(history.filter(item => item.role === 'worked').map(item => item.text), ['2159', '40'])
+  assert.deepEqual(history.filter(item => item.kind === 'worked').map(item => item.text), ['2159', '40'])
 })
 
 test('session-history: ask 从助手工具调用恢复问题和回答', () => {
@@ -57,10 +57,10 @@ test('session-history: ask 从助手工具调用恢复问题和回答', () => {
   const messages = buildHistoryMessages(records, 'zh-CN', worked)
 
   assert.deepEqual(
-    messages.map((message) => message.role),
+    messages.map((message) => message.kind),
     ['user', 'tool', 'assistant', 'worked'],
   )
-  const ask = messages.find((message) => message.role === 'tool')
+  const ask = messages.find((message) => message.kind === 'tool')
   assert.equal(ask?.title, 'ask')
   assert.equal(ask?.text, '问：你一般什么时候工作？\n答：清晨')
   assert.equal(messages.at(-1)?.text, 'Worked 11000ms')
@@ -89,7 +89,7 @@ test('session-history: 英文显示问答应答，旧会话没有调用参数时
     },
   ]
   assert.equal(
-    buildHistoryMessages(withQuestion, 'en', worked).find((message) => message.role === 'tool')
+    buildHistoryMessages(withQuestion, 'en', worked).find((message) => message.kind === 'tool')
       ?.text,
     'Question: When do you work?\nAnswer: Morning',
   )

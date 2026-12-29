@@ -1,8 +1,9 @@
+import { blockBehaviorOf } from './store.ts'
 import type { ViewMessage, ViewState } from './store.ts'
 import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
-import type { LayoutBox, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme } from './layout.ts'
+import type { BlockStyle, LayoutBox, LayoutLineStyle, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme } from './layout.ts'
 import { computeLayout, layoutNaturalHeight, renderLayoutTemplate } from './layout.ts'
 import { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 import { formatDuration, formatTokens, paintMetricText } from './format.ts'
@@ -151,28 +152,81 @@ function paintBand(text: string, width: number, theme: Theme, focused: boolean):
   return (focused ? theme.selection : theme.surface)(`${text}${padding}`)
 }
 
-function rolePrefix(message: ViewMessage, theme: Theme, style?: LayoutStyle): string {
-  switch (message.role) {
-    case 'user':
-      return theme.cyan(style?.userPrefix ?? '> ')
-    case 'assistant':
-      return theme.accent(style?.assistantPrefix ?? '· ')
+function blockStyleOf(style: LayoutStyle | undefined, kind: string): BlockStyle | undefined {
+  return style?.blocks?.[kind]
+}
+
+function paintBlockPrefix(color: LayoutLineStyle, theme: Theme, text: string): string {
+  if (color === 'accent') return theme.accent(text)
+  if (color === 'muted') return theme.muted(text)
+  if (color === 'faint') return theme.faint(text)
+  if (color === 'surface') return theme.surface(text)
+  if (color === 'green') return theme.green(text)
+  if (color === 'red') return theme.red(text)
+  return text
+}
+
+function blockPrefix(message: ViewMessage, theme: Theme, style?: LayoutStyle): string {
+  const override = blockStyleOf(style, message.kind)
+  if (override?.prefix !== undefined) {
+    const color = override.color
+    if (color !== undefined) return paintBlockPrefix(color, theme, override.prefix)
+    switch (message.kind) {
+      case 'user':
+        return theme.cyan(override.prefix)
+      case 'assistant':
+      case 'worked':
+      case 'interrupted':
+        return theme.accent(override.prefix)
+      case 'tool':
+        return theme.magenta(override.prefix)
+      case 'agent':
+        return theme.cyan(override.prefix)
+      default:
+        return theme.faint(override.prefix)
+    }
+  }
+  const paintOverride = (text: string): string =>
+    override?.color !== undefined ? paintBlockPrefix(override.color, theme, text) : text
+  switch (message.kind) {
+    case 'user': {
+      const text = style?.userPrefix ?? '> '
+      return override?.color !== undefined ? paintOverride(text) : theme.cyan(text)
+    }
+    case 'assistant': {
+      const text = style?.assistantPrefix ?? '· '
+      return override?.color !== undefined ? paintOverride(text) : theme.accent(text)
+    }
     case 'thinking':
-      return theme.faint('│ ')
+      return override?.color !== undefined ? paintOverride('│ ') : theme.faint('│ ')
     case 'tool':
-      return theme.magenta('│ ')
+      return override?.color !== undefined ? paintOverride('│ ') : theme.magenta('│ ')
     case 'agent':
-      return theme.cyan('◇ ')
-    case 'worked':
-      return style?.workedPrefix !== undefined
-        ? theme.accent(style.workedPrefix)
+      return override?.color !== undefined ? paintOverride('◇ ') : theme.cyan('◇ ')
+    case 'worked': {
+      if (style?.workedPrefix !== undefined) {
+        return override?.color !== undefined
+          ? paintOverride(style.workedPrefix)
+          : theme.accent(style.workedPrefix)
+      }
+      return override?.color !== undefined
+        ? paintOverride('└ ◆ ')
         : `${theme.faint('└ ')}${theme.accent('◆ ')}`
+    }
     case 'interrupted':
-      return `${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}`
+      return override?.color !== undefined
+        ? paintOverride(`└ ${INTERRUPTED_ICON} `)
+        : `${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}`
     case 'system':
+      if (override?.color !== undefined) {
+        const glyph = message.tone === 'error' ? '! ' : message.tone === 'success' ? '✓ ' : '· '
+        return paintOverride(glyph)
+      }
       if (message.tone === 'error') return theme.red('! ')
       if (message.tone === 'success') return theme.green('✓ ')
       return theme.faint('· ')
+    default:
+      return override?.color !== undefined ? paintOverride('· ') : theme.faint('· ')
   }
 }
 
@@ -815,20 +869,26 @@ export function createRenderer(
       ? transcriptCache : null
     const body = cached?.body ?? []
     const insets = cached?.insets ?? []
-    if (!cached) state.messages.forEach((message, index) => {
-      if (index > 0) body.push('')
-      const prefix = rolePrefix(message, theme, themeLayout.style)
-      const paint =
-        message.role === 'system' && (message.tone ?? 'info') === 'info'
-          ? (line: string) =>
-              line.includes('\x1b') ? line : paintMetricText(line, theme, theme.faint)
-          : (line: string) => line
-      const wrapped = wrap(message.text, Math.max(2, width - textWidth(stripAnsi(prefix))))
-      wrapped.forEach((line, lineIndex) => {
-        insets[body.length] = lineIndex === 0 ? textWidth(stripAnsi(prefix)) : 2
-        body.push(lineIndex === 0 ? `${prefix}${paint(line)}` : `  ${paint(line)}`)
+    if (!cached) {
+      let emitted = 0
+      state.messages.forEach((message) => {
+        if (blockStyleOf(themeLayout.style, message.kind)?.visible === false) return
+        if (emitted > 0) body.push('')
+        emitted += 1
+        const prefix = blockPrefix(message, theme, themeLayout.style)
+        const behavior = blockBehaviorOf(message)
+        const paint =
+          behavior.role === 'notice' && (message.tone ?? 'info') === 'info'
+            ? (line: string) =>
+                line.includes('\x1b') ? line : paintMetricText(line, theme, theme.faint)
+            : (line: string) => line
+        const wrapped = wrap(message.text, Math.max(2, width - textWidth(stripAnsi(prefix))))
+        wrapped.forEach((line, lineIndex) => {
+          insets[body.length] = lineIndex === 0 ? textWidth(stripAnsi(prefix)) : 2
+          body.push(lineIndex === 0 ? `${prefix}${paint(line)}` : `  ${paint(line)}`)
+        })
       })
-    })
+    }
 
     transcriptCache = { messages: state.messages, width, body, insets }
     const bodyHeight = Math.max(1, height - 3)
@@ -1440,7 +1500,7 @@ export function createRenderer(
     const space = ' '.repeat(inset)
     const measure = width - 2 * inset
     const modal = state.modal
-    const empty = state.messages.every((item) => item.role === 'system')
+    const empty = state.messages.every((item) => blockBehaviorOf(item).emptyIgnore)
     const cardHover = hoverKey?.startsWith('card:') ? hoverKey : null
     const cached = useCache && !reverse && !empty && timeline && timeline.width === width && timeline.editorial === editorial &&
       timeline.focus === state.focusCard && timeline.hover === cardHover &&
@@ -1540,11 +1600,18 @@ export function createRenderer(
       body.splice(0, body.length, ...welcome(state, width))
     } else {
       const renderMessage = (message: ViewMessage, index: number): void => {
-        if (message.role === 'user') treeOpen = false
-        if (message.role === 'worked') {
+        const blockStyle = blockStyleOf(style, message.kind)
+        if (blockStyle?.visible === false) return
+        const behavior = blockBehaviorOf(message)
+        if (behavior.role === 'user') treeOpen = false
+        if (behavior.role === 'footer') {
+          const isInterrupted = message.kind === 'interrupted'
           if (streamTimeline) {
             if (index > 0) appendBody('', Infinity)
-            const marker = rolePrefix(message, theme, style)
+            const marker =
+              isInterrupted && blockStyle?.prefix === undefined && blockStyle?.color === undefined
+                ? theme.accent(`${INTERRUPTED_ICON} `)
+                : blockPrefix(message, theme, style)
             const prefix = `${space}${marker}`
             const firstInset = textWidth(stripAnsi(prefix))
             const available = Math.max(4, width - firstInset - inset)
@@ -1560,43 +1627,20 @@ export function createRenderer(
           const available = Math.max(4, width - margin - 4 - (editorial ? inset : 0))
           const wrapped = wrap(message.text, available)
           const paint = (line: string): string => paintMetricText(line, theme, theme.faint)
-          appendBody(`${gutter}${theme.faint('│')}`, Infinity)
-          wrapped.forEach((line, lineIndex) => {
-            if (lineIndex === 0) {
-              appendBody(`${gutter}${theme.faint('└ ')}${theme.accent('◆ ')}${paint(line)}`, margin + 4)
-              return
-            }
-            appendBody(`${' '.repeat(margin + 4)}${paint(line)}`, margin + 4)
-          })
-          treeOpen = false
-          return
-        }
-        if (message.role === 'interrupted') {
-          if (streamTimeline) {
-            if (index > 0) appendBody('', Infinity)
-            const prefix = `${space}${theme.accent(`${INTERRUPTED_ICON} `)}`
-            const firstInset = textWidth(stripAnsi(prefix))
-            const available = Math.max(4, width - firstInset - inset)
-            const paint = (line: string): string => paintMetricText(line, theme, theme.faint)
-            wrap(message.text, available).forEach((line, lineIndex) => {
-              appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${' '.repeat(firstInset)}${paint(line)}`, firstInset)
-            })
-            treeOpen = false
-            return
-          }
-          const margin = width >= 64 ? 9 : 0
-          const gutter = ' '.repeat(margin)
-          const available = Math.max(4, width - margin - 4 - (editorial ? inset : 0))
-          const wrapped = wrap(message.text, available)
-          const paint = (line: string): string => paintMetricText(line, theme, theme.faint)
-          if (!treeOpen && margin > 0) {
+          if (isInterrupted && !treeOpen && margin > 0) {
             if (index > 0 && layout.spacing === 1) body.push('')
             appendBody(agentOpener(margin), Infinity)
           }
           appendBody(`${gutter}${theme.faint('│')}`, Infinity)
           wrapped.forEach((line, lineIndex) => {
             if (lineIndex === 0) {
-              appendBody(`${gutter}${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}${paint(line)}`, margin + 4)
+              const marker =
+                blockStyle?.prefix !== undefined || blockStyle?.color !== undefined
+                  ? blockPrefix(message, theme, style)
+                  : isInterrupted
+                    ? `${theme.faint('└ ')}${theme.accent(`${INTERRUPTED_ICON} `)}`
+                    : `${theme.faint('└ ')}${theme.accent('◆ ')}`
+              appendBody(`${gutter}${marker}${paint(line)}`, margin + 4)
               return
             }
             appendBody(`${' '.repeat(margin + 4)}${paint(line)}`, margin + 4)
@@ -1604,17 +1648,19 @@ export function createRenderer(
           treeOpen = false
           return
         }
-        if (message.role === 'system' && treeOpen) {
+        if (behavior.role === 'notice' && treeOpen) {
           const margin = width >= 64 ? 9 : 0
           const gutter = ' '.repeat(margin)
           const rail = `${gutter}${theme.faint('│ ')}`
           if (index > 0 && layout.spacing === 1) appendBody(rail, Infinity)
           const marker =
-            message.tone === 'error'
-              ? theme.red('▪ ')
-              : message.tone === 'success'
-                ? theme.green('▪ ')
-                : theme.gray('▪ ')
+            blockStyle?.prefix !== undefined || blockStyle?.color !== undefined
+              ? blockPrefix(message, theme, style)
+              : message.tone === 'error'
+                ? theme.red('▪ ')
+                : message.tone === 'success'
+                  ? theme.green('▪ ')
+                  : theme.gray('▪ ')
           const prefix = `${gutter}${marker}`
           const available = Math.max(4, width - margin - PREFIX_WIDTH - (editorial ? inset : 0))
           const paint = (line: string): string => line.includes('\x1b') ? line : theme.faint(line)
@@ -1623,12 +1669,12 @@ export function createRenderer(
           })
           return
         }
-        if (message.role === 'system') {
+        if (behavior.role === 'notice') {
           if (index > 0 && layout.spacing === 1) appendBody('', Infinity)
           const margin = width >= 64 ? 9 : 0
           const indent = editorial && margin > 0 ? space : ''
           const rail = `${indent}  `
-          const marker = rolePrefix(message, theme, style)
+          const marker = blockPrefix(message, theme, style)
           const prefix = `${indent}${marker}`
           const firstInset = textWidth(stripAnsi(prefix))
           const available = Math.max(2, width - firstInset - (editorial ? inset : 0))
@@ -1641,7 +1687,7 @@ export function createRenderer(
           })
           return
         }
-        const node = message.role !== 'user'
+        const node = behavior.role !== 'user'
         const chain = node && treeOpen
         const margin = streamTimeline ? 0 : (width >= 64 ? 9 : 0)
         const gutter = ' '.repeat(margin)
@@ -1655,19 +1701,20 @@ export function createRenderer(
         } else if (index > 0 && layout.spacing === 1) {
           appendBody(chain && !streamTimeline ? rail : '', Infinity)
         }
-        const label = message.role === 'user' ? copy.timeline.user : ''
+        const label = behavior.role === 'user' ? copy.timeline.user : ''
+        const hasCustomMarker = blockStyle?.prefix !== undefined || blockStyle?.color !== undefined
         const marker =
-          node && margin
+          node && margin && !hasCustomMarker
             ? theme.accent(
-                message.role === 'assistant'
+                message.kind === 'assistant'
                   ? '◆ '
-                  : message.role === 'tool'
+                  : message.kind === 'tool'
                     ? '├ '
                     : '◇ ',
               )
-            : rolePrefix(message, theme, style)
+            : blockPrefix(message, theme, style)
         const prefix = editorial && margin
-          ? space + theme.accent(padToWidth(label, margin - inset)) + (message.role === 'user' ? '  ' : marker)
+          ? space + theme.accent(padToWidth(label, margin - inset)) + (behavior.role === 'user' ? '  ' : marker)
           : streamTimeline
             ? space + marker
             : theme.accent(padToWidth(margin ? label : '', margin)) + marker
@@ -1692,13 +1739,13 @@ export function createRenderer(
             appendBody(`${rail}${theme.dim(line)}`, railInset)
           }
         }
-        if (message.role === 'assistant') {
+        if (behavior.markdown) {
           renderMarkdown(message.text, available, theme).forEach((line, lineIndex) => {
             appendBody(lineIndex === 0 ? `${prefix}${line}` : `${rail}${line}`, lineIndex === 0 ? firstInset : railInset)
           })
           return
         }
-        if (message.role === 'thinking') {
+        if (message.kind === 'thinking') {
           const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools !== state.expandedCards.includes(message.id)
           const detail = message.text.length === 0 ? copy.timeline.thinkingEmpty : message.text
@@ -1710,10 +1757,10 @@ export function createRenderer(
           spans.push({ id: message.id, start, end: body.length })
           return
         }
-        if (message.role === 'tool') {
+        if (behavior.collapsible) {
           const focused = state.focusCard === index || hoveredCard(message.id)
           const expanded = state.expandTools !== state.expandedCards.includes(message.id)
-          const title = message.title ?? copy.timeline.toolFallback
+          const title = message.title ?? (message.kind === 'tool' ? copy.timeline.toolFallback : message.kind)
           const start = body.length
           if (!message.done) {
             cardHeader(title, ` ${copy.timeline.agentRunning}`, focused)
@@ -1730,7 +1777,7 @@ export function createRenderer(
           spans.push({ id: message.id, start, end: body.length })
           return
         }
-        if (message.role === 'agent') {
+        if (message.kind === 'agent') {
           const status = message.agentStatus ?? (message.done ? 'done' : 'running')
           const statusLabel =
             status === 'cancelled' ? copy.timeline.agentCancelled :
@@ -1751,7 +1798,7 @@ export function createRenderer(
       for (let index = unchanged; index < state.messages.length; index++) {
         const message = state.messages[index]
         if (message === undefined) continue
-        if (reverse && message.role === 'user' && body.length > 0) {
+        if (reverse && blockBehaviorOf(message).role === 'user' && body.length > 0) {
           groupStarts.push(body.length)
         }
         renderMessage(message, index)

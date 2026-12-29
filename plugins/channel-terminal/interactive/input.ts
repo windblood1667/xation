@@ -6,6 +6,7 @@ import { xationHome } from '../../../sdk/src/index.ts'
 import type { EffortLevel } from '../contracts/chat-model/types.ts'
 import {
   applyKey,
+  blockBehaviorOf,
   clampSelect,
   commandSuggestions,
   completeCommand,
@@ -109,7 +110,7 @@ export function runInteractive(shared: SharedState): void {
       const arg = text.slice('/tui'.length).trim()
       const current = ctx.state.mode === 'fullscreen' ? 'fullscreen' : 'classic'
       if (arg.length === 0) {
-        ctx.set({ type: 'system', text: ctx.copy().view.current(current) })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.current(current) })
         return
       }
       if (arg === 'fullscreen') {
@@ -160,7 +161,7 @@ export function runInteractive(shared: SharedState): void {
       const result = (await clients.workspace.call('initMemory', {
         language: ctx.tuiConfig.language,
       })) as { message: string }
-      ctx.set({ type: 'system', text: result.message })
+      ctx.set({ type: 'block.append', kind: 'system', text: result.message })
       return
     }
     if (text === '/storage') {
@@ -174,7 +175,7 @@ export function runInteractive(shared: SharedState): void {
     if (text === '/cd' || text.startsWith('/cd ')) {
       const target = text.slice('/cd'.length).trim()
       if (target.length === 0) {
-        ctx.set({ type: 'system', text: ctx.copy().view.currentWorkspace(currentWorkspacePath()) })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.currentWorkspace(currentWorkspacePath()) })
         return
       }
       const result = (await clients.workspace.call('switch', {
@@ -199,7 +200,7 @@ export function runInteractive(shared: SharedState): void {
     }
     if (text === '/clear' || text.startsWith('/clear ')) {
       if (ctx.active !== null) {
-        ctx.set({ type: 'system', text: ctx.copy().view.busySession })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.busySession })
         return
       }
       const explicit = text.slice('/clear'.length).trim()
@@ -209,7 +210,7 @@ export function runInteractive(shared: SharedState): void {
     }
     if (text === '/compact') {
       if (ctx.active !== null) {
-        ctx.set({ type: 'system', text: ctx.copy().view.busyCompact })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.busyCompact })
         return
       }
       const controller = new AbortController()
@@ -258,13 +259,13 @@ export function runInteractive(shared: SharedState): void {
     }
     if (text === '/recap') {
       if (ctx.active !== null) {
-        ctx.set({ type: 'system', text: ctx.copy().view.busyRecap })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.busyRecap })
         return
       }
       try {
         const recap = await clients.generateRecapText(ctx.tuiConfig.language)
         if (recap === null) {
-          ctx.set({ type: 'system', text: ctx.copy().view.noRecap })
+          ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.noRecap })
           return
         }
         const info = (await clients.loop.call('sessionInfo', {})) as {
@@ -274,14 +275,14 @@ export function runInteractive(shared: SharedState): void {
         if ((info.id ?? '').length > 0) {
           saveRecap(xationHome(), info.id ?? '', info.messages ?? 0, recap)
         }
-        ctx.set({ type: 'system', text: ctx.copy().view.recap(recap) })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.recap(recap) })
       } catch (error) {
         ctx.setError(ctx.copy().view.recapFailed(messageOf(error)))
       }
       return
     }
     if (text === '/doctor') {
-      ctx.set({ type: 'system', text: (await runner.doctorReport()).join('\n') })
+      ctx.set({ type: 'block.append', kind: 'system', text: (await runner.doctorReport()).join('\n') })
       return
     }
     if (text === '/autocompact' || text.startsWith('/autocompact ')) {
@@ -347,7 +348,7 @@ export function runInteractive(shared: SharedState): void {
     }
     if (text === '/usage') {
       if (!(await clients.available('usage-calendar'))) {
-        ctx.set({ type: 'system', text: ctx.copy().usage.pluginMissing })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().usage.pluginMissing })
         return
       }
       await ctx.usage.open(ctx.state.scroll)
@@ -361,7 +362,7 @@ export function runInteractive(shared: SharedState): void {
       const arg = text.slice(text.indexOf(' ')).trim()
       if (arg.startsWith('--session') || arg === 'session' || arg.startsWith('session ')) {
         if (ctx.active !== null) {
-          ctx.set({ type: 'system', text: ctx.copy().view.switchWhileBusy })
+          ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
           return
         }
         try {
@@ -371,7 +372,7 @@ export function runInteractive(shared: SharedState): void {
           })) as { handled: boolean; output: string; state: ModelRegistryState }
           applyModelState(shared, result.state)
           if (result.handled && result.output.length > 0) {
-            ctx.set({ type: 'system', text: result.output })
+            ctx.set({ type: 'block.append', kind: 'system', text: result.output })
           }
           ctx.set({ type: 'status', status: { model: shared.modelName, mode: shared.mode } })
           ctx.set({ type: 'effort', effort: shared.effort })
@@ -383,7 +384,7 @@ export function runInteractive(shared: SharedState): void {
       if (arg === 'protocol') {
         await ensureModelState(shared)
         ctx.set({
-          type: 'system',
+          type: 'block.append', kind: 'system',
           text: ctx.copy().command.currentProtocol(
             shared.modelState.active.protocol,
             shared.modelState.availableProtocols,
@@ -432,7 +433,7 @@ export function runInteractive(shared: SharedState): void {
       }
       if (!shared.effortLevels.includes(arg)) {
         const effortOptions = shared.effortLevels.join(' / ') || ctx.copy().view.noEffortOptions
-        ctx.set({ type: 'system', text: ctx.copy().view.effortUnsupported(arg, effortOptions) })
+        ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.effortUnsupported(arg, effortOptions) })
         return
       }
       await ctx.saveEffort(arg)
@@ -446,7 +447,7 @@ export function runInteractive(shared: SharedState): void {
       const answer = shared.lastAnswer.trim()
       const c = ctx.copy()
       if (answer.length === 0) {
-        ctx.set({ type: 'system', text: c.command.copyNothing })
+        ctx.set({ type: 'block.append', kind: 'system', text: c.command.copyNothing })
         return
       }
       const segments = extractCopySegments(answer)
@@ -504,7 +505,7 @@ export function runInteractive(shared: SharedState): void {
         if (exported.written) {
           ctx.renderer.notify(c.command.exported(exported.count, exported.target), 'tree')
         } else {
-          ctx.set({ type: 'system', text: c.command.exportExists(exported.target) })
+          ctx.set({ type: 'block.append', kind: 'system', text: c.command.exportExists(exported.target) })
         }
       } catch (error) {
         ctx.setError(messageOf(error))
@@ -522,7 +523,7 @@ export function runInteractive(shared: SharedState): void {
         )
         if (output === null) {
           if (ctx.active !== null) {
-            ctx.set({ type: 'system', text: ctx.copy().view.busy })
+            ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.busy })
             return
           }
           await runner.sendTurnWithImages(text)
@@ -531,7 +532,7 @@ export function runInteractive(shared: SharedState): void {
         if (text === '/copy' && output === ctx.copy().command.copied(shared.lastAnswer.trim().length)) {
           ctx.renderer.notify(output, 'tree')
         } else if (output.length > 0) {
-          ctx.set({ type: 'system', text: output })
+          ctx.set({ type: 'block.append', kind: 'system', text: output })
         }
         ctx.set({ type: 'status', status: { mode: shared.mode, model: shared.modelName } })
       } catch (error) {
@@ -543,9 +544,9 @@ export function runInteractive(shared: SharedState): void {
       try {
         const res = (await clients.loop.call('steer', { text })) as { readonly ok?: boolean }
         if (res.ok === true) {
-          ctx.set({ type: 'system', text: ctx.copy().approval.steerQueued(text) })
+          ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().approval.steerQueued(text) })
         } else {
-          ctx.set({ type: 'system', text: ctx.copy().view.busy })
+          ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.busy })
         }
       } catch (error) {
         ctx.setError(ctx.copy().view.failed(messageOf(error)))
@@ -1121,7 +1122,7 @@ export function runInteractive(shared: SharedState): void {
     if (action === 'next-card' || action === 'previous-card') {
       const cards = ctx.state.messages
         .map((message, index) => ({ message, index }))
-        .filter((entry) => entry.message.role === 'tool' || entry.message.role === 'thinking')
+        .filter((entry) => blockBehaviorOf(entry.message).collapsible)
       if (cards.length > 0) {
         const current = cards.findIndex((entry) => entry.index === ctx.state.focusCard)
         const step = action === 'next-card' ? 1 : -1
@@ -1133,7 +1134,7 @@ export function runInteractive(shared: SharedState): void {
     if (key.type === 'text' && ctx.state.focusCard >= 0) ctx.set({ type: 'focus.card', index: -1 })
     if (key.type === 'enter' && ctx.state.focusCard >= 0) {
       const focused = ctx.state.messages[ctx.state.focusCard]
-      if (focused !== undefined && (focused.role === 'tool' || focused.role === 'thinking')) {
+      if (focused !== undefined && blockBehaviorOf(focused).collapsible) {
         ctx.set({ type: 'card.toggle', id: focused.id })
       }
       return
@@ -1260,7 +1261,7 @@ export function runInteractive(shared: SharedState): void {
           if (readRes.content !== null) {
             if (saved.status !== 'done') {
               ctx.set({
-                type: 'system',
+                type: 'block.append', kind: 'system',
                 text: workflowCopy(ctx.tuiConfig.language).activeOnStartup(saved.name),
               })
             }
