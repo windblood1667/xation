@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="maple.css">
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
+<script src="i18n.js"></script>
 <script src="motion.js" defer></script>
 <script src="intro.js" defer></script>
 <script src="site.js" defer></script>
@@ -23,10 +24,16 @@
     <span class="brand-word">Xation</span>
   </a>
   <nav><a href="#terminal">Playground</a><a href="#plugins">Architecture</a><a href="#guide">Download</a><a href="https://github.com/windblood1667/xation" rel="noopener">GitHub</a></nav>
-  <div class="preferences" role="group" aria-label="Color theme">
-    <button data-mode="light" aria-label="Light" title="Light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
-    <button data-mode="dark" aria-label="Dark" title="Dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></svg></button>
-    <button data-mode="system" aria-label="Follow system" title="Follow system"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></svg></button>
+  <div class="bar-controls">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="zh-CN" aria-pressed="false">中文</button>
+    </div>
+    <div class="preferences" role="group" aria-label="Color theme">
+      <button data-mode="light" aria-label="Light" title="Light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+      <button data-mode="dark" aria-label="Dark" title="Dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></svg></button>
+      <button data-mode="system" aria-label="Follow system" title="Follow system"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></svg></button>
+    </div>
   </div>
 </header>
 <main>
