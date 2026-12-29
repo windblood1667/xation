@@ -1,46 +1,56 @@
-# 内核（Go）
+<p align="center">
+  <img src="../site/mark.svg" alt="Xation" width="40">
+</p>
 
-这是宿主的本体：装载、依赖排序、拉起与握手、监督回滚、登记。内核不认识任何业务概念；模型、工具、会话、终端等全部是插件。
+<h1 align="center">Xation Kernel (Go)</h1>
 
-需要 Go 1.27 或更高。内核只依赖标准库和 `github.com/Masterminds/semver/v3`。
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+---
+
+The kernel is the native host binary: **load, dependency sort, spawn & handshake, supervise & roll back, and register**. It knows zero domain concepts—models, tools, sessions, terminals, and even the agent loop are plugins.
+
+Requires Go 1.27 or later. The only external dependency is `github.com/Masterminds/semver/v3` alongside the Go standard library.
 
 ```bash
-# 在仓库根目录
+# From the repository root
 sh tools/go.sh -C kernel test ./...
 sh tools/go.sh -C kernel build -o /tmp/xation-kernel ./cmd/xation
 
-# 或进入 kernel/ 后使用本机 Go
+# Or directly inside kernel/ with a local Go toolchain
 go test ./...
 go build -o xation ./cmd/xation
 ./xation plan testdata/plugins
 ```
 
-`plan` 会读取 `<目录>/*/manifest.json`，校验声明，按依赖排好顺序并打印出来。
+`plan` reads `<dir>/*/manifest.json`, validates declarations, resolves dependency order, and prints the execution plan.
 
-`boot` 会真的拉起插件进程、握手、绑定能力，然后监督运行直到退出：
+`boot` spawns the plugin processes, completes handshakes, binds capabilities, and supervises them until exit:
 
 ```bash
 ./xation boot --runtime node testdata/node-plugins
 ./xation boot --runtime node --console channel-terminal plugins
 ```
 
-## 控制通道
+## Control Channel
 
-插件的标准输入输出不再承载协议，协议走宿主开的控制通道：
+Plugin stdio no longer carries protocol traffic. Protocol frames travel over the host-managed control channel:
 
-- 宿主把地址放进 `XATION_CONTROL`，格式是 `unix:/路径`（macOS/Linux）或 `tcp:host:port`（Windows 本机回环）；
-- 插件连上去、发 hello、收 welcome，之后一直用它收指令；
-- 想拿终端的插件用 `--console` 指定（同时只有一个），它的标准输入输出直接接到用户终端；
-- 插件之间的数据端点由 SDK 自己监听：macOS/Linux 是 `$XDG_RUNTIME_DIR`（默认 `~/.xation/run/`）下的 Unix 套接字，Windows 是命名管道 `\\.\pipe\xation-...`。Windows 的控制通道走本机回环，是因为 Go 标准库不支持命名管道；数据端点不受影响。
+- The host passes the address via `XATION_CONTROL` as `unix:/path` (macOS/Linux) or `tcp:host:port` (Windows loopback).
+- Each plugin connects, sends `hello`, receives `welcome`, and continues receiving lifecycle commands over that channel.
+- A single plugin may attach directly to the user's terminal with `--console`.
+- Data endpoints between plugins are opened directly by the SDK: Unix sockets under `$XDG_RUNTIME_DIR` (default `~/.xation/run/`) on macOS/Linux, or named pipes (`\\.\pipe\xation-...`) on Windows.
 
-`testdata/node-plugins` 里是两个用 JavaScript 写的假插件：模型插件开一个本地数据端点，循环插件拿到地址和一次性令牌后**直接连过去**发请求，宿主不在数据路径上。跑起来会看到插件打出的 `ROUTED pong`。
+`testdata/node-plugins` contains two mock JavaScript plugins: the model plugin opens a local data endpoint, and the loop plugin receives the endpoint address plus a one-time token and connects **directly**—keeping the host off the data path. Running it prints `ROUTED pong`.
 
-## 本机注意
+## Local Environment Notes
 
-如果 `TMPDIR` 指向不支持执行的网络盘，测试二进制会报 `exec format error`。设置 `GOTMPDIR=/tmp` 再跑即可：
+If `TMPDIR` points to a filesystem that forbids executing binaries, tests may fail with `exec format error`. Set `GOTMPDIR=/tmp`:
 
 ```bash
 TMPDIR=/tmp GOTMPDIR=/tmp go test ./...
 ```
 
-如果模块代理不可达，用 `GOPROXY=direct` 直接从 GitHub 取。
+If the Go module proxy is unreachable, pass `GOPROXY=direct` to fetch directly from GitHub.
