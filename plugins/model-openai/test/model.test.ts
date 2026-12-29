@@ -348,3 +348,79 @@ test('流里出现思考后，下一轮主动带上 reasoning_content', async ()
   const second = JSON.parse(bodies[1] ?? '{}') as { messages?: Array<Record<string, unknown>> }
   assert.equal(second.messages?.[1]?.['reasoning_content'], '想一想')
 })
+
+test('空闲超时：持续流式输出超过 timeoutMs 不中断，卡死则超时', async () => {
+  const streamingModel = createModel({
+    ...options,
+    timeoutMs: 80,
+    maxRetries: 0,
+    fetchImpl: async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            setTimeout(() => {
+              controller.enqueue(bytes('data: {"choices":[{"delta":{"content":"a"}}]}\n\n'))
+            }, 35)
+            setTimeout(() => {
+              controller.enqueue(bytes('data: {"choices":[{"delta":{"content":"b"}}]}\n\ndata: [DONE]\n\n'))
+              controller.close()
+            }, 95)
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+  })
+  assert.equal(textOf(await collect(streamingModel)), 'ab')
+
+  const stalledModel = createModel({
+    ...options,
+    timeoutMs: 40,
+    maxRetries: 0,
+    fetchImpl: async (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('timeout', 'AbortError')),
+          { once: true },
+        )
+      }),
+  })
+  await assert.rejects(() => collect(stalledModel), /请求超时/)
+})
+
+test('首块前遇到 503 自动重试并成功，已出字后断开不重试', async () => {
+  const delays: number[] = []
+  let attempts = 0
+  const model = createModel({
+    ...options,
+    baseRetryMs: 50,
+    sleepImpl: async (ms) => {
+      delays.push(ms)
+    },
+    fetchImpl: async () => {
+      attempts += 1
+      if (attempts === 1) {
+        return responseFrom([bytes(JSON.stringify({ error: { message: 'busy' } }))], 503)
+      }
+      return responseFrom([
+        bytes('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'),
+      ])
+    },
+  })
+  assert.equal(textOf(await collect(model)), 'ok')
+  assert.equal(attempts, 2)
+  assert.deepEqual(delays, [50])
+
+  let midCalls = 0
+  const broken = createModel({
+    ...options,
+    sleepImpl: async () => {},
+    fetchImpl: async () => {
+      midCalls += 1
+      return responseFrom([bytes('data: {"choices":[{"delta":{"content":"half"}}]}\n\n')])
+    },
+  })
+  await assert.rejects(() => collect(broken), /流在结束标记前断开/)
+  assert.equal(midCalls, 1)
+})
+

@@ -144,9 +144,10 @@ export function createTurnRunner(
             ctx.set({ type: 'status', status: { tokens: reported } })
           }
         },
-        (name, output, question) => {
+        (name, output, question, id) => {
           ctx.set({
             type: 'tool',
+            ...(id !== undefined && id.length > 0 ? { id } : {}),
             title: name,
             text:
               name === 'ask' && question !== undefined
@@ -208,6 +209,13 @@ export function createTurnRunner(
         ctx.copy(),
         controller.signal,
         images.map((entry) => entry.image),
+        (id, name, delta) => {
+          ctx.set({ type: 'tool.delta', id, title: name, text: delta })
+        },
+        (items) => ctx.set({ type: 'tasks', items }),
+        (note) => {
+          ctx.set({ type: 'system', text: ctx.copy().approval.steerApplied(note) })
+        },
       )
       ctx.set({ type: 'assistant.end', id: answerId })
       ctx.set({ type: 'thinking.end', id: thinkingId })

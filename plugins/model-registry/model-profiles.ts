@@ -1,6 +1,6 @@
 export const MODEL_PROFILES_KEY = 'model.profiles'
 
-export type ModelProtocol = 'auto' | 'chat-completions' | 'responses'
+export type ModelProtocol = string
 export const DEFAULT_MODEL_PROTOCOL: ModelProtocol = 'auto'
 
 export interface ModelProfile {
@@ -60,18 +60,21 @@ function positiveInteger(value: unknown): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined
 }
 
+const PROTOCOL_ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/
+
 export function normalizeModelProtocol(value: unknown): ModelProtocol | null {
   const normalized = cleanText(value).toLowerCase()
   if (normalized === 'auto') return 'auto'
   if (
     normalized === 'chat' ||
     normalized === 'chat-completions' ||
-    normalized === 'chat_completions'
+    normalized === 'chat_completions' ||
+    normalized === 'completions'
   ) {
     return 'chat-completions'
   }
   if (normalized === 'response' || normalized === 'responses') return 'responses'
-  return null
+  return PROTOCOL_ID.test(normalized) ? normalized : null
 }
 
 function identity(profile: ModelProfile): string {

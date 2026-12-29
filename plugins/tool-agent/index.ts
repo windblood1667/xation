@@ -40,6 +40,34 @@ await serve({
       }
       return current().run(args, context.signal)
     },
+    stream: (payload, context) => {
+      const input = (payload ?? {}) as { name?: unknown; args?: unknown; sessionId?: unknown }
+      const name = String(input.name ?? '')
+      const args =
+        input.args !== null &&
+        typeof input.args === 'object' &&
+        !Array.isArray(input.args)
+          ? (input.args as Record<string, unknown>)
+          : {}
+      if (name !== 'agent') {
+        throw new Error(`没有这个工具：${name}。下一步：向 list 查询可用工具`)
+      }
+      const sessionId =
+        typeof input.sessionId === 'string' && input.sessionId.length > 0
+          ? input.sessionId
+          : undefined
+      return current().stream(args, {
+        signal: context.signal,
+        ...(sessionId === undefined ? {} : { sessionId }),
+      })
+    },
+    approve: (payload) => {
+      const input = (payload ?? {}) as { id?: unknown; decision?: unknown }
+      return current().approve({
+        id: String(input.id ?? ''),
+        decision: String(input.decision ?? 'deny'),
+      })
+    },
     setWorkspace: async (payload) => {
       const target = path.resolve(String((payload as { path?: unknown }).path ?? ''))
       if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {

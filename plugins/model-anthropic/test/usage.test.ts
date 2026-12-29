@@ -170,3 +170,73 @@ test('effort: xhigh/max 映射到更高的 thinking 预算', async () => {
     budget_tokens: 8192,
   })
 })
+
+test('cache: 系统提示词、末尾工具与最新消息前缀带 ephemeral 标记，并透出读写缓存明细', async () => {
+  let captured = ''
+  const model = createModel({
+    apiKey: 'k',
+    model: 'claude-test',
+    contextWindow: 200_000,
+    fetchImpl: async (_url, init) => {
+      captured = String(init?.body ?? '')
+      return sse([
+        {
+          type: 'message_start',
+          message: {
+            usage: {
+              input_tokens: 10,
+              cache_read_input_tokens: 40,
+              cache_creation_input_tokens: 20,
+              output_tokens: 0,
+            },
+          },
+        },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } },
+        { type: 'message_stop' },
+      ])
+    },
+  })
+
+  const chunks: ModelChunk[] = []
+  for await (const chunk of model.stream(
+    {
+      messages: [
+        { role: 'system', content: '你是 Xation' },
+        { role: 'user', content: '第一句' },
+        { role: 'assistant', content: '收到' },
+        { role: 'user', content: '第二句' },
+      ],
+      tools: [
+        { name: 't1', description: 'one', parameters: {} },
+        { name: 't2', description: 'two', parameters: {} },
+      ],
+    },
+    { signal: new AbortController().signal },
+  )) {
+    chunks.push(chunk)
+  }
+
+  const body = JSON.parse(captured) as {
+    system: Array<{ cache_control?: { type: string } }>
+    tools: Array<{ cache_control?: { type: string } }>
+    messages: Array<{ content: string | Array<{ cache_control?: { type: string } }> }>
+  }
+  assert.deepEqual(body.system[0]?.cache_control, { type: 'ephemeral' })
+  assert.equal(body.tools[0]?.cache_control, undefined)
+  assert.deepEqual(body.tools[1]?.cache_control, { type: 'ephemeral' })
+  assert.equal(typeof body.messages[0]?.content, 'string')
+  const lastContent = body.messages[2]?.content
+  assert.ok(Array.isArray(lastContent))
+  assert.deepEqual(lastContent[lastContent.length - 1]?.cache_control, { type: 'ephemeral' })
+
+  const usage = chunks.find((c) => c.type === 'usage')
+  assert.deepEqual(usage, {
+    type: 'usage',
+    inputTokens: 70,
+    outputTokens: 5,
+    contextWindow: 200_000,
+    cacheReadTokens: 40,
+    cacheWriteTokens: 20,
+  })
+})
+

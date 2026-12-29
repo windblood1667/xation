@@ -35,6 +35,8 @@ const EN = {
     `No such tool: ${name}. Next step: only call tools from the list`,
   denied: (reason: string) => `Denied: ${reason}`,
   deniedByUser: (name: string) => `Denied: user did not allow ${name}`,
+  deniedWithFeedback: (name: string, feedback: string) =>
+    `Denied: user asked to revise ${name}. User feedback: ${feedback}`,
   toolFailed: (error: string) => `Tool failed: ${error}`,
 }
 
@@ -70,6 +72,8 @@ const ZH_CN: typeof EN = {
   unknownTool: (name) => `没有这个工具：${name}。下一步：只调用列表里的工具`,
   denied: (reason) => `已拒绝：${reason}`,
   deniedByUser: (name) => `已拒绝：用户没有允许执行 ${name}`,
+  deniedWithFeedback: (name, feedback) =>
+    `已拒绝：用户要求调整 ${name}。用户意见：${feedback}`,
   toolFailed: (error) => `工具执行失败：${error}`,
 }
 

@@ -155,7 +155,8 @@ const EN = {
   readUsage: 'Usage: /read <path>',
   modelCurrent: (label: string) => `Current model: ${label}`,
   modelProtocol: (protocol: string) => `Protocol: ${protocol}`,
-  modelProtocolUnknown: (value: string) => `Unknown protocol: ${value} (use auto, chat-completions, or responses)`,
+  modelProtocolUnknown: (value: string, available?: readonly string[]) =>
+    `Unknown protocol: ${value} (use ${(available && available.length > 0 ? available : ['auto', 'chat-completions', 'responses']).join(', ')})`,
   modelProtocolSet: (protocol: string) => `Protocol set to ${protocol}`,
   modelPinned: 'Connection is pinned by environment variables',
   modelNotConfigured: 'No model configured yet; run /connect',
@@ -305,7 +306,8 @@ const ZH_CN: typeof EN = {
   readUsage: '用法：/read <路径>',
   modelCurrent: (label) => `当前模型：${label}`,
   modelProtocol: (protocol) => `协议：${protocol}`,
-  modelProtocolUnknown: (value) => `未知协议：${value}（可选 auto、chat-completions、responses）`,
+  modelProtocolUnknown: (value, available) =>
+    `未知协议：${value}（可选 ${(available && available.length > 0 ? available : ['auto', 'chat-completions', 'responses']).join('、')}）`,
   modelProtocolSet: (protocol) => `协议已设为 ${protocol}`,
   modelPinned: '连接已被环境变量固定',
   modelNotConfigured: '尚未配置模型；先运行 /connect',

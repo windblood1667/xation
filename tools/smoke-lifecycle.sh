@@ -10,7 +10,7 @@ trap 'rm -f "$BIN"; rm -rf "$WORK" "$HOME_DIR"' EXIT
 cp -R "$ROOT/sdk" "$WORK/sdk"
 ASSEMBLY="$WORK/plugins"
 mkdir -p "$ASSEMBLY"
-for plugin in events market-local model-echo session-router session-jsonl settings-file policy-basic tool-hub loop-basic workspace-ops; do
+for plugin in events market-local model-router model-echo session-router session-jsonl settings-file policy-basic tool-hub loop-basic workspace-ops; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 

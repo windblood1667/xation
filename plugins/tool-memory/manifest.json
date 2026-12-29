@@ -1,0 +1,7 @@
+{
+  "name": "tool-memory",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "provides": { "tool-memory": "1.0.0" },
+  "optionalRequires": { "tool": "^1.0.0" }
+}

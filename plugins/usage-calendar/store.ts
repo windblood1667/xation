@@ -18,6 +18,8 @@ export interface TokenPair {
 export interface DayUsage {
   readonly input: number
   readonly output: number
+  readonly cacheRead?: number
+  readonly cacheWrite?: number
   readonly sessions: Readonly<Record<string, TokenPair>>
   readonly models: Readonly<Record<string, TokenPair>>
   readonly tools: Readonly<Record<string, number>>
@@ -33,6 +35,8 @@ export interface UsageEvent {
   readonly model?: unknown
   readonly inputTokens?: unknown
   readonly outputTokens?: unknown
+  readonly cacheReadTokens?: unknown
+  readonly cacheWriteTokens?: unknown
 }
 
 export interface ToolEvent {
@@ -147,14 +151,20 @@ export function recordUsage(home: string, event: UsageEvent): void {
   const key = dayKey(at)
   const input = numberOrZero(event.inputTokens)
   const output = numberOrZero(event.outputTokens)
+  const cacheRead = numberOrZero(event.cacheReadTokens)
+  const cacheWrite = numberOrZero(event.cacheWriteTokens)
   const sessionId = stringOrEmpty(event.sessionId)
   const model = stringOrEmpty(event.model)
 
   const monthUsage = loadMonth(home, year, month)
   const day = monthUsage.days[key] ?? EMPTY_DAY
+  const nextCacheRead = (day.cacheRead ?? 0) + cacheRead
+  const nextCacheWrite = (day.cacheWrite ?? 0) + cacheWrite
   const updated: DayUsage = {
     input: day.input + input,
     output: day.output + output,
+    ...(nextCacheRead > 0 ? { cacheRead: nextCacheRead } : {}),
+    ...(nextCacheWrite > 0 ? { cacheWrite: nextCacheWrite } : {}),
     sessions:
       sessionId.length === 0 ? day.sessions : addPair(day.sessions, sessionId, input, output),
     models: model.length === 0 ? day.models : addPair(day.models, model, input, output),
@@ -210,10 +220,24 @@ export function buildCalendar(
   const max = totals.length === 0 ? 0 : Math.max(...totals)
   const totalInput = Object.values(usage.days).reduce((sum, day) => sum + day.input, 0)
   const totalOutput = Object.values(usage.days).reduce((sum, day) => sum + day.output, 0)
+  const totalCacheRead = Object.values(usage.days).reduce(
+    (sum, day) => sum + (day.cacheRead ?? 0),
+    0,
+  )
+  const totalCacheWrite = Object.values(usage.days).reduce(
+    (sum, day) => sum + (day.cacheWrite ?? 0),
+    0,
+  )
   const totalTools = Object.values(usage.days).reduce(
     (sum, day) => sum + Object.values(day.tools).reduce((inner, count) => inner + count, 0),
     0,
   )
+  const baseSummary = copy.summary(totalInput, totalOutput, totalTools)
+  const monthHitPct = totalInput > 0 ? Math.round((totalCacheRead / totalInput) * 100) : 0
+  const summary =
+    totalCacheRead > 0 || totalCacheWrite > 0
+      ? `${baseSummary} · ${copy.cacheSummary(totalCacheRead, totalCacheWrite, monthHitPct)}`
+      : baseSummary
 
   const firstWeekday = (new Date(year, month - 1, 1).getDay() + 6) % 7
   const count = daysInMonth(year, month)
@@ -234,7 +258,7 @@ export function buildCalendar(
     title: copy.calendarTitle(monthKey(year, month)),
     hint: copy.calendarHint,
     weekdays: [...copy.weekdays],
-    summary: copy.summary(totalInput, totalOutput, totalTools),
+    summary,
     empty: Object.keys(usage.days).length === 0,
     cells,
   }
@@ -260,6 +284,12 @@ export function buildDetails(
   }
 
   const lines = [pairLine(copy, copy.total, { input: day.input, output: day.output })]
+  const dayCacheRead = day.cacheRead ?? 0
+  const dayCacheWrite = day.cacheWrite ?? 0
+  if (dayCacheRead > 0 || dayCacheWrite > 0) {
+    const dayHitPct = day.input > 0 ? Math.round((dayCacheRead / day.input) * 100) : 0
+    lines.push(copy.cacheSummary(dayCacheRead, dayCacheWrite, dayHitPct))
+  }
   const sessions = Object.entries(day.sessions)
   lines.push(
     sessions.length === 0

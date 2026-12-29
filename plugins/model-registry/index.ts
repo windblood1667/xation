@@ -45,9 +45,15 @@ await serve({
         context.signal,
       ),
     discover: (payload, context) => {
-      const input = (payload ?? {}) as { baseUrl?: unknown; apiKey?: unknown }
+      const input = (payload ?? {}) as { baseUrl?: unknown; apiKey?: unknown; protocol?: unknown }
       return current().discover(
-        { baseUrl: String(input.baseUrl ?? ''), apiKey: String(input.apiKey ?? '') },
+        {
+          baseUrl: String(input.baseUrl ?? ''),
+          apiKey: String(input.apiKey ?? ''),
+          ...(typeof input.protocol === 'string' && input.protocol.trim().length > 0
+            ? { protocol: input.protocol.trim() }
+            : {}),
+        },
         context.signal,
       )
     },

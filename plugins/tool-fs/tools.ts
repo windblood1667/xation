@@ -9,8 +9,89 @@ import { insideWorkspace } from './paths.ts'
 import { globFiles, grepFiles } from './search.ts'
 
 const MAX_READ_BYTES = 200_000
+const DEFAULT_READ_LINES = 200
+const MAX_READ_LINES = 2000
+const MAX_PAGINATED_FILE_BYTES = 20 * 1024 * 1024
 const MAX_SNAPSHOT_BYTES = 2_000_000
 const CHECKPOINT_KEEP = 20
+
+function parsePositiveIntArg(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value) || value < 1) {
+    throw new Error(`read 的 ${field} 必须是大于等于 1 的整数。下一步：传入合法的 ${field} 后重试`)
+  }
+  return value
+}
+
+function readFileSlice(
+  target: string,
+  options: {
+    readonly offset: number | undefined
+    readonly limit: number | undefined
+    readonly lineNumbers: boolean | undefined
+    readonly size: number
+  },
+): string {
+  const paginated = options.offset !== undefined || options.limit !== undefined
+  const autoPaginated = !paginated && options.size > MAX_READ_BYTES
+
+  if (!paginated && !autoPaginated) {
+    const content = fs.readFileSync(target, 'utf8')
+    if (options.lineNumbers !== true) return content
+    return content
+      .split(/\r?\n/)
+      .map((line, index) => `${index + 1}: ${line}`)
+      .join('\n')
+  }
+
+  if (options.size > MAX_PAGINATED_FILE_BYTES) {
+    throw new Error(
+      `文件超过分页读取上限（${options.size} 字节）。下一步：改用 grep 定向检索或缩小文件`,
+    )
+  }
+
+  const lines = fs.readFileSync(target, 'utf8').split(/\r?\n/)
+  const totalLines = lines.length
+  const startLine = options.offset ?? 1
+  const maxLines = Math.min(options.limit ?? DEFAULT_READ_LINES, MAX_READ_LINES)
+  const showNumbers = options.lineNumbers ?? true
+
+  if (startLine > totalLines) {
+    return `[文件共 ${totalLines} 行，请求的起始行 ${startLine} 超出范围]`
+  }
+
+  const formatted: string[] = []
+  let bytesUsed = 0
+  let endLine = startLine - 1
+
+  for (let index = startLine - 1; index < totalLines && formatted.length < maxLines; index += 1) {
+    const lineNo = index + 1
+    let lineText = lines[index] ?? ''
+    const prefix = showNumbers ? `${lineNo}: ` : ''
+    let entry = `${prefix}${lineText}`
+    const remaining = MAX_READ_BYTES - bytesUsed - (formatted.length > 0 ? 1 : 0)
+
+    if (entry.length > remaining) {
+      if (formatted.length > 0) break
+      const marker = '…（单行过长已截断）'
+      const budget = Math.max(0, MAX_READ_BYTES - prefix.length - marker.length)
+      lineText = `${lineText.slice(0, budget)}${marker}`
+      entry = `${prefix}${lineText}`
+    }
+
+    formatted.push(entry)
+    bytesUsed += entry.length + (formatted.length > 1 ? 1 : 0)
+    endLine = lineNo
+  }
+
+  if (endLine < totalLines || autoPaginated) {
+    const lead = autoPaginated ? `文件较大（${options.size} 字节），已自动分页：` : ''
+    const nextHint = endLine < totalLines ? `；后续请用 offset=${endLine + 1}` : ''
+    formatted.push(`[${lead}第 ${startLine}-${endLine} 行 / 共 ${totalLines} 行${nextHint}]`)
+  }
+
+  return formatted.join('\n')
+}
 
 import type { ToolCall, ToolDescriptor, Tools } from './contracts/tool/types.ts'
 import { xationHome } from '../../sdk/src/index.ts'
@@ -207,10 +288,15 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
         {
           name: 'read',
           kind: 'read',
-          description: '读取工作目录内的文件',
+          description: '读取工作目录内的文件；大文件可传 offset 和 limit 按行分页读取并附带行号',
           parameters: {
             type: 'object',
-            properties: { path: { type: 'string', description: '相对工作目录的文件路径' } },
+            properties: {
+              path: { type: 'string', description: '相对工作目录的文件路径' },
+              offset: { type: 'number', description: '起始行号（从 1 开始）；提供时按行分页并附带行号' },
+              limit: { type: 'number', description: '最多返回的行数（分页时默认 200，上限 2000）' },
+              lineNumbers: { type: 'boolean', description: '是否在每行前附带行号（分页时默认 true，整文件读取默认 false）' },
+            },
             required: ['path'],
           },
         },
@@ -326,10 +412,18 @@ export function createTools(workspaceInput: string, options: CheckpointOptions =
           const target = inside(workspace, String(call.args['path'] ?? ''))
           const stats = fs.statSync(target)
           if (!stats.isFile()) throw new Error(`${target} 不是文件。下一步：用 list 查看目录`)
-          if (stats.size > MAX_READ_BYTES) {
-            throw new Error(`文件太大（${stats.size} 字节）。下一步：读取更小的文件，或先分块`)
+          const offset = parsePositiveIntArg(call.args['offset'], 'offset')
+          const limit = parsePositiveIntArg(call.args['limit'], 'limit')
+          const rawLineNumbers = call.args['lineNumbers']
+          if (rawLineNumbers !== undefined && typeof rawLineNumbers !== 'boolean') {
+            throw new Error('read 的 lineNumbers 必须是布尔值。下一步：传入 true 或 false')
           }
-          return fs.readFileSync(target, 'utf8')
+          return readFileSlice(target, {
+            offset,
+            limit,
+            lineNumbers: rawLineNumbers,
+            size: stats.size,
+          })
         }
 
         case 'write': {

@@ -80,3 +80,68 @@ test('model-registry: 启动清理残留覆盖、支持保存切换、会话覆�
   assert.equal(deleted.deactivated, true)
   assert.equal(deleted.state.active.model, '')
 })
+
+test('model-registry: 开放协议清单来自 backends、校验 setProtocol 并委托 discover（支持回退）', async () => {
+  const settings = fakeSettings()
+  const calls: Array<{ method: string; payload: unknown }> = []
+  let discoverMode: 'supported' | 'unsupported' = 'supported'
+
+  const model: Client = {
+    async call(method, payload) {
+      calls.push({ method, payload })
+      if (method === 'backends') return { protocols: ['auto', 'chat-completions', 'anthropic', 'custom-x'] }
+      if (method === 'describe') return { model: 'm1', efforts: ['low', 'high'] }
+      if (method === 'discover') {
+        if (discoverMode === 'supported') return { supported: true, models: ['delegated-model'] }
+        return { supported: false, models: [] }
+      }
+      return {}
+    },
+    async *stream() {
+      yield { type: 'text', text: 'ok' }
+      yield { type: 'done', reason: 'stop' }
+    },
+    close() {},
+  }
+
+  const registry = createModelRegistry({ settings: settings.client, model, env: {} })
+  const state = await registry.state()
+  assert.deepEqual(state.availableProtocols, ['auto', 'chat-completions', 'anthropic', 'custom-x'])
+
+  await registry.saveAndActivate(
+    {
+      provider: 'claude',
+      baseUrl: 'https://example.test/v1',
+      apiKey: 'k',
+      model: 'claude-test',
+      protocol: 'anthropic',
+      verified: true,
+    },
+    'en',
+  )
+  const switched = await registry.setProtocol('custom-x')
+  assert.equal(switched.ok, true)
+  assert.equal(switched.protocol, 'custom-x')
+  assert.equal(settings.data['model.protocol'], 'custom-x')
+
+  const rejected = await registry.setProtocol('not-installed')
+  assert.equal(rejected.ok, false)
+
+  const discovered = await registry.discover(
+    { baseUrl: 'https://example.test/v1', apiKey: 'k', protocol: 'anthropic' },
+    new AbortController().signal,
+  )
+  assert.deepEqual(discovered, ['delegated-model'])
+  assert.deepEqual(calls.find((c) => c.method === 'discover')?.payload, {
+    baseUrl: 'https://example.test/v1',
+    apiKey: 'k',
+    protocol: 'anthropic',
+  })
+
+  discoverMode = 'unsupported'
+  const fallback = await registry.discover(
+    { baseUrl: 'not-a-url', apiKey: 'k', protocol: 'custom-x' },
+    new AbortController().signal,
+  )
+  assert.deepEqual(fallback, [])
+})

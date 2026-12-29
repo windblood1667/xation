@@ -320,3 +320,19 @@ test('删除写入：中途失败时整体恢复提供商、模型、活动设�
   } }, revision, new AbortController().signal), /read only/)
   assert.deepEqual(Object.fromEntries(data), before)
 })
+
+test('编辑提供商切换协议时迁移模型协议并重置 verified', () => {
+  const original = { provider: 'demo', baseUrl: provider.baseUrl, apiKey: 'k', model: 'm1', protocol: 'auto', verified: true }
+  const revised = reviseProvider(
+    [{ ...provider, protocol: 'auto', models: ['m1'] }],
+    [original],
+    original,
+    provider,
+    { ...provider, apiKey: 'k', protocol: 'anthropic', models: ['m1'] },
+  )
+  assert.ok(revised !== null)
+  assert.equal(revised.profiles[0]?.protocol, 'anthropic')
+  assert.equal(revised.profiles[0]?.verified, false)
+  assert.equal(revised.active.protocol, 'anthropic')
+  assert.equal(revised.active.verified, false)
+})

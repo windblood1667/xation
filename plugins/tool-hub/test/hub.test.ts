@@ -197,3 +197,92 @@ test('工具登记簿：支持未知第三方来源动态登记、冲突拒绝�
   assert.ok(closed.includes('tool-custom#2@t3'))
   assert.ok(invalidations >= 3)
 })
+
+test('tool-hub: stream 转发输出/进度/审批并路由 approve，流结束自动清理', async () => {
+  const approved: Array<{ id: string; decision: string }> = []
+  let resolveApproval: ((decision: string) => void) | undefined
+  const hub = createHub([
+    {
+      name: 'streamer',
+      async list() {
+        return [{ name: 'live', kind: 'execute', description: 'live tool', parameters: {} }]
+      },
+      async call() {
+        return 'fallback'
+      },
+      async *stream() {
+        yield { type: 'output', text: 'chunk-1' }
+        yield { type: 'progress', event: { type: 'agent', phase: 'start', id: 'a1' } }
+        const decisionPromise = new Promise<string>((resolve) => {
+          resolveApproval = resolve
+        })
+        yield {
+          type: 'approval',
+          request: { id: 'req-1', tool: 'edit', kind: 'edit', args: {}, reason: 'need ok' },
+        }
+        const decision = await decisionPromise
+        yield { type: 'result', output: `done:${decision}` }
+      },
+      async approve(input) {
+        approved.push(input)
+        resolveApproval?.(input.decision)
+        return { ok: true }
+      },
+    },
+  ])
+
+  const seen: unknown[] = []
+  for await (const chunk of hub.stream({ name: 'live', args: {} })) {
+    seen.push(chunk)
+    if (chunk.type === 'approval') {
+      assert.deepEqual(await hub.approve({ id: chunk.request.id, decision: 'allow' }), { ok: true })
+    }
+  }
+
+  assert.deepEqual(approved, [{ id: 'req-1', decision: 'allow' }])
+  assert.equal((seen.at(-1) as { output?: string }).output, 'done:allow')
+  assert.deepEqual(await hub.approve({ id: 'req-1', decision: 'deny' }), { ok: false })
+  assert.ok(hub.describe().methods.includes('stream'))
+  assert.ok(hub.describe().methods.includes('approve'))
+})
+
+test('tool-hub: 旧工具来源无 stream 或返回“没有这个方法”时自动回退到 call', async () => {
+  let missingMethodCalls = 0
+  const hub = createHub([
+    {
+      name: 'plain',
+      async list() {
+        return [{ name: 'plain_op', kind: 'read', description: 'plain', parameters: {} }]
+      },
+      async call() {
+        return 'plain-result'
+      },
+    },
+    {
+      name: 'legacy-rpc',
+      async list() {
+        return [{ name: 'legacy_op', kind: 'read', description: 'legacy', parameters: {} }]
+      },
+      async call() {
+        return 'legacy-result'
+      },
+      async *stream() {
+        missingMethodCalls += 1
+        throw new Error('legacy-rpc → stream：没有这个方法')
+      },
+    },
+  ])
+
+  const plainChunks: unknown[] = []
+  for await (const chunk of hub.stream({ name: 'plain_op', args: {} })) plainChunks.push(chunk)
+  assert.deepEqual(plainChunks, [{ type: 'result', output: 'plain-result' }])
+
+  const legacyChunks1: unknown[] = []
+  for await (const chunk of hub.stream({ name: 'legacy_op', args: {} })) legacyChunks1.push(chunk)
+  assert.deepEqual(legacyChunks1, [{ type: 'result', output: 'legacy-result' }])
+  const legacyChunks2: unknown[] = []
+  for await (const chunk of hub.stream({ name: 'legacy_op', args: {} })) legacyChunks2.push(chunk)
+  assert.deepEqual(legacyChunks2, [{ type: 'result', output: 'legacy-result' }])
+  assert.equal(missingMethodCalls, 1)
+})
+

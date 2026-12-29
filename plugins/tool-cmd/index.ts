@@ -11,7 +11,10 @@ await serve({
   optionalRequires: { tool: '^1.0.0' },
   methods: {
     list: () => tool.list(),
-    call: (payload) => tool.call(payload as ToolCall),
+    call: (payload, context) =>
+      tool.call(payload as ToolCall, { signal: context.signal }),
+    stream: (payload, context) =>
+      tool.stream(payload as ToolCall, { signal: context.signal }),
     setWorkspace: (payload) =>
       tool.setWorkspace(String((payload as { path?: unknown }).path ?? '')),
     currentWorkspace: () => ({ workspace: tool.currentWorkspace() }),

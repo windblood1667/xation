@@ -15,7 +15,7 @@ check() {
     return 0
   fi
 
-  for required in "$binary" ".xation/runtime/$runtime" ".xation/version" ".xation/plugins"; do
+  for required in "$binary" "LICENSE" ".xation/runtime/$runtime" ".xation/version" ".xation/plugins"; do
     if [ ! -e "$dir/$required" ]; then
       printf '✗ %s 缺少 %s\n' "$name" "$required" >&2
       failures=$((failures + 1))
@@ -42,7 +42,21 @@ case "$(uname -s)" in
   *) HOST_BINARY=xation; HOST_RUNTIME=node ;;
 esac
 
-check xation "$HOST_BINARY" "$HOST_RUNTIME"
+if [ -d "$DIST" ]; then
+  for entry in "$DIST"/xation*; do
+    [ -d "$entry" ] || continue
+    name=$(basename "$entry")
+    if [ "$name" = "archives" ]; then
+      continue
+    fi
+    case "$name" in
+      *win*) binary=xation.exe; runtime=node.exe ;;
+      xation) binary=$HOST_BINARY; runtime=$HOST_RUNTIME ;;
+      *) binary=xation; runtime=node ;;
+    esac
+    check "$name" "$binary" "$runtime"
+  done
+fi
 
 if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1 && [ -f "$DIST/xation/xation" ]; then
   if codesign --verify "$DIST/xation/xation" >/dev/null 2>&1; then
@@ -52,8 +66,6 @@ if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1 && [ -f "
     failures=$((failures + 1))
   fi
 fi
-check xation-win xation.exe node.exe
-check xation-linux xation node
 
 if [ "$failures" -ne 0 ]; then
   printf '发行目录检查失败：%s 处\n' "$failures" >&2

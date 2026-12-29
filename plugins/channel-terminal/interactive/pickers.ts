@@ -430,7 +430,7 @@ export function createPickers(
         ctx.setError(
           active.baseUrl.length === 0 || active.model.length === 0
             ? ctx.copy().command.modelNotConfigured
-            : ctx.copy().command.protocolUnknown(value),
+            : ctx.copy().command.protocolUnknown(value, shared.modelState.availableProtocols),
         )
         return
       }
@@ -491,6 +491,7 @@ export function createPickers(
       ctx.renderer.notify(ctx.copy().view.switchWhileBusy, 'status')
       return
     }
+    if (!shared.modelStateLoaded) await ensureModelState(shared)
     dialogs.openProviderForm(
       initial?.provider ?? '',
       initial?.baseUrl ?? '',
@@ -508,10 +509,17 @@ export function createPickers(
       ctx.setError(ctx.copy().view.modelPinned)
       return
     }
-    const protocol =
-      shared.modelState.providers.find((item) => sameProvider(item, group))?.protocol ??
-      group.profiles[0]?.protocol
-    dialogs.openProviderForm(group.name, group.baseUrl, group.apiKey, protocol, false, group)
+    const open = () => {
+      const protocol =
+        shared.modelState.providers.find((item) => sameProvider(item, group))?.protocol ??
+        group.profiles[0]?.protocol
+      dialogs.openProviderForm(group.name, group.baseUrl, group.apiKey, protocol, false, group)
+    }
+    if (!shared.modelStateLoaded) {
+      void ensureModelState(shared).then(open, (error: unknown) => ctx.setError(messageOf(error)))
+      return
+    }
+    open()
   }
 
   async function deleteProvider(group: ProviderGroup): Promise<void> {

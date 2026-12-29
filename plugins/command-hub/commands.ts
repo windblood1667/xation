@@ -679,6 +679,7 @@ export function createCommandHub(deps: CommandDeps) {
           const state = (await deps.modelProfiles.call('state', {})) as {
             active: { provider: string; baseUrl: string; apiKey: string; model: string; protocol: string }
             pinned: boolean
+            availableProtocols?: readonly string[]
           }
           const current = profileText(state.active) || copy.unknown
           if (rest.length === 0) return { handled: true, output: copy.modelCurrent(current) }
@@ -690,12 +691,14 @@ export function createCommandHub(deps: CommandDeps) {
             const res = (await deps.modelProfiles.call('setProtocol', { protocol: value })) as {
               ok: boolean
               protocol?: string
+              state?: { availableProtocols?: readonly string[] }
             }
+            const available = res.state?.availableProtocols ?? state.availableProtocols
             return {
               handled: true,
               output: res.ok && res.protocol
                 ? copy.modelProtocolSet(res.protocol)
-                : copy.modelProtocolUnknown(value),
+                : copy.modelProtocolUnknown(value, available),
             }
           }
 

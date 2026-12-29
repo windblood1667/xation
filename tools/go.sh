@@ -18,9 +18,8 @@ if [ -n "${HOME:-}" ]; then
   export GOTMPDIR
 fi
 
-# 本机访问 Go 官方代理会超时；默认直连 GitHub，可用环境变量覆盖。
+# kernel/go.sum 已锁定依赖，默认直连避免官方代理超时；保留 GOSUMDB 默认值以便 Go < 1.27 自动下载校验 1.27 工具链。
 GOPROXY="${GOPROXY:-direct}"
-GOSUMDB="${GOSUMDB:-off}"
-export GOPROXY GOSUMDB
+export GOPROXY
 
 exec "$GO" "$@"

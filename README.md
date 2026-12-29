@@ -7,21 +7,21 @@
 ## 现状
 
 - 微内核（Go）+ 插件 SDK（TypeScript）
-- 默认插件：对话循环、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略、设置、引导、诊断、后台任务等（源码默认回声模型，发行组合使用 OpenAI 兼容模型；Anthropic、树形会话、用量日历等可选）
+- 默认插件：对话循环、开放式模型路由（`model-router`）、工具聚合、文件工具、命令工具、联网工具、MCP、会话路由、终端、策略、设置、引导、诊断、后台任务等（发行组合默认 OpenAI 兼容模型；Anthropic、回声模型、树形会话、用量日历等可选或通过全家桶预设同时启用）
 - 端到端可用：输入一句话，回答流式逐字出现
-- 真模型插件：`plugins/model-openai`（OpenAI 兼容流式）与 `plugins/model-anthropic`（Anthropic）
-- 体检 25 段，全绿
+- 模型后端插件：`plugins/model-openai`（OpenAI 兼容流式）、`plugins/model-anthropic`（Anthropic）与 `plugins/model-echo`（离线回声），通过 `plugins/model-router` 开放式主动登记并支持多协议共存切换
+- 体检 26 段，全绿
 
 ## 跑起来
 
-需要 Node 24+ 和 Go 1.27+（macOS/Linux 的 Go 放 `.toolchain`，Windows 放 `.toolchain-win`）。
+需要 Node 24+ 和 Go 1.27+（macOS/Linux 的 Go 放 `.toolchain`，Windows 放 `.toolchain-win`；若系统为 Go 1.24+，`tools/go.sh` 会保留默认校验库并自动下载校验 Go 1.27 工具链）。
 
 ```bash
 pnpm install      # macOS / Linux
 npm install       # Windows（pnpm 在该文件系统上建符号链接会失败）
 
 pnpm demo         # 离线，回声模型；不联网不花钱
-pnpm selftest     # 25 段体检
+pnpm selftest     # 26 段体检
 ```
 
 Windows 上用 `npm run demo` / `npm run selftest`；`selftest` 会自动找到 Git Bash 的 `sh`，不需要手动改 PATH。
@@ -115,17 +115,18 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 
 ## 真实用量与思考强度
 
-- OpenAI 兼容插件支持 Chat Completions（`/chat/completions`）和 Responses（`/responses`）两种协议；默认自动选择，Chat Completions 明确返回不支持时会在首个数据块前回退到 Responses，也能用 `/model protocol responses` 或 `model.protocol` 固定协议。请求 `include_usage` 或 Responses 的用量事件，读取输入 / 输出 token；上下文窗口默认 128000，可用 `XATION_CONTEXT_WINDOW` 覆盖。
-- Anthropic 插件合并 `message_start` 与 `message_delta` 的用量；上下文窗口默认 200000，同样可用 `XATION_CONTEXT_WINDOW` 覆盖。
+- OpenAI 兼容插件支持 Chat Completions（`/chat/completions`）和 Responses（`/responses`）两种协议；默认自动选择，Chat Completions 明确返回不支持时会在首个数据块前回退到 Responses，也能用 `/model protocol responses` 或 `model.protocol` 固定协议。两条协议均使用空闲超时与首个数据块前的可重试机制（`429/5xx`）。请求 `include_usage` 或 Responses 的用量事件，读取输入 / 输出 token；上下文窗口默认 128000，可用 `XATION_CONTEXT_WINDOW` 覆盖。
+- Anthropic 插件合并 `message_start` 与 `message_delta` 的用量；上下文窗口默认 200000，同样可用 `XATION_CONTEXT_WINDOW` 覆盖。同时自动合并连续 `tool_result`、默认开启 `ephemeral` prompt caching（遇到 400 自动回退）、默认输出上限提高到 `16384`，并使用空闲超时与首块前重试（含 `429/5xx/529`）。
+- 模型路由（`model-router`）在未指定协议或选 `auto` 时优先选择声明 `auto` 的后端，并在 `提供商/模型` 前缀匹配已保存提供商或档案时支持跨档案转发（不劫持 OpenRouter 式的未知斜杠模型名）。
 - `/effort`：显式档位由模型插件按当前模型通过 `describe().efforts` 声明，消费者把通用档位 `auto` 与声明档位一起提供选择。OpenAI 兼容按模型区分：`o1/o3/o4/gpt-5/codex` 等推理模型支持 `low/medium/high` 并映射为 `reasoning_effort`，`gpt-3/gpt-4/chatgpt-4` 系列不提供档位，未知兼容模型保留三档回退；Anthropic 旧 3.x 模型不提供档位，3.7/4.x 提供 `low/medium/high`，Opus 4.6 提供 `low/medium/high/xhigh/max`，分别映射为 thinking 预算（1024 / 2048 / 3072 / 4096 / 8192）。`auto` 表示交给模型默认强度，不发送 effort 参数；`off` 表示关闭。OpenAI 对不支持的 `xhigh/max` 忽略。
 - 回声模型按字符估算输出 token，用来让离线演示也有状态栏数据。
 
 ## 扩展
 
-- **结构化文件工具**：文件插件提供 `read`、`edit`、`write`、`list`、`glob`、`grep`、`rewind`、`worktree` 与 LSP 工具。修改已有文件时优先做精确局部替换；搜索不会沿符号链接跑出工作区。
+- **结构化文件工具**：文件插件提供 `read`、`edit`、`write`、`list`、`glob`、`grep`、`rewind`、`worktree` 与 LSP 工具。`read` 支持 `offset` / `limit`（默认 200 行、上限 2000 行）分页与 `lineNumbers` 行号显示，超过 200KB 的文件会自动分页并提示下一页偏移量。修改已有文件时优先做精确局部替换；搜索不会沿符号链接跑出工作区。
 - **联网工具**：独立插件提供 `web_fetch` 和 `web_search`，分别抓取网页并转成可读文本、搜索标题/链接/摘要；它们属于联网工具，受权限模式与审批约束。
 - **图片输入**：`/attach <路径|clipboard>` 把图片附加到下一条消息；OpenAI 兼容模型会转换成 `image_url` 数据块，Anthropic 会转换成 base64 图片块。图片随用户消息写入会话记录，恢复会话后可继续发送给模型；格式按真实文件字节校验，不依赖扩展名。
-- **子代理**：由独立插件 `tool-agent` 提供 `agent` 工具（经 `tool-hub` 聚合），把独立任务交给隔离子代理；子代理能使用工作区工具、不写主会话记录。传 `tasks` 可并行执行；角色定义放在 `~/.xation/agents/*.md` 或项目内 `.xation/agents/*.md`，可用 `tools` 限制工具、`model` 指定模型，调用时也可用 `model` 参数覆盖（使用当前 `chat-model` 提供者支持的模型名）。子代理需要交互审批的工具会被拒绝并说明原因；`/agents` 可查看任务并单独取消。
+- **子代理**：由独立插件 `tool-agent` 提供 `agent` 工具（经 `tool-hub` 聚合），把独立任务交给隔离子代理；子代理能使用工作区工具、不写主会话记录。传 `tasks` 可并行执行；角色定义放在 `~/.xation/agents/*.md` 或已信任工作区的 `.xation/agents/*.md`，可用 `tools` 限制工具、`maxSteps` 限制可选步数上限、`model` 指定模型（支持已保存的 `提供商/模型` 跨档案路由），调用时也可用 `model` 参数覆盖。默认不限步数，但连续 3 次整步工具失败且错误相同时会自动熔断。交互模式下子代理实时推送进度、继承主会话审批作用域并串行透传交互审批；非交互模式下需要审批的工具会被拒绝并说明原因；`/agents` 可查看任务并单独取消。
 - **模型提问**：模型可以调用内置 `ask` 工具提供选项并等待用户回答；界面显示 `> 选项` 列表和 `_Write your answer here...` 输入行，↑↓ 选择、←→ 移动光标、Enter 提交、鼠标可点。配置和回答不再在主聊天输入框里输入。
 - **技能**：在 `~/.xation/skills/<名字>/SKILL.md` 或项目内 `.xation/skills/<名字>/SKILL.md` 放说明，模型按需通过 `skill` 工具加载正文。
 - **自定义命令**：在 `~/.xation/commands/*.md` 或项目内 `.xation/commands/*.md` 放 markdown；`$ARGUMENTS` 会被替换，未知斜杠命令会当作普通输入交给模型。
@@ -134,7 +135,7 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退最近一次写入；`/rewind` 按消息时间点回退。`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。回退点之后新建且没有旧内容的文件没有检查点，不会被删除。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
 - **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
-- **命令执行**：模型可以通过命令工具在工作目录执行 shell 命令或结构化命令。需要确认时，交互终端显示工具、原因和参数，提供“允许本次 / 本会话允许相同调用 / 拒绝”；本会话授权只绑定相同命令参数、当前会话和当前工作区，不会放行其他命令。管道和无界面通道无法交互，默认拒绝需要确认的命令。
+- **命令执行**：模型可以通过命令工具在工作目录执行 shell 命令或结构化命令，采用异步流式执行并把实时输出推到终端工具卡片；按 `Esc` / `Ctrl+C` 取消时会连同子进程树一起终止。需要确认时，交互终端显示工具、原因和参数，提供“允许本次 / 本会话允许相同调用 / 拒绝”；本会话授权只绑定相同命令参数、当前会话和当前工作区，不会放行其他命令。管道和无界面通道无法交互，默认拒绝需要确认的命令。
 - **自动审批器**：Shift+Tab 的 auto 模式把工具名、参数、工作目录和用户请求交给当前模型提供方审查，审查放行才执行，拒绝则不执行，要求确认或回答不明确时转人工审批。可在 `/settings` 切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。
 - **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录、禁止联网），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
 - **MCP**：由独立插件 `tool-mcp` 提供，工具经 `tool-hub` 聚合。默认检测 `~/.xation/mcp.json`、`<工作区>/mcp.json`、`<工作区>/.xation/mcp.json`，后读到的同名服务器覆盖前面的；项目文件只在目录已信任时加载。`/settings` 的“MCP 配置检测”可以用逗号分隔的路径替换默认列表，支持 `~` 和相对工作区的路径；`XATION_MCP_FILE` 单文件覆盖、`XATION_MCP_FILES` 列表覆盖仍可用。改完重启或 `/cd` 生效。每个文件仍是 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
@@ -257,7 +258,14 @@ node tools/build-plugin.mjs session-tree
 
 ## 用真模型
 
-同一个能力只允许一个实现：运行时插件目录里 `model-openai` 与 `model-echo` 二选一，默认发行组合已经按 `tools/default-plugins.json` 选中 `plugins/model-openai`。构建并启动发行组合：
+`model-router` 作为开放式模型路由门面，允许 `model-openai`、`model-anthropic`、`model-echo`（及第三方模型后端）各自以独立能力名同时安装并按协议切换：
+
+- 默认发行组合（`standard`）安装 `model-router` + `model-openai`。
+- `anthropic` 预设安装 `model-router` + `model-anthropic`。
+- `full` 全家桶预设同时安装 `model-router` + `model-openai` + `model-anthropic` + `model-echo` + `session-tree` + `usage-calendar`。
+- `echo` 预设安装 `model-router` + `model-echo`，并预置离线 `settings.json`，免 API key 直接试玩。
+
+构建并启动默认发行组合：
 
 ```bash
 sh tools/build-dist.sh
@@ -268,19 +276,25 @@ XATION_MODEL=your-model \
 dist/xation/xation
 ```
 
+也可在连接表单的「协议」字段（左右键或空格循环）或 `/model protocol <协议>` 中切换已安装后端的协议；`XATION_MODEL_PROTOCOL` 可在启动时固定协议。
+
 ## 打包
 
 ```bash
-sh tools/build-dist.sh        # 只生成当前平台：dist/xation
-sh tools/build-dist-all.sh    # 当前平台 + Windows + Linux
-dist/xation/xation            # 直接跑：内核、运行时、插件、用户数据都在 .xation/
+sh tools/build-dist.sh                                                          # 当前平台标准版：dist/xation
+XATION_PRESET=full sh tools/build-dist.sh                                       # 当前平台指定预设（standard/anthropic/full/echo）
+XATION_PRESETS=all XATION_VERSION=0.1.0 XATION_ARCHIVE=1 sh tools/build-dist-all.sh  # 四平台 × 四套预设 + 可选插件包 + SHA256SUMS.txt
 ```
 
-发行目录只有内核和 `.xation/` 模板。首次运行会把模板里缺失的部分初始化到 `~/.xation/`（运行时、插件、配置、会话都在这里）；之后安装目录只用于启动。可用 `XATION_HOME` 指定别的数据根（便携模式）。复制文件夹即安装；用户数据在 `~/.xation`，卸载安装目录不会删除它。
+发行目录只有内核、`LICENSE` 和 `.xation/` 模板。首次运行会把模板里缺失的部分初始化到 `~/.xation/`（运行时、插件、配置、会话都在这里）；之后安装目录只用于启动。可用 `XATION_HOME` 指定别的数据根（便携模式）。复制文件夹即安装；用户数据在 `~/.xation`，卸载安装目录不会删除它。
 
-`build-dist-all.sh` 会下载对应平台的 Node 运行时，产出 `dist/xation-win`（PE32+ x64）和 `dist/xation-linux`（ELF x64）。这两份只验证了产物格式与目录结构；Windows / Linux 的实机运行需要对应系统。
+`build-dist-all.sh` 支持 `linux-x64`、`windows-x64`、`darwin-arm64`、`darwin-x64` 四个平台（可用 `XATION_TARGETS` 指定子集），自动下载对应平台的 Node 运行时并交叉编译 `CGO_ENABLED=0` 内核。`XATION_ARCHIVE=1` 会额外在 `dist/archives/` 生成全部整合包、独立可选插件包 `xation-plugins-v<版本>.zip` 以及 `SHA256SUMS.txt`。
 
-macOS 构建会自动做 **ad-hoc 签名**（`codesign -s -`），不需要 Apple 开发者账号，本机可直接运行；如果分发给别人下载，首次打开需要右键打开，或 `xattr -dr com.apple.quarantine`。
+当前预览版二进制**未做正式代码签名**：
+
+- **macOS**：构建时会自动做 ad-hoc 签名（`codesign -s -`）；下载解压后首次打开前执行 `xattr -dr com.apple.quarantine ./xation` 即可放行。
+- **Windows**：若 SmartScreen 弹出提示，点击「更多信息 → 仍要运行」。
+- 建议先用 `SHA256SUMS.txt` 校验压缩包哈希。
 
 ## 结构
 
@@ -301,3 +315,9 @@ examples/           插件模板
 ## 信任模型
 
 插件是独立进程，但以你的身份运行：没有安全沙箱，安装即授权。进程隔离保证的是故障隔离——一个插件崩了，宿主和其他插件不受影响。
+
+## 许可证
+
+[MITNC-1.1（MIT + No Capture）](LICENSE)，SPDX 标识 `LicenseRef-MITNC-1.1`。这里的 NC 指 No Capture，不是"禁止商用"：个人和公司都可以使用、修改、分发和销售；只有许可证第 2 节定义的、用公共知识训练模型后又封锁公共研究或只向少数人开放前沿模型的 AI 实验室被排除。它是源码可见许可证，不属于 OSI 定义的开源许可证。
+
+官网字体 Maple Mono 另按 SIL OFL 1.1 授权，见 `site/Maple-LICENSE.txt`。

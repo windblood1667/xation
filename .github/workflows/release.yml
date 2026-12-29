@@ -1,0 +1,274 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (without leading v)
+        required: false
+        default: '0.1.0'
+        type: string
+      prerelease:
+        description: Mark release as pre-release
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: kernel/go.mod
+          cache-dependency-path: kernel/go.sum
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run offline selftest
+        run: pnpm selftest
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-latest
+            native_smoke: true
+          - target: windows-x64
+            os: windows-latest
+            native_smoke: true
+          - target: darwin-arm64
+            os: macos-latest
+            native_smoke: true
+          - target: darwin-x64
+            os: macos-latest
+            native_smoke: false
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        if: runner.os != 'Windows'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: kernel/go.mod
+          cache-dependency-path: kernel/go.sum
+
+      - name: Install dependencies (Unix)
+        if: runner.os != 'Windows'
+        run: pnpm install --frozen-lockfile
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: npm ci
+
+      - name: Resolve version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+          else
+            VERSION="${REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build preset archives
+        env:
+          XATION_TARGETS: ${{ matrix.target }}
+          XATION_PRESETS: all
+          XATION_VERSION: ${{ steps.meta.outputs.version }}
+          XATION_ARCHIVE: '1'
+          XATION_PLUGINS_PACK: '0'
+        run: sh tools/build-dist-all.sh
+
+      - name: Check distribution layouts
+        run: sh tools/check-dist.sh
+
+      - name: Smoke test native echo bundle
+        if: matrix.native_smoke
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          ECHO_DIR="dist/xation-echo-${TARGET}"
+          BINARY="$ECHO_DIR/xation"
+          if [ -f "$ECHO_DIR/xation.exe" ]; then
+            BINARY="$ECHO_DIR/xation.exe"
+          fi
+          SESSIONS=$(mktemp -d)
+          trap 'rm -rf "$SESSIONS"' EXIT
+          OUT=$(printf '你好\n' | env -u XATION_BASE_URL -u XATION_API_KEY -u XATION_MODEL -u XATION_MODEL_PROTOCOL XATION_HOME="$ECHO_DIR/.xation" XATION_SESSION_DIR="$SESSIONS" "$BINARY" 2>&1)
+          printf '%s\n' "$OUT"
+          printf '%s' "$OUT" | grep -q '你说的是：你好。'
+
+      - name: Upload target archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: |
+            dist/archives/xation-*.tar.gz
+            dist/archives/xation-*.zip
+          if-no-files-found: error
+
+  plugins-pack:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+          else
+            VERSION="${REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build optional plugins pack
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist/archives
+          STAGE=$(mktemp -d)
+          trap 'rm -rf "$STAGE"' EXIT
+          node tools/bundle-dist.mjs --plugins-pack "$STAGE/xation-plugins" "$PWD"
+          (cd "$STAGE" && zip -rq "$GITHUB_WORKSPACE/dist/archives/xation-plugins-v${VERSION}.zip" xation-plugins)
+
+      - name: Upload plugins pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugins-pack
+          path: dist/archives/xation-plugins-*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [build, plugins-pack]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums and notes
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+          else
+            VERSION="${REF_NAME#v}"
+          fi
+          TAG="v${VERSION}"
+          PRERELEASE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ]; then
+            PRERELEASE="true"
+          else
+            case "$TAG" in
+              v0.*|*-*) PRERELEASE="true" ;;
+            esac
+          fi
+          (cd release-assets && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
+          cat > release-notes.md <<EOF
+          ## Xation ${TAG}
+
+          ### Presets / 预设整合包
+          - **Standard** (\`xation-${TAG}-<target>.*\`): OpenAI-compatible model + full default tools + linear sessions / 默认 OpenAI 兼容模型与完整工具集
+          - **Anthropic** (\`xation-anthropic-${TAG}-<target>.*\`): Anthropic Claude model + full default tools / Anthropic Claude 模型预设
+          - **Full** (\`xation-full-${TAG}-<target>.*\`): \`model-router\` with OpenAI, Anthropic, and offline Echo backends side by side + \`session-tree\` + \`usage-calendar\` / 全家桶：多协议模型共存切换 + 树形会话 + 用量日历
+          - **Offline Echo** (\`xation-echo-${TAG}-<target>.*\`): Zero-config offline echo model (no API key required) / 离线体验版，免配置直接试玩
+          - **Optional Plugins Pack** (\`xation-plugins-${TAG}.zip\`): Standalone bundled optional plugins for \`/market install\` / 独立可选插件包
+
+          ### Architecture highlight / 架构亮点
+          - Open active-registration \`model-router\` facade lets OpenAI-compatible, Anthropic, Echo, and third-party model backends coexist and switch protocols without touching the Go kernel.
+          - 开放式主动登记 \`model-router\` 门面支持多种模型协议共存与切换，内核零改动。
+
+          ### First-run notes (unsigned binaries) / 首次运行提示（未签名）
+          - **macOS**: \`xattr -dr com.apple.quarantine ./xation\`
+          - **Windows**: Click **More info → Run anyway** on the SmartScreen prompt / 在 SmartScreen 提示中选择「更多信息 → 仍要运行」
+          - **Checksums**: Verify downloads against \`SHA256SUMS.txt\`.
+
+          ### License / 许可证
+          - Source-Available under **MITNC-1.1** (\`LicenseRef-MITNC-1.1\`).
+          EOF
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber -R "$REPO"
+            gh release edit "$TAG" --notes-file release-notes.md -R "$REPO"
+          else
+            ARGS=(--title "Xation $TAG" --notes-file release-notes.md -R "$REPO")
+            if [ "$PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" release-assets/* "${ARGS[@]}"
+          fi

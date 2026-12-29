@@ -183,9 +183,18 @@ export function reviseProvider(
 
   const migrate = (profile: ModelProfile): ModelProfile => {
     if (!sameProvider({ name: profile.provider, baseUrl: profile.baseUrl }, original)) return profile
+    const protocol = updated.protocol ?? profile.protocol
     return {
-      ...profile, provider: updated.name, baseUrl: updated.baseUrl, apiKey: updated.apiKey,
-      verified: profile.verified && profile.baseUrl === updated.baseUrl && profile.apiKey === updated.apiKey,
+      ...profile,
+      provider: updated.name,
+      baseUrl: updated.baseUrl,
+      apiKey: updated.apiKey,
+      protocol,
+      verified:
+        profile.verified &&
+        profile.baseUrl === updated.baseUrl &&
+        profile.apiKey === updated.apiKey &&
+        profile.protocol === protocol,
     }
   }
   const previous = saved.find(item => sameProvider(item, original))

@@ -174,11 +174,11 @@ const EN = {
       `Current model: ${model}; use /model <name>, /model protocol <name>, or /provider`,
     modelSet: (name: string) => `Model set to ${name}`,
     modelNotConfigured: 'No provider connection is active; use /connect to add one',
-    currentProtocol: (protocol: string) =>
-      `Model protocol: ${protocol}; use /model protocol auto|chat-completions|responses`,
+    currentProtocol: (protocol: string, available?: readonly string[]) =>
+      `Model protocol: ${protocol}; use /model protocol ${(available && available.length > 0 ? available : ['auto', 'chat-completions', 'responses']).join('|')}`,
     protocolSet: (protocol: string) => `Model protocol set to ${protocol}`,
-    protocolUnknown: (arg: string) =>
-      `Unknown model protocol: ${arg}; use auto, chat-completions, or responses`,
+    protocolUnknown: (arg: string, available?: readonly string[]) =>
+      `Unknown model protocol: ${arg}; use ${(available && available.length > 0 ? available : ['auto', 'chat-completions', 'responses']).join(', ')}`,
     usageInteractiveOnly: 'The usage calendar is available in the interactive terminal only; run /usage there',
     contextWithWindow: (input: number, output: number, total: number, window: number) =>
       `Session total: input ${input} tok · output ${output} tok · total ${total} tok (window ${window} tok)`,
@@ -403,6 +403,7 @@ const EN = {
     selectHint: '↑↓ Select · Enter Choose · Esc Close',
     providerTitle: 'Providers',
     providerName: 'Name',
+    protocol: 'Protocol',
     invalidAddress: 'Enter an HTTP(S) API address without credentials, query or fragment.',
     preview: (count: number) => `${count} models found. Choose one later with /model.`,
     emptyPreview: 'Could not load models. Save anyway and add one in /model.',
@@ -700,6 +701,9 @@ const EN = {
     allowCallSession: 'Allow this call this session',
     allowToolSession: 'Allow this tool this session',
     deny: 'Deny',
+    feedbackHint: 'Or type feedback to tell Xation to do differently',
+    steerQueued: (text: string) => `Queued steering (applies after current tool): ${text}`,
+    steerApplied: (text: string) => `Steering applied: ${text}`,
   },
   connectivity: {
     probe: 'Reply with exactly ok',
@@ -860,11 +864,11 @@ const ZH_CN: typeof EN = {
       `当前模型：${model}；/model <模型名>、/model protocol <协议>，或 /provider 选择提供商`,
     modelSet: (name) => `模型已设为 ${name}`,
     modelNotConfigured: '当前没有可用的提供商连接；/connect 添加一个',
-    currentProtocol: (protocol) =>
-      `模型协议：${protocol}；/model protocol auto|chat-completions|responses`,
+    currentProtocol: (protocol, available) =>
+      `模型协议：${protocol}；/model protocol ${(available && available.length > 0 ? available : ['auto', 'chat-completions', 'responses']).join('|')}`,
     protocolSet: (protocol) => `模型协议已设为 ${protocol}`,
-    protocolUnknown: (arg) =>
-      `未知模型协议：${arg}；可选 auto、chat-completions 或 responses`,
+    protocolUnknown: (arg, available) =>
+      `未知模型协议：${arg}；可选 ${(available && available.length > 0 ? available : ['auto', 'chat-completions', 'responses']).join('、')}`,
     usageInteractiveOnly: '用量日历只在交互界面可用；请在终端界面运行 /usage',
     contextWithWindow: (input, output, total, window) =>
       `会话累计：输入 ${input} tok · 输出 ${output} tok · 合计 ${total} tok（窗口 ${window} tok）`,
@@ -1078,6 +1082,7 @@ const ZH_CN: typeof EN = {
     selectHint: '↑↓ 选择 · Enter 选择 · Esc 关闭',
     providerTitle: '提供商',
     providerName: '名称',
+    protocol: '协议',
     invalidAddress: '请填写 HTTP(S) API 地址，不含账户、查询参数或片段。',
     preview: (count) => `发现 ${count} 个模型。保存后用 /model 选择。`,
     emptyPreview: '未获取到有效模型。仍可保存，稍后用 /model 手动添加。',
@@ -1342,6 +1347,9 @@ const ZH_CN: typeof EN = {
     allowCallSession: '本会话允许相同调用',
     allowToolSession: '本会话允许此工具',
     deny: '拒绝',
+    feedbackHint: '也可以直接输入意见，告诉 Xation 换个方式改',
+    steerQueued: (text) => `已排队纠偏（当前工具完成后生效）：${text}`,
+    steerApplied: (text) => `已应用纠偏：${text}`,
   },
   connectivity: {
     probe: '只回复 ok 两个字符',

@@ -81,11 +81,8 @@ export function createDialogs(ctx: InteractiveContext) {
             ? '你想修改哪里？'
             : 'What would you like to change?'
         void promptText(promptLabel).then((feedback) => {
-          if (feedback === null) {
-            void clients.loop.call('answer', { id: data.id, value: 'deny' })
-            return
-          }
-          void clients.loop.call('answer', { id: data.id, value: `change:${feedback}` })
+          const trimmed = feedback?.trim() ?? ''
+          void clients.loop.call('answer', { id: data.id, value: trimmed.length > 0 ? trimmed : 'deny' })
         })
         return
       }
@@ -149,7 +146,7 @@ export function createDialogs(ctx: InteractiveContext) {
       question: prompt.question,
       options: prompt.options,
       values: prompt.values,
-      allowInput: false,
+      allowInput: true,
     })
   }
 
@@ -348,8 +345,15 @@ export function createDialogs(ctx: InteractiveContext) {
     ctx.set({ type: 'cursor', cursor: 0 })
   }
 
+  function protocolChoices(): readonly string[] {
+    return shared.modelState.availableProtocols.length > 0
+      ? shared.modelState.availableProtocols
+      : ['auto', 'chat-completions', 'responses']
+  }
+
   async function beginSetup(retryAfter: string | null = null): Promise<void> {
     ctx.retryText = retryAfter
+    await ensureModelState(shared)
     try {
       const presets = (await clients.setup.call('presets', {
         language: ctx.tuiConfig.language,
@@ -419,10 +423,17 @@ export function createDialogs(ctx: InteractiveContext) {
       { key: 'name', label: labels.providerName },
       { key: 'url', label: labels.apiAddress },
       { key: 'key', label: labels.apiKey, secret: true },
+      { key: 'protocol', label: labels.protocol },
     ]
     ctx.originalEndpoint = url.replace(/\/+$/, '')
-    ctx.setupProtocol = normalizeModelProtocol(protocol) ?? DEFAULT_MODEL_PROTOCOL
-    ctx.setupValues = { name, url, key }
+    const choices = protocolChoices()
+    const resolved =
+      normalizeModelProtocol(protocol) ??
+      (choices.includes(DEFAULT_MODEL_PROTOCOL)
+        ? DEFAULT_MODEL_PROTOCOL
+        : (choices[0] ?? DEFAULT_MODEL_PROTOCOL))
+    ctx.setupProtocol = resolved
+    ctx.setupValues = { name, url, key, protocol: resolved }
     ctx.setupFieldIndex = name ? (url ? 2 : 1) : 0
     ctx.setupPhase = 'credentials'
     ctx.setupMessage = null
@@ -452,6 +463,9 @@ export function createDialogs(ctx: InteractiveContext) {
     const baseUrl = (ctx.setupValues['url'] ?? '').trim().replace(/\/+$/, '')
     const name = (ctx.setupValues['name'] ?? '').trim()
     const apiKey = (ctx.setupValues['key'] ?? '').trim()
+    const choices = protocolChoices()
+    const rawProtocol = (ctx.setupValues['protocol'] ?? ctx.setupProtocol).trim()
+    const protocol = normalizeModelProtocol(rawProtocol)
     if (!name || !validEndpoint(baseUrl)) {
       ctx.setupMessage = !name
         ? ctx.copy().setup.fieldRequired(ctx.copy().picker.providerName)
@@ -459,6 +473,12 @@ export function createDialogs(ctx: InteractiveContext) {
       focusProviderField(!name ? 0 : 1)
       return
     }
+    if (protocol === null || !choices.includes(protocol)) {
+      ctx.setupMessage = ctx.copy().command.protocolUnknown(rawProtocol, choices)
+      focusProviderField(3)
+      return
+    }
+    ctx.setupProtocol = protocol
     await ensureModelState(shared)
     if (
       shared.modelState.groups.some(
@@ -480,11 +500,11 @@ export function createDialogs(ctx: InteractiveContext) {
     try {
       const found = (await clients.modelProfiles.call(
         'discover',
-        { baseUrl, apiKey },
+        { baseUrl, apiKey, protocol },
         { signal: controller.signal },
       )) as string[]
       if (controller.signal.aborted) return
-      ctx.pendingProvider = { name, baseUrl, apiKey, protocol: ctx.setupProtocol, models: found }
+      ctx.pendingProvider = { name, baseUrl, apiKey, protocol, models: found }
       ctx.setupPhase = 'review'
       ctx.setupMessage = found.length
         ? `${ctx.copy().picker.preview(found.length)}\n${found.slice(0, 12).join(' · ')}`
@@ -513,6 +533,22 @@ export function createDialogs(ctx: InteractiveContext) {
     }
     const field = ctx.setupFieldsMeta[ctx.setupFieldIndex]
     if (!field) return
+    if (
+      field.key === 'protocol' &&
+      (key.type === 'left' || key.type === 'right' || (key.type === 'text' && key.text === ' '))
+    ) {
+      const choices = protocolChoices()
+      const current = ctx.setupValues['protocol'] ?? ctx.setupProtocol
+      const currentIndex = Math.max(0, choices.indexOf(current))
+      const next = choices[moveSelect(currentIndex, key.type === 'left' ? -1 : 1, choices.length)] ?? DEFAULT_MODEL_PROTOCOL
+      ctx.setupValues['protocol'] = next
+      ctx.setupProtocol = next
+      ctx.editor = { ...createEditor(), text: next, cursor: next.length }
+      ctx.set({ type: 'input', text: next })
+      ctx.set({ type: 'cursor', cursor: next.length })
+      publishSetup()
+      return
+    }
     if (key.type === 'text' && /\p{Cc}/u.test(key.text)) return
     ctx.editor =
       key.type === 'ctrl' && key.key === 'u' ? createEditor() : applyKey(ctx.editor, key).editor
@@ -525,6 +561,10 @@ export function createDialogs(ctx: InteractiveContext) {
       ctx.originalEndpoint = ''
     }
     ctx.setupValues[field.key] = ctx.editor.text
+    if (field.key === 'protocol') {
+      const parsed = normalizeModelProtocol(ctx.editor.text)
+      if (parsed !== null) ctx.setupProtocol = parsed
+    }
     ctx.set({ type: 'input', text: ctx.editor.text })
     ctx.set({ type: 'cursor', cursor: ctx.editor.cursor })
   }

@@ -229,6 +229,7 @@ export function createTurn(
 ) {
   const transcript: TimedMessage[] = []
   const pendingAsks = new Map<string, (value: string) => void>()
+  const steerQueue: string[] = []
   let sessionId: string | null = null
   let runningGoal: AbortController | null = null
   let resumed = false
@@ -240,6 +241,8 @@ export function createTurn(
   let describedContextWindow = 0
   let warnedNoContextWindow = false
   let sessionMethods: readonly string[] | null = null
+  let toolMethods: readonly string[] | null = null
+  let toolCardSeq = 0
 
   function waitForAnswer(
     id: string,
@@ -273,6 +276,21 @@ export function createTurn(
       }
     }
     return sessionMethods.includes(method)
+  }
+
+  async function toolSupports(method: string): Promise<boolean> {
+    if (toolMethods === null) {
+      try {
+        const info = (await tools.call('describe', {})) as { methods?: unknown } | null
+        toolMethods = Array.isArray(info?.methods)
+          ? info.methods.filter((value): value is string => typeof value === 'string')
+          : []
+      } catch {
+        // 旧工具实现没有 describe；按“不支持流式方法”处理
+        toolMethods = []
+      }
+    }
+    return toolMethods.includes(method)
   }
 
   function preferredStorage(): string | undefined {
@@ -524,6 +542,7 @@ export function createTurn(
   async function clear(input: { readonly storage?: string } = {}): Promise<{ readonly id: string }> {
     runningGoal?.abort()
     transcript.length = 0
+    steerQueue.length = 0
     turns = 0
     sessionId = await newSession(input.storage ?? preferredStorage())
     resumed = false
@@ -578,6 +597,16 @@ export function createTurn(
     pendingAsks.delete(input.id)
     resolve(input.value)
     return { ok: true }
+  }
+
+  function steer(input: { readonly text: string }): {
+    readonly ok: boolean
+    readonly queued: number
+  } {
+    const text = input.text.trim()
+    if (text.length === 0) return { ok: false, queued: steerQueue.length }
+    steerQueue.push(text)
+    return { ok: true, queued: steerQueue.length }
   }
 
   async function loadSession(sessionId: string): Promise<SessionRecords | null> {
@@ -980,6 +1009,14 @@ export function createTurn(
           sessionTokens += chunk.inputTokens + chunk.outputTokens
           lastInputTokens = chunk.inputTokens
           lastContextWindow = chunk.contextWindow
+          const cacheFields = {
+            ...(chunk.cacheReadTokens === undefined
+              ? {}
+              : { cacheReadTokens: chunk.cacheReadTokens }),
+            ...(chunk.cacheWriteTokens === undefined
+              ? {}
+              : { cacheWriteTokens: chunk.cacheWriteTokens }),
+          }
           try {
             await events.call('publish', {
               topic: 'usage',
@@ -990,6 +1027,7 @@ export function createTurn(
                 inputTokens: chunk.inputTokens,
                 outputTokens: chunk.outputTokens,
                 contextWindow: chunk.contextWindow,
+                ...cacheFields,
               },
             })
           } catch {
@@ -1001,6 +1039,7 @@ export function createTurn(
             outputTokens: chunk.outputTokens,
             contextWindow: chunk.contextWindow,
             sessionTokens,
+            ...cacheFields,
           }
           continue
         }
@@ -1073,6 +1112,8 @@ export function createTurn(
         }
 
         let output = ''
+        let streamedOutput = false
+        const toolCardId = `tool-live-${Date.now()}-${++toolCardSeq}`
         let askQuestion: string | undefined
         if (preHook.blocked) {
           blocked = true
@@ -1167,15 +1208,12 @@ export function createTurn(
                 })
               }
               allowed = true
-            } else if (choice.startsWith('change:')) {
-              blocked = true
-              const feedback = choice.slice('change:'.length).trim()
-              output = feedback.length > 0
-                ? `用户希望修改后再应用 ${call.name}：${feedback}。请按这个意见调整参数并重新发起预览审批。`
-                : `用户希望修改后再应用 ${call.name}。请询问具体修改点或给出调整后的预览。`
-            } else {
+            } else if (choice === 'deny' || choice.trim().length === 0) {
               blocked = true
               output = copy.deniedByUser(call.name)
+            } else {
+              blocked = true
+              output = copy.deniedWithFeedback(call.name, choice.trim())
             }
           }
 
@@ -1184,12 +1222,126 @@ export function createTurn(
             return
           }
           if (allowed) {
-            try {
-              output = String(await tools.call('call', { name: call.name, args: call.args }))
-            } catch (error) {
-              output = copy.toolFailed(
-                error instanceof Error ? error.message : String(error),
-              )
+            if (await toolSupports('stream')) {
+              const activeApprovalIds = new Set<string>()
+              try {
+                for await (const raw of tools.stream(
+                  'stream',
+                  {
+                    name: call.name,
+                    args: call.args,
+                    ...(sessionId !== null && sessionId.length > 0 ? { sessionId } : {}),
+                  },
+                  { signal: context.signal },
+                )) {
+                  if (context.signal.aborted) break
+                  if (raw === null || typeof raw !== 'object') continue
+                  const chunk = raw as {
+                    readonly type?: string
+                    readonly text?: string
+                    readonly output?: string
+                    readonly event?: Record<string, unknown>
+                    readonly request?: {
+                      readonly id?: string
+                      readonly tool?: string
+                      readonly kind?: string
+                      readonly args?: unknown
+                      readonly reason?: string
+                      readonly agent?: string
+                    }
+                  }
+                  if (
+                    chunk.type === 'output' &&
+                    typeof chunk.text === 'string' &&
+                    chunk.text.length > 0
+                  ) {
+                    streamedOutput = true
+                    yield { type: 'tool.delta', id: toolCardId, name: call.name, text: chunk.text }
+                    continue
+                  }
+                  if (chunk.type === 'progress' && chunk.event !== undefined) {
+                    if (chunk.event['type'] === 'usage') {
+                      const input =
+                        typeof chunk.event['inputTokens'] === 'number' ? chunk.event['inputTokens'] : 0
+                      const out =
+                        typeof chunk.event['outputTokens'] === 'number' ? chunk.event['outputTokens'] : 0
+                      sessionTokens += input + out
+                      yield { ...chunk.event, sessionTokens }
+                    } else {
+                      yield chunk.event
+                    }
+                    continue
+                  }
+                  if (chunk.type === 'approval' && chunk.request !== undefined) {
+                    const req = chunk.request
+                    const id = typeof req.id === 'string' ? req.id : ''
+                    if (id.length > 0) {
+                      activeApprovalIds.add(id)
+                      pendingAsks.set(id, (value) => {
+                        activeApprovalIds.delete(id)
+                        void tools.call('approve', { id, decision: value }).catch(() => {
+                          // 工具流已结束或已取消，忽略迟到的审批回复
+                        })
+                      })
+                      yield {
+                        type: 'approval',
+                        id,
+                        tool: typeof req.tool === 'string' ? req.tool : call.name,
+                        kind: typeof req.kind === 'string' ? req.kind : info.kind,
+                        args: req.args,
+                        reason:
+                          typeof req.agent === 'string' && req.agent.length > 0
+                            ? `[${req.agent}] ${typeof req.reason === 'string' ? req.reason : ''}`
+                            : typeof req.reason === 'string'
+                              ? req.reason
+                              : '',
+                      }
+                    }
+                    continue
+                  }
+                  if (chunk.type === 'result' && typeof chunk.output === 'string') {
+                    output = chunk.output
+                  }
+                }
+              } catch (error) {
+                if (context.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+                  yield interrupt()
+                  return
+                }
+                output = copy.toolFailed(
+                  error instanceof Error ? error.message : String(error),
+                )
+              } finally {
+                for (const id of activeApprovalIds) {
+                  pendingAsks.delete(id)
+                }
+              }
+              if (context.signal.aborted) {
+                yield interrupt()
+                return
+              }
+            } else {
+              try {
+                output = String(
+                  await tools.call(
+                    'call',
+                    { name: call.name, args: call.args },
+                    { signal: context.signal },
+                  ),
+                )
+              } catch (error) {
+                if (context.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+                  yield interrupt()
+                  return
+                }
+                output = copy.toolFailed(
+                  error instanceof Error ? error.message : String(error),
+                )
+              }
+              if (context.signal.aborted) {
+                yield interrupt()
+                return
+              }
             }
           }
         }
@@ -1222,6 +1374,7 @@ export function createTurn(
 
         yield {
           type: 'tool',
+          ...(streamedOutput ? { id: toolCardId } : {}),
           name: call.name,
           output,
           ...(askQuestion === undefined ? {} : { question: askQuestion }),
@@ -1235,6 +1388,47 @@ export function createTurn(
         }
         transcript.push(toolMessage)
         await record(toolMessage)
+
+        const rawSteps =
+          call.args !== null && typeof call.args === 'object' && !Array.isArray(call.args)
+            ? (call.args as Record<string, unknown>)['steps']
+            : undefined
+        if (!blocked && !preHook.blocked && Array.isArray(rawSteps)) {
+          const validSteps = rawSteps.flatMap((entry: unknown) => {
+            if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return []
+            const item = entry as Record<string, unknown>
+            const title = typeof item['title'] === 'string' ? item['title'].trim() : ''
+            const status = item['status']
+            if (
+              title.length === 0 ||
+              (status !== 'pending' &&
+                status !== 'in_progress' &&
+                status !== 'done' &&
+                status !== 'skipped' &&
+                status !== 'failed')
+            ) {
+              return []
+            }
+            return [{ title, status }]
+          })
+          if (validSteps.length > 0) {
+            yield { type: 'tasks', items: validSteps }
+          }
+        }
+
+        if (steerQueue.length > 0) {
+          const notes = steerQueue.splice(0, steerQueue.length)
+          for (const note of notes) {
+            const steerMessage: TimedMessage = {
+              role: 'user',
+              content: `[执行中纠偏] ${note}`,
+              at: Date.now(),
+            }
+            transcript.push(steerMessage)
+            await record(steerMessage)
+            yield { type: 'steer', text: note }
+          }
+        }
       }
     }
   }
@@ -1354,6 +1548,7 @@ export function createTurn(
     sessions,
     resume,
     answer,
+    steer,
     clear,
     compact,
     history,

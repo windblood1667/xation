@@ -74,6 +74,7 @@ function fakeTools(executions: unknown[], output = 'FILE'): Client {
           { name: 'write', kind: 'edit', description: '写', parameters: {} },
         ]
       }
+      if (method !== 'call') return null
       executions.push(payload)
       return output
     },

@@ -1,4 +1,4 @@
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 import type { ModelRequest } from './contracts/chat-model/types.ts'
 
 const CJK = /[\u3000-\u9fff\uff00-\uffef]/
@@ -27,8 +27,11 @@ function usage(input: string, answer: string): {
 await serve({
   name: 'model-echo',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
+  provides: { 'model-echo': '1.0.0' },
+  optionalRequires: { 'chat-model': '^1.0.0' },
   methods: {
+    describe: () => ({ model: 'echo', contextWindow: CONTEXT_WINDOW, efforts: [] }),
+    discover: () => ['echo'],
     async *stream(payload) {
       const request = payload as ModelRequest
       const requestText = request.messages.map((message) => message.content).join('\n')
@@ -95,5 +98,18 @@ await serve({
       yield usage(requestText, pieces.join(''))
       yield { type: 'done', reason: 'stop' }
     },
+  },
+  async onReady(runtime) {
+    if (!runtime.has('chat-model')) return
+    await attachToHub(
+      runtime.client('chat-model'),
+      {
+        name: 'echo',
+        owner: 'model-echo',
+        protocols: ['echo'],
+        binding: runtime.binding(),
+      },
+      'model-echo',
+    )
   },
 })

@@ -1,5 +1,6 @@
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
+import { discoverOpenAiModels } from './discover.ts'
 import { createModel } from './model.ts'
 import { resolveOpenAiModelOptions } from './options.ts'
 import type { ModelRequest } from './contracts/chat-model/types.ts'
@@ -38,19 +39,57 @@ async function currentModel(): Promise<ReturnType<typeof createModel>> {
 await serve({
   name: 'model-openai',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
+  provides: { 'model-openai': '1.0.0' },
   requires: { settings: '^1.0.0' },
+  optionalRequires: { 'chat-model': '^1.0.0' },
   methods: {
     stream: async function* (payload, context) {
-      const client = await currentModel()
-      yield* client.stream(payload as ModelRequest, { signal: context.signal })
+      const request = payload as ModelRequest
+      const client =
+        request.connection === undefined
+          ? await currentModel()
+          : createModel({
+              ...(await currentOptions()),
+              ...(request.connection.baseUrl !== undefined && request.connection.baseUrl.length > 0
+                ? { baseUrl: request.connection.baseUrl }
+                : {}),
+              ...(request.connection.apiKey !== undefined && request.connection.apiKey.length > 0
+                ? { apiKey: request.connection.apiKey }
+                : {}),
+              ...(request.connection.protocol !== undefined && request.connection.protocol.length > 0
+                ? { protocol: request.connection.protocol }
+                : {}),
+              ...(request.connection.contextWindow !== undefined && request.connection.contextWindow > 0
+                ? { contextWindow: request.connection.contextWindow }
+                : {}),
+            })
+      yield* client.stream(request, { signal: context.signal })
     },
     describe: async () => {
       const client = await currentModel()
       return client.describe?.() ?? { model: '' }
     },
+    discover: (payload, context) => {
+      const input = (payload ?? {}) as { baseUrl?: unknown; apiKey?: unknown }
+      return discoverOpenAiModels(
+        String(input.baseUrl ?? ''),
+        String(input.apiKey ?? ''),
+        context.signal,
+      )
+    },
   },
-  onReady(runtime) {
+  async onReady(runtime) {
     settings = runtime.client('settings')
+    if (!runtime.has('chat-model')) return
+    await attachToHub(
+      runtime.client('chat-model'),
+      {
+        name: 'openai',
+        owner: 'model-openai',
+        protocols: ['auto', 'chat-completions', 'responses'],
+        binding: runtime.binding(),
+      },
+      'model-openai',
+    )
   },
 })

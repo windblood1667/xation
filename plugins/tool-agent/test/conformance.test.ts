@@ -52,7 +52,8 @@ runToolConformance('tool-agent', () => {
   const source = agentTools()
   return {
     list: () => source.list(),
-    call: (call) => source.call(call),
+    call: (call, opts) => source.call(call, opts),
+    stream: (call, opts) => source.stream(call, opts),
   }
 })
 
