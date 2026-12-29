@@ -42,7 +42,7 @@
     <div class="eyebrow"><img src="mark.svg" width="19" alt=""> Local-first agent harness</div>
     <h1>Your agent<span>.</span> <br>Your <em>way.</em></h1>
     <p>Swap models, connect tools, even replace the agent loop. <br>Run it all from one terminal.</p>
-    <div class="actions"><a class="primary" href="#guide">Download v0.1.0 <span>→</span></a><button id="replay"><svg viewBox="0 0 20 20"><path d="M5 3 16 10 5 17Z"/></svg>Play intro</button></div>
+    <div class="actions"><button type="button" class="primary nightly-cta" data-open-nightly>Try Nightly <span>→</span></button><button id="replay"><svg viewBox="0 0 20 20"><path d="M5 3 16 10 5 17Z"/></svg>Play intro</button></div>
   </section>
   <section class="terminal" id="terminal" aria-label="Interactive terminal preview">
     <div class="toolbar"><span class="dots" aria-hidden="true">● ● ●</span><span>~/studio &nbsp; / &nbsp; xation</span><small>DEMO</small></div>
@@ -64,33 +64,32 @@
     </div>
   </section>
   <section class="wrap section" id="guide">
-    <div class="eyebrow">02 &nbsp; / &nbsp; Download &amp; Quickstart</div>
-    <h2>Pick a preset<span>.</span></h2>
-    <p>Download a v0.1.0 preview bundle with the Node.js runtime included, or run directly from a source checkout.</p>
-    <div class="presets" role="group" aria-label="Release preset">
-      <button data-preset="standard">Standard</button>
-      <button data-preset="anthropic">Anthropic</button>
-      <button data-preset="full">Full</button>
-      <button data-preset="echo">Offline Echo</button>
-    </div>
-    <p id="preset-note" aria-live="polite"></p>
-    <div class="systems" role="group" aria-label="Platform">
-      <button data-platform="darwin-arm64">macOS (Apple Silicon)</button>
-      <button data-platform="darwin-x64">macOS (Intel)</button>
-      <button data-platform="linux-x64">Linux (x64)</button>
-      <button data-platform="windows-x64">Windows (x64)</button>
-      <button data-platform="source">From source</button>
-    </div>
+    <div class="eyebrow">02 &nbsp; / &nbsp; Download</div>
+    <h2>Get it on GitHub<span>.</span></h2>
     <div class="download-row">
-      <a class="primary" id="download" href="https://github.com/windblood1667/xation/releases/latest" rel="noopener">Releases <span>→</span></a>
+      <button type="button" class="primary nightly-cta" id="nightly-btn" data-open-nightly>Try Nightly <span>→</span></button>
+      <a class="secondary-link" id="github-link" href="https://github.com/windblood1667/xation" rel="noopener">GitHub <span>→</span></a>
     </div>
-    <div class="snippet"><code></code><button id="copy">Copy</button></div>
-    <p id="requirement"></p>
   </section>
 </main>
+<dialog id="nightly-warning" role="alertdialog" aria-modal="true" aria-labelledby="nightly-warning-title" aria-describedby="nightly-warning-desc">
+  <div class="warning-card">
+    <div class="warning-badge" id="nightly-warning-badge">WARNING</div>
+    <h3 id="nightly-warning-title">Unstable Nightly Build</h3>
+    <div id="nightly-warning-desc" class="warning-body">
+      <p>v0.1.0 has not been released yet.</p>
+      <p>This nightly build is compiled directly from <code>main</code> without formal release testing. It may contain severe bugs, breaking changes, or risk data loss. It is currently Windows x64 portable only and is unsigned.</p>
+      <p>Back up your <code>.xation</code> directory before running.</p>
+    </div>
+    <div class="warning-actions">
+      <button type="button" class="warning-cancel" id="nightly-cancel" autofocus>Cancel</button>
+      <a class="primary nightly-cta" id="nightly-confirm" href="https://github.com/windblood1667/xation/releases/tag/nightly" target="_blank" rel="noopener noreferrer">Continue to Nightly <span>→</span></a>
+    </div>
+  </div>
+</dialog>
 <footer class="wrap"><a class="brand footer-brand" href="#top" aria-label="Xation home">
   <svg class="brand-mark" viewBox="-1 -1 108 108" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M0 0 26 0 46 26 30 45Z M0 106 26 106 46 80 30 61Z M106 0 80 0 60 26 76 45Z M106 106 80 106 60 80 76 61Z M53 27 79 53 53 79 27 53Z M-1 53 15 46 23 53 15 60Z M83 53 91 46 107 53 91 60Z M53 38.7 38.7 53 53 67.3 67.3 53Z"/></svg>
   <span class="brand-word">Xation</span>
-</a><div class="footer-links"><a href="https://github.com/windblood1667/xation" rel="noopener">GitHub</a><a href="https://github.com/windblood1667/xation/releases/latest" rel="noopener">Releases</a><a href="https://github.com/windblood1667/xation/blob/main/LICENSE" rel="noopener">MITNC-1.1</a><a href="#top">Back to top ↑</a></div></footer>
+</a><div class="footer-links"><a href="https://github.com/windblood1667/xation" rel="noopener">GitHub</a><a href="https://github.com/windblood1667/xation/releases" rel="noopener">Releases</a><a href="https://github.com/windblood1667/xation/blob/main/LICENSE" rel="noopener">MITNC-1.1</a><a href="#top">Back to top ↑</a></div></footer>
 </body>
 </html>

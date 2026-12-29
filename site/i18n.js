@@ -23,7 +23,7 @@
         eyebrow: 'Local-first agent harness',
         h1: 'Your agent<span>.</span> <br>Your <em>way.</em>',
         subtitle: 'Swap models, connect tools, even replace the agent loop. <br>Run it all from one terminal.',
-        cta: 'Download v0.1.0 <span>→</span>',
+        cta: 'Try Nightly <span>→</span>',
         replay: 'Play intro',
       },
       terminal: {
@@ -56,42 +56,21 @@
         ],
       },
       guide: {
-        eyebrow: '02 \u00a0 / \u00a0 Download & Quickstart',
-        heading: 'Pick a preset<span>.</span>',
-        lead: 'Download a v0.1.0 preview bundle with the Node.js runtime included, or run directly from a source checkout.',
-        presetAria: 'Release preset',
-        platformAria: 'Platform',
-        presets: {
-          standard: 'Standard',
-          anthropic: 'Anthropic',
-          full: 'Full',
-          echo: 'Offline Echo',
-        },
-        presetNotes: {
-          standard: 'OpenAI-compatible model, full default toolset, and linear JSONL sessions.',
-          anthropic: 'Anthropic Claude model, full default toolset, and linear JSONL sessions.',
-          full: 'OpenAI, Anthropic, and Echo backends side by side via model-router, plus tree sessions and usage calendar.',
-          echo: 'Zero-config offline echo model. Try Xation immediately with no API key.',
-        },
-        platforms: {
-          'darwin-arm64': 'macOS (Apple Silicon)',
-          'darwin-x64': 'macOS (Intel)',
-          'linux-x64': 'Linux (x64)',
-          'windows-x64': 'Windows (x64)',
-          source: 'From source',
-        },
-        platformNotes: {
-          'darwin-arm64': 'Unsigned preview binary: run xattr once to clear macOS Gatekeeper quarantine. Verify checksum with SHA256SUMS.txt.',
-          'darwin-x64': 'Unsigned preview binary: run xattr once to clear macOS Gatekeeper quarantine. Verify checksum with SHA256SUMS.txt.',
-          'linux-x64': 'Includes bundled Node.js runtime. Verify checksum with SHA256SUMS.txt.',
-          'windows-x64': 'Unsigned preview binary: if SmartScreen prompts, choose "More info → Run anyway". Verify checksum with SHA256SUMS.txt.',
-          source: 'Requires Node.js 24+, pnpm, and Go 1.27+ (or Go 1.24+ to auto-download 1.27). On Windows Git Bash, use npm install && npm run demo.',
-        },
-        downloadLabel: file => `Download ${file} `,
-        sourceLabel: 'View source on GitHub ',
-        copy: 'Copy',
-        copied: 'Copied',
-        copyManually: 'Copy manually',
+        eyebrow: '02 \u00a0 / \u00a0 Download',
+        heading: 'Get it on GitHub<span>.</span>',
+        nightlyLabel: 'Try Nightly <span>→</span>',
+        githubLabel: 'GitHub <span>→</span>',
+      },
+      nightlyWarning: {
+        badge: 'WARNING',
+        title: 'Unstable Nightly Build',
+        body: [
+          'v0.1.0 has not been released yet.',
+          'This nightly build is compiled directly from <code>main</code> without formal release testing. It may contain severe bugs, breaking changes, or risk data loss. It is currently Windows x64 portable only and is unsigned.',
+          'Back up your <code>.xation</code> directory before running.',
+        ],
+        cancel: 'Cancel',
+        confirm: 'Continue to Nightly <span>→</span>',
       },
       footer: {
         github: 'GitHub',
@@ -122,7 +101,7 @@
         eyebrow: '本地优先的 Agent Harness',
         h1: '你的 Agent<span>，</span><br>由你<em>掌控。</em>',
         subtitle: '自由切换模型、接入工具，甚至替换对话主循环。<br>一切都在同一个终端里运行。',
-        cta: '下载 v0.1.0 <span>→</span>',
+        cta: '试用 Nightly <span>→</span>',
         replay: '重播片头',
       },
       terminal: {
@@ -155,42 +134,21 @@
         ],
       },
       guide: {
-        eyebrow: '02 \u00a0 / \u00a0 下载与快速开始',
-        heading: '选择一套预设<span>。</span>',
-        lead: '下载内置 Node.js 运行时的 v0.1.0 预览整合包，或直接从源码检出运行。',
-        presetAria: '发行预设',
-        platformAria: '运行平台',
-        presets: {
-          standard: '标准版',
-          anthropic: 'Anthropic',
-          full: '全家桶',
-          echo: '离线回声',
-        },
-        presetNotes: {
-          standard: 'OpenAI 兼容模型、完整默认工具集与线性 JSONL 会话。',
-          anthropic: 'Anthropic Claude 模型、完整默认工具集与线性 JSONL 会话。',
-          full: '通过 model-router 同时启用 OpenAI、Anthropic 与回声后端，并附带树形会话和用量日历。',
-          echo: '零配置离线回声模型，无需 API Key，开箱即试玩。',
-        },
-        platforms: {
-          'darwin-arm64': 'macOS (Apple Silicon)',
-          'darwin-x64': 'macOS (Intel)',
-          'linux-x64': 'Linux (x64)',
-          'windows-x64': 'Windows (x64)',
-          source: '从源码运行',
-        },
-        platformNotes: {
-          'darwin-arm64': '预览版暂未正式签名：首次运行前执行一次 xattr 解除隔离标记，并建议用 SHA256SUMS.txt 校验哈希。',
-          'darwin-x64': '预览版暂未正式签名：首次运行前执行一次 xattr 解除隔离标记，并建议用 SHA256SUMS.txt 校验哈希。',
-          'linux-x64': '已内置 Node.js 运行时，建议用 SHA256SUMS.txt 校验哈希。',
-          'windows-x64': '预览版暂未正式签名：如 SmartScreen 提示，点击「更多信息 → 仍要运行」。建议先校验 SHA256SUMS.txt。',
-          source: '需要 Node.js 24+、pnpm 与 Go 1.27+（或 Go 1.24+ 自动下载校验 1.27）。Windows Git Bash 下请用 npm install && npm run demo。',
-        },
-        downloadLabel: file => `下载 ${file} `,
-        sourceLabel: '在 GitHub 查看源码 ',
-        copy: '复制',
-        copied: '已复制',
-        copyManually: '请手动复制',
+        eyebrow: '02 \u00a0 / \u00a0 下载',
+        heading: '前往 GitHub 下载<span>。</span>',
+        nightlyLabel: '试用 Nightly <span>→</span>',
+        githubLabel: 'GitHub <span>→</span>',
+      },
+      nightlyWarning: {
+        badge: '风险警告',
+        title: '不稳定 Nightly 构建',
+        body: [
+          'v0.1.0 正式版尚未发布。',
+          '当前 Nightly 构建直接来自 <code>main</code> 开发分支，未经正式发布测试，可能存在严重缺陷、破坏性变更或数据丢失风险；目前仅提供未签名的 Windows x64 便携包。',
+          '运行前请先备份你的 <code>.xation</code> 数据目录。',
+        ],
+        cancel: '取消',
+        confirm: '我已知晓，前往 Nightly <span>→</span>',
       },
       footer: {
         github: 'GitHub',
@@ -347,24 +305,30 @@
       if (eyebrow) eyebrow.textContent = m.guide.eyebrow
       const h2 = guide.querySelector('h2')
       if (h2) h2.innerHTML = m.guide.heading
-      const lead = guide.querySelector(':scope > p')
-      if (lead) lead.textContent = m.guide.lead
-      const presetGroup = guide.querySelector('.presets')
-      if (presetGroup) {
-        presetGroup.setAttribute('aria-label', m.guide.presetAria)
-        for (const btn of presetGroup.querySelectorAll('[data-preset]')) {
-          const key = btn.dataset.preset
-          if (Object.hasOwn(m.guide.presets, key)) btn.textContent = m.guide.presets[key]
-        }
+      const nightlyBtn = guide.querySelector('#nightly-btn')
+      if (nightlyBtn) nightlyBtn.innerHTML = m.guide.nightlyLabel
+      const githubLink = guide.querySelector('#github-link')
+      if (githubLink) githubLink.innerHTML = m.guide.githubLabel
+    }
+
+    const warning = document.querySelector('#nightly-warning')
+    if (warning) {
+      const badge = warning.querySelector('#nightly-warning-badge')
+      if (badge) badge.textContent = m.nightlyWarning.badge
+      const title = warning.querySelector('#nightly-warning-title')
+      if (title) title.textContent = m.nightlyWarning.title
+      const body = warning.querySelector('#nightly-warning-desc')
+      if (body) {
+        body.replaceChildren(...m.nightlyWarning.body.map(html => {
+          const p = document.createElement('p')
+          p.innerHTML = html
+          return p
+        }))
       }
-      const platGroup = guide.querySelector('.systems')
-      if (platGroup) {
-        platGroup.setAttribute('aria-label', m.guide.platformAria)
-        for (const btn of platGroup.querySelectorAll('[data-platform]')) {
-          const key = btn.dataset.platform
-          if (Object.hasOwn(m.guide.platforms, key)) btn.textContent = m.guide.platforms[key]
-        }
-      }
+      const cancel = warning.querySelector('#nightly-cancel')
+      if (cancel) cancel.textContent = m.nightlyWarning.cancel
+      const confirm = warning.querySelector('#nightly-confirm')
+      if (confirm) confirm.innerHTML = m.nightlyWarning.confirm
     }
 
     const footerLinks = document.querySelectorAll('footer .footer-links a')

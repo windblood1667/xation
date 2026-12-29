@@ -51,108 +51,35 @@ layers.forEach((button, index) => {
 })
 renderLayer(0)
 
-const RELEASE_VERSION = '0.1.0'
-const REPO_URL = 'https://github.com/windblood1667/xation'
-const RELEASES_URL = `${REPO_URL}/releases/latest`
+const nightlyDialog = document.querySelector('#nightly-warning')
+const nightlyCancel = document.querySelector('#nightly-cancel')
+const nightlyConfirm = document.querySelector('#nightly-confirm')
+const nightlyTriggers = document.querySelectorAll('[data-open-nightly]')
 
-const platformSpec = {
-  'darwin-arm64': {
-    ext: 'tar.gz',
-    cmd: file => `tar -xzf ${file}\nxattr -dr com.apple.quarantine ./xation\n./xation/xation`,
-  },
-  'darwin-x64': {
-    ext: 'tar.gz',
-    cmd: file => `tar -xzf ${file}\nxattr -dr com.apple.quarantine ./xation\n./xation/xation`,
-  },
-  'linux-x64': {
-    ext: 'tar.gz',
-    cmd: file => `tar -xzf ${file}\n./xation/xation`,
-  },
-  'windows-x64': {
-    ext: 'zip',
-    cmd: file => `Expand-Archive ${file} -DestinationPath .\n.\\xation\\xation.exe`,
-  },
-  source: {
-    ext: null,
-    cmd: () => `git clone ${REPO_URL}.git\ncd xation && pnpm install\npnpm demo`,
-  },
-}
-
-let activePreset = 'standard'
-let activePlatform = 'darwin-arm64'
-
-const presetButtons = document.querySelectorAll('.presets button')
-const platformButtons = document.querySelectorAll('.systems button')
-const presetNote = document.querySelector('#preset-note')
-const downloadLink = document.querySelector('#download')
-const snippet = document.querySelector('.snippet code')
-const requirement = document.querySelector('#requirement')
-const copy = document.querySelector('#copy')
-
-function archiveName(preset, platform) {
-  const spec = platformSpec[platform]
-  if (!spec.ext) return null
-  return preset === 'standard'
-    ? `xation-v${RELEASE_VERSION}-${platform}.${spec.ext}`
-    : `xation-${preset}-v${RELEASE_VERSION}-${platform}.${spec.ext}`
-}
-
-function renderDownload() {
-  const guide = i18n.t().guide
-  for (const button of presetButtons) {
-    button.setAttribute('aria-pressed', String(button.dataset.preset === activePreset))
-  }
-  for (const button of platformButtons) {
-    button.setAttribute('aria-pressed', String(button.dataset.platform === activePlatform))
-  }
-  presetNote.textContent = guide.presetNotes[activePreset]
-  const spec = platformSpec[activePlatform]
-  const file = archiveName(activePreset, activePlatform)
-  if (file) {
-    downloadLink.href = RELEASES_URL
-    downloadLink.replaceChildren(guide.downloadLabel(file), Object.assign(document.createElement('span'), { textContent: '→' }))
-    snippet.textContent = spec.cmd(file)
-  } else {
-    downloadLink.href = REPO_URL
-    downloadLink.replaceChildren(guide.sourceLabel, Object.assign(document.createElement('span'), { textContent: '→' }))
-    snippet.textContent = spec.cmd()
-  }
-  requirement.textContent = guide.platformNotes[activePlatform]
-  copy.textContent = guide.copy
-}
-
-for (const button of presetButtons) {
-  button.onclick = () => {
-    activePreset = button.dataset.preset
-    renderDownload()
+for (const trigger of nightlyTriggers) {
+  trigger.onclick = () => {
+    if (nightlyDialog && typeof nightlyDialog.showModal === 'function') {
+      nightlyDialog.showModal()
+      nightlyCancel?.focus()
+    }
   }
 }
-for (const button of platformButtons) {
-  button.onclick = () => {
-    activePlatform = button.dataset.platform
-    renderDownload()
-  }
-}
-renderDownload()
 
-copy.onclick = async () => {
-  const guide = i18n.t().guide
-  try {
-    await navigator.clipboard.writeText(snippet.textContent)
-    copy.textContent = guide.copied
-  } catch {
-    const range = document.createRange()
-    range.selectNodeContents(snippet)
-    const selection = window.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
-    copy.textContent = guide.copyManually
-  }
-  setTimeout(() => { copy.textContent = i18n.t().guide.copy }, 2500)
+if (nightlyCancel && nightlyDialog) {
+  nightlyCancel.onclick = () => nightlyDialog.close()
+}
+
+if (nightlyConfirm && nightlyDialog) {
+  nightlyConfirm.onclick = () => nightlyDialog.close()
+}
+
+if (nightlyDialog) {
+  nightlyDialog.addEventListener('click', event => {
+    if (event.target === nightlyDialog) nightlyDialog.close()
+  })
 }
 
 i18n.onChange(() => {
   runDemo(activeCommand)
   renderLayer(activeLayer)
-  renderDownload()
 })
