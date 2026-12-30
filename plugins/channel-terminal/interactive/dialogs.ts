@@ -327,7 +327,7 @@ export function createDialogs(ctx: InteractiveContext) {
 
   function dangerModal(): void {
     if (ctx.dangerApproval === null) return
-    const index = ctx.dangerApproval.lines.length - 1
+    const index = ctx.dangerApproval.lines.length
     const remaining = Math.max(0, 3 - ctx.dangerApproval.presses)
     const lines = [
       ...ctx.dangerApproval.lines,
@@ -352,6 +352,13 @@ export function createDialogs(ctx: InteractiveContext) {
     ctx.dangerApproval = null
     ctx.set({ type: 'modal', modal: null })
     pending?.resolve(approved)
+  }
+
+  function confirmDangerStep(): void {
+    if (ctx.dangerApproval === null) return
+    ctx.dangerApproval.presses += 1
+    if (ctx.dangerApproval.presses >= 3) finishDanger(true)
+    else dangerModal()
   }
 
   function confirmDanger(
@@ -850,6 +857,7 @@ export function createDialogs(ctx: InteractiveContext) {
     handleAskKey,
     dangerModal,
     finishDanger,
+    confirmDangerStep,
     confirmDanger,
     showLanguage,
     confirmLanguage,

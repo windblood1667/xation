@@ -675,6 +675,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     providerIndex: 0,
     choosingModel: false,
     modelFilter: '',
+    modelPickerTab: 0,
     modelChoices: [],
     modelScope: null,
     providerChoices: [],

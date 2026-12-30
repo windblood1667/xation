@@ -755,7 +755,6 @@ export function runInteractive(shared: SharedState): void {
   }
 
   function inputFocused(): boolean {
-    if (ctx.dangerApproval !== null) return true
     if (ctx.settingsEdit !== null) return true
     if (ctx.state.setup !== null && ctx.state.setup.phase === 'credentials') return true
     if (ctx.askData !== null && ctx.askData.allowInput && ctx.askIndex === ctx.askData.options.length) {
@@ -863,6 +862,7 @@ export function runInteractive(shared: SharedState): void {
       return phase === 'language' || phase === 'preferences' || phase === 'trust' || phase === 'provider' || phase === 'failed'
     }
     if (hit.area !== 'modal') return false
+    if (ctx.dangerApproval !== null) return hit.index === ctx.dangerApproval.lines.length
     if (ctx.storageOpen || ctx.rewindOpen || ctx.rewindActionOpen || ctx.providerOpen) return true
     if (ctx.sessionsOpen) return hit.index < ctx.sessionVisible.length
     if (ctx.statusOpen) return hit.index < 3
@@ -871,13 +871,28 @@ export function runInteractive(shared: SharedState): void {
   }
 
   function panelTabsActionable(): boolean {
-    return ctx.statusOpen || ctx.pluginsOpen || ctx.mcpOpen || ctx.contextOpen || ctx.settingsOpen
+    return (
+      ctx.statusOpen ||
+      ctx.pluginsOpen ||
+      ctx.mcpOpen ||
+      ctx.contextOpen ||
+      ctx.settingsOpen ||
+      (ctx.providerOpen && ctx.choosingModel && ctx.tuiConfig.hiddenModels === 'tabs')
+    )
   }
 
   function hoverPointer(x: number, y: number): void {
     if (ctx.dangerApproval !== null) {
-      if (ctx.renderer.hitAction(x, y)) ctx.renderer.hover(x, y)
-      else ctx.renderer.clearHover()
+      if (ctx.renderer.hitAction(x, y)) {
+        ctx.renderer.hover(x, y)
+        return
+      }
+      const hit = ctx.renderer.hitList(x, y)
+      if (hit !== null && listHitActionable(hit)) {
+        ctx.renderer.hover(x, y)
+        return
+      }
+      ctx.renderer.clearHover()
       return
     }
     if (ctx.askData !== null) {
@@ -886,7 +901,8 @@ export function runInteractive(shared: SharedState): void {
         return
       }
       if (inputFocused()) {
-        ctx.renderer.clearHover()
+        if (ctx.renderer.hitScrollbar(x, y) !== null) ctx.renderer.hover(x, y)
+        else ctx.renderer.clearHover()
         return
       }
       const hit = ctx.renderer.hitList(x, y)
@@ -899,8 +915,11 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (inputFocused()) {
-      if (ctx.renderer.hitAction(x, y)) ctx.renderer.hover(x, y)
-      else ctx.renderer.clearHover()
+      if (ctx.renderer.hitAction(x, y) || ctx.renderer.hitScrollbar(x, y) !== null) {
+        ctx.renderer.hover(x, y)
+      } else {
+        ctx.renderer.clearHover()
+      }
       return
     }
     if (ctx.usage.active) {
@@ -1036,18 +1055,21 @@ export function runInteractive(shared: SharedState): void {
     }
     if (ctx.dangerApproval !== null) {
       if (key.type === 'mouse') {
-        if (ctx.renderer.hitAction(key.x, key.y)) dialogs.finishDanger(false)
+        if (ctx.renderer.hitAction(key.x, key.y)) {
+          dialogs.finishDanger(false)
+          return
+        }
+        const hit = ctx.renderer.hitList(key.x, key.y)
+        if (hit !== null && listHitActionable(hit)) {
+          dialogs.confirmDangerStep()
+        }
         return
       }
       if (cancel) {
         dialogs.finishDanger(false)
         return
       }
-      if (key.type === 'enter') {
-        ctx.dangerApproval.presses += 1
-        if (ctx.dangerApproval.presses >= 3) dialogs.finishDanger(true)
-        else dialogs.dangerModal()
-      }
+      if (key.type === 'enter') dialogs.confirmDangerStep()
       return
     }
     if (ctx.askData !== null) {
@@ -1064,7 +1086,7 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (key.type === 'mouse') {
-      const scrollbar = inputFocused() ? null : ctx.renderer.hitScrollbar(key.x, key.y)
+      const scrollbar = ctx.renderer.hitScrollbar(key.x, key.y)
       if (scrollbar !== null) {
         ctx.renderer.hover(key.x, key.y)
         if (scrollbar.kind === 'thumb') {

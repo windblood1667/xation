@@ -11,6 +11,7 @@ export interface ModelProfile {
   readonly protocol: ModelProtocol
   readonly verified: boolean
   readonly contextWindow?: number
+  readonly hidden?: boolean
 }
 
 export interface ModelProfileInput {
@@ -21,6 +22,7 @@ export interface ModelProfileInput {
   readonly protocol?: string
   readonly verified?: boolean
   readonly contextWindow?: number
+  readonly hidden?: boolean
 }
 
 export interface ProviderGroup {
@@ -120,6 +122,7 @@ export function createModelProfile(input: ModelProfileInput): ModelProfile | nul
     protocol,
     verified: input.verified === true,
     ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(input.hidden === true ? { hidden: true } : {}),
   }
 }
 
@@ -141,6 +144,7 @@ export function parseModelProfiles(raw: string | null | undefined): ModelProfile
         ...(typeof record['protocol'] === 'string' ? { protocol: record['protocol'] } : {}),
         verified: record['verified'] === true,
         ...(contextWindow === undefined ? {} : { contextWindow }),
+        ...(record['hidden'] === true ? { hidden: true } : {}),
       })
       if (profile !== null) profiles.push(profile)
     }
@@ -164,6 +168,7 @@ export function serializeModelProfiles(profiles: readonly ModelProfile[]): strin
         ...(profile.contextWindow === undefined
           ? {}
           : { contextWindow: profile.contextWindow }),
+        ...(profile.hidden === true ? { hidden: true } : {}),
       }),
     )
     .filter((profile): profile is ModelProfile => profile !== null)

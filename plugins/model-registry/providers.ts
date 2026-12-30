@@ -11,6 +11,7 @@ export type Provider = {
   readonly apiKey: string
   readonly protocol?: ModelProtocol
   readonly models: readonly string[]
+  readonly hidden?: boolean
 }
 
 export function catalogIds(value: unknown): string[] {
@@ -70,7 +71,8 @@ export function readProviders(raw: string | undefined): Provider[] {
       typeof entry.baseUrl !== 'string' || !validEndpoint(entry.baseUrl) || typeof entry.apiKey !== 'string') continue
     const protocol = normalizeModelProtocol(entry.protocol)
     result.push({ name: entry.name, baseUrl: entry.baseUrl, apiKey: entry.apiKey,
-      models: catalogIds(entry.models), ...(protocol ? { protocol } : {}) })
+      models: catalogIds(entry.models), ...(protocol ? { protocol } : {}),
+      ...(entry.hidden === true ? { hidden: true } : {}) })
   }
   return result
 }

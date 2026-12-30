@@ -23,6 +23,7 @@ export type TuiSpacing = 'compact' | 'comfortable'
 export type TuiBanner = 'on' | 'off'
 export type TuiNotify = 'on' | 'off'
 export type TuiScrollbar = 'always' | 'hidden' | 'overflow' | 'scrolling'
+export type TuiHiddenModels = 'strict' | 'tabs'
 
 export interface TuiConfig {
   readonly language: TuiLanguage
@@ -36,6 +37,7 @@ export interface TuiConfig {
   readonly suggestionLimit: number
   readonly panelHeight: number
   readonly scrollbar: TuiScrollbar
+  readonly hiddenModels: TuiHiddenModels
   readonly notify: TuiNotify
   readonly copyOnSelect: TuiNotify
   readonly scrollOnSend: TuiNotify
@@ -74,6 +76,7 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   suggestionLimit: 8,
   panelHeight: 8,
   scrollbar: 'overflow',
+  hiddenModels: 'strict',
   notify: 'off',
   copyOnSelect: 'off',
   scrollOnSend: 'on',
@@ -87,6 +90,7 @@ const SPACINGS: readonly TuiSpacing[] = ['compact', 'comfortable']
 const BANNERS: readonly TuiBanner[] = ['on', 'off']
 const NOTIFY: readonly TuiNotify[] = ['on', 'off']
 const SCROLLBARS: readonly TuiScrollbar[] = ['always', 'hidden', 'overflow', 'scrolling']
+const HIDDEN_MODELS: readonly TuiHiddenModels[] = ['strict', 'tabs']
 
 export function tuiConfigPath(): string {
   return path.join(xationHome(), 'tui.json')
@@ -268,6 +272,14 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       'scrollbar',
       SCROLLBARS,
       DEFAULT_TUI_CONFIG.scrollbar,
+      warnings,
+      copy,
+    ),
+    hiddenModels: pickEnum(
+      source,
+      'hiddenModels',
+      HIDDEN_MODELS,
+      DEFAULT_TUI_CONFIG.hiddenModels,
       warnings,
       copy,
     ),

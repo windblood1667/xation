@@ -55,6 +55,11 @@
       "enum": ["always", "overflow", "scrolling", "hidden"],
       "description": "滚动条显示策略：always 永久、auto 内容超出、scrolling 滚动中及后 5 秒、hidden 隐藏"
     },
+    "hiddenModels": {
+      "enum": ["strict", "tabs"],
+      "default": "strict",
+      "description": "隐藏提供商/模型的展示策略：strict 严格隐藏（默认，仅 JSON 与助手可见），tabs 在选择器里显示切换标签"
+    },
     "notify": {
       "enum": ["on", "off"],
       "description": "一轮结束后是否响铃提醒"

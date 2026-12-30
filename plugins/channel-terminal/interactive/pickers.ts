@@ -10,7 +10,9 @@ import { messageOf } from '../message.ts'
 import {
   DEFAULT_MODEL_PROTOCOL,
   filterModelProfiles,
+  filterVisibleModelProfiles,
   findProviderGroup,
+  isProfileHidden,
   profileLabel,
   protocolBadge,
   sameModelProfile,
@@ -52,8 +54,22 @@ export function createPickers(
     return profile.baseUrl === active.baseUrl && profile.model === active.model
   }
 
+  function hasHiddenModels(): boolean {
+    return ctx.modelChoices.some((profile) => isProfileHidden(profile, shared.modelState.providers))
+  }
+
+  function modelTabsVisible(): boolean {
+    return ctx.tuiConfig.hiddenModels === 'tabs' && hasHiddenModels()
+  }
+
   function visibleModels(): ModelProfile[] {
-    return filterModelProfiles(ctx.modelChoices, ctx.modelFilter)
+    const allowed = filterVisibleModelProfiles(
+      ctx.modelChoices,
+      shared.modelState.providers,
+      ctx.tuiConfig.hiddenModels,
+      ctx.modelPickerTab === 1,
+    )
+    return filterModelProfiles(allowed, ctx.modelFilter)
   }
 
   function modelPickerOptions(): ModelPickerChoice[] {
@@ -216,6 +232,7 @@ export function createPickers(
     ctx.confirmingModelDelete = null
     ctx.modelScope = scope
     ctx.modelFilter = initialFilter
+    ctx.modelPickerTab = 0
     ctx.modelChoices =
       scope === null
         ? shared.modelState.groups.flatMap((group) => group.profiles)
@@ -825,6 +842,12 @@ export function createPickers(
       return
     }
     if (ctx.discovery) return
+    if (ctx.choosingModel && key.type === 'tab' && modelTabsVisible()) {
+      ctx.modelPickerTab = ctx.modelPickerTab === 0 ? 1 : 0
+      ctx.providerIndex = 0
+      modelModal()
+      return
+    }
     if (ctx.choosingModel && (key.type === 'text' || key.type === 'backspace')) {
       ctx.catalogMessage = ''
       ctx.modelFilter =

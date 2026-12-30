@@ -12,6 +12,7 @@ export interface ModelProfile {
   readonly protocol: ModelProtocol
   readonly verified: boolean
   readonly contextWindow?: number
+  readonly hidden?: boolean
 }
 
 export interface Provider {
@@ -20,6 +21,7 @@ export interface Provider {
   readonly apiKey: string
   readonly protocol: ModelProtocol
   readonly models: readonly string[]
+  readonly hidden?: boolean
 }
 
 export interface ProviderGroup {
@@ -92,6 +94,29 @@ export function filterModelProfiles(
       profile.baseUrl.toLowerCase().includes(normalized)
     )
   })
+}
+
+export function isProfileHidden(
+  profile: ModelProfile,
+  providers: readonly Provider[],
+): boolean {
+  if (profile.hidden === true) return true
+  return providers.some(
+    (provider) =>
+      provider.hidden === true &&
+      provider.baseUrl === profile.baseUrl &&
+      provider.name.toLowerCase() === profile.provider.toLowerCase(),
+  )
+}
+
+export function filterVisibleModelProfiles(
+  profiles: readonly ModelProfile[],
+  providers: readonly Provider[],
+  mode: 'strict' | 'tabs',
+  showHidden: boolean,
+): ModelProfile[] {
+  if (mode === 'tabs' && showHidden) return [...profiles]
+  return profiles.filter((profile) => !isProfileHidden(profile, providers))
 }
 
 export function findProviderGroup(

@@ -46,6 +46,12 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         values: ['always', 'overflow', 'scrolling', 'hidden'],
       },
       {
+        key: 'hiddenModels',
+        label: c.hiddenModels,
+        kind: 'choice',
+        values: ['strict', 'tabs'],
+      },
+      {
         key: 'suggestionLimit',
         label: c.suggestionLimit,
         kind: 'choice',
@@ -97,15 +103,14 @@ export function createSettingsPanel(ctx: InteractiveContext) {
       'suggestionLimit',
       'panelHeight',
       'scrollbar',
+      'hiddenModels',
     ]
-    if (ctx.settingsTab === 0) return all.filter((item) => display.includes(item.key))
     if (ctx.settingsTab === 1) return all.filter((item) => item.key.startsWith('recap.'))
     if (ctx.settingsTab === 2) return all.filter((item) => item.key.startsWith('approver.'))
     return all.filter(
       (item) =>
-        !display.includes(item.key) &&
-        !item.key.startsWith('recap.') &&
-        !item.key.startsWith('approver.'),
+        display.includes(item.key) ||
+        (!item.key.startsWith('recap.') && !item.key.startsWith('approver.')),
     )
   }
 
@@ -126,6 +131,7 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     if (item.key === 'scrollOnSend') return ctx.tuiConfig.scrollOnSend
     if (item.key === 'panelHeight') return String(ctx.tuiConfig.panelHeight)
     if (item.key === 'scrollbar') return ctx.tuiConfig.scrollbar
+    if (item.key === 'hiddenModels') return ctx.tuiConfig.hiddenModels
     if (item.key === 'suggestionLimit') return String(ctx.tuiConfig.suggestionLimit)
     if (item.key === 'recap.enabled') return ctx.settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return ctx.settingsValues['recap.provider'] ?? 'current'
@@ -352,6 +358,11 @@ export function createSettingsPanel(ctx: InteractiveContext) {
       }
       if (item.key === 'scrollbar') {
         saveSetting({ scrollbar: next as TuiConfig['scrollbar'] })
+        settingsModal()
+        return
+      }
+      if (item.key === 'hiddenModels') {
+        saveSetting({ hiddenModels: next as TuiConfig['hiddenModels'] })
         settingsModal()
         return
       }

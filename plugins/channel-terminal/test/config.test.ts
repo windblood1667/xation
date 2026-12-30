@@ -98,6 +98,18 @@ test('config.scrollbar.hidden: 始终隐藏', () => {
   assert.equal(config.scrollbar, 'hidden')
 })
 
+test('config.hiddenModels.strict: 默认严格隐藏', () => {
+  assert.equal(parseTuiConfig({}).config.hiddenModels, 'strict')
+  assert.equal(parseTuiConfig({ hiddenModels: 'strict' }).config.hiddenModels, 'strict')
+  assert.ok(parseTuiConfig({ hiddenModels: 'invalid' }).warning)
+})
+
+test('config.hiddenModels.tabs: 允许选择器显示切换标签', () => {
+  const { config, warning } = parseTuiConfig({ hiddenModels: 'tabs' })
+  assert.equal(config.hiddenModels, 'tabs')
+  assert.equal(warning, null)
+})
+
 test('config.prompt.custom: accepts a custom prompt', () => {
   const { config } = parseTuiConfig({ prompt: 'λ ' })
   assert.equal(config.prompt, 'λ ')
