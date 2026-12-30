@@ -85,7 +85,9 @@ test('用量面板：缺失、畸形和超时均有提示，不占用输入', as
     await opening
     assert.equal(panel.active, false)
   }
-  const messages = events.flatMap((event) => event.type === 'system' ? [event.text] : [])
+  const messages = events.flatMap((event) =>
+    event.type === 'block.append' && event.kind === 'system' ? [event.text] : [],
+  )
   assert.match(messages[0] ?? '', /没有安装/)
   assert.match(messages[1] ?? '', /形状不对/)
   assert.match(messages[2] ?? '', /超时/)
@@ -112,9 +114,9 @@ test('用量面板：英文模式传英文语言并输出英文提示', async ()
   panel.key({ type: 'escape' })
 
   await createUsagePanel(null, (event) => events.push(event), colors, () => 8, () => 'en').open(0)
-  const message = events.find((event) => event.type === 'system')
-  assert.equal(message?.type, 'system')
-  if (message?.type === 'system') {
+  const message = events.find((event) => event.type === 'block.append' && event.kind === 'system')
+  assert.equal(message?.type, 'block.append')
+  if (message?.type === 'block.append' && message.kind === 'system') {
     assert.match(message.text, /Usage calendar plugin is not installed/)
     assert.doesNotMatch(message.text, /\p{Script=Han}/u)
   }

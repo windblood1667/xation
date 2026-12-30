@@ -1,10 +1,11 @@
 export type {
   ViewAsk,
+  ViewBlockBehavior,
+  ViewBlockRole,
   ViewCompaction,
   ViewEvent,
   ViewMessage,
   ViewMode,
-  ViewRole,
   ViewSetup,
   ViewSetupField,
   ViewSetupPhase,
@@ -15,7 +16,7 @@ export type {
   ViewTaskStatus,
   ViewModal,
 } from './store.ts'
-export { applyEvent, initialState } from './store.ts'
+export { applyEvent, blockBehaviorOf, defaultBlockBehavior, initialState } from './store.ts'
 export { animateScan } from './animation.ts'
 export type { ScanAnimation } from './animation.ts'
 export type {
@@ -53,7 +54,7 @@ export { applyKey, createEditor } from './editor.ts'
 export type { InlineInput, InlineResult } from './inline.ts'
 export { createInlineInput, inlineInputKey, renderInlineInput } from './inline.ts'
 export { configPath, readMode, writeMode } from './config.ts'
-export type { KvAlign, LayoutCondition, LayoutContainer, LayoutDirection, LayoutLine, LayoutNode, LayoutSize, LayoutSlot, LayoutSplit, LayoutStyle, LayoutTheme, TextRole } from './layout.ts'
+export type { BlockStyle, KvAlign, LayoutCondition, LayoutContainer, LayoutDirection, LayoutLine, LayoutNode, LayoutSize, LayoutSlot, LayoutSplit, LayoutStyle, LayoutTheme, TextRole } from './layout.ts'
 export { parseLayoutTheme } from './layout.ts'
 export { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 export type { KvItem, KvRow, ResolvedKvStyle } from './kv.ts'

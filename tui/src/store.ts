@@ -1,26 +1,27 @@
 import { CONTEXT_LIMIT_PERCENT, contextDangerThreshold } from './format.ts'
 
 export type ViewMode = 'inline' | 'fullscreen'
-export type ViewRole =
-  | 'user'
-  | 'assistant'
-  | 'thinking'
-  | 'tool'
-  | 'agent'
-  | 'worked'
-  | 'interrupted'
-  | 'system'
+export type ViewBlockRole = 'user' | 'node' | 'footer' | 'notice'
+
+export interface ViewBlockBehavior {
+  readonly role?: ViewBlockRole
+  readonly collapsible?: boolean
+  readonly markdown?: boolean
+  readonly emptyIgnore?: boolean
+  readonly closeOnBusyEnd?: boolean
+}
 
 export type ViewTone = 'info' | 'error' | 'success'
 
 export interface ViewMessage {
   readonly id: string
-  readonly role: ViewRole
+  readonly kind: string
   readonly text: string
   readonly title?: string
   readonly done: boolean
   readonly tone?: ViewTone
   readonly agentStatus?: 'running' | 'done' | 'cancelled' | 'failed'
+  readonly behavior?: ViewBlockBehavior
 }
 
 export interface ViewStatus {
@@ -137,34 +138,33 @@ export interface ViewCompaction {
 }
 
 export type ViewEvent =
-  | { readonly type: 'user'; readonly text: string }
-  | { readonly type: 'assistant.delta'; readonly id: string; readonly text: string }
-  | { readonly type: 'assistant.end'; readonly id: string }
-  | { readonly type: 'thinking.delta'; readonly id: string; readonly text: string }
-  | { readonly type: 'thinking.end'; readonly id: string }
-  | { readonly type: 'tool'; readonly id?: string; readonly text: string; readonly title?: string }
-  | { readonly type: 'tool.delta'; readonly id: string; readonly title: string; readonly text: string }
   | {
-      readonly type: 'agent.start'
-      readonly id: string
-      readonly title: string
+      readonly type: 'block.append'
+      readonly id?: string
+      readonly kind: string
       readonly text: string
+      readonly title?: string
+      readonly tone?: ViewTone
+      readonly done?: boolean
+      readonly agentStatus?: 'running' | 'done' | 'cancelled' | 'failed'
+      readonly behavior?: ViewBlockBehavior
+      readonly sealLive?: boolean
     }
-  | { readonly type: 'agent.delta'; readonly id: string; readonly text: string }
   | {
-      readonly type: 'agent.tool'
+      readonly type: 'block.delta'
       readonly id: string
-      readonly tool: string
+      readonly kind: string
       readonly text: string
+      readonly title?: string
+      readonly maxLength?: number
+      readonly skipEmptyStart?: boolean
+      readonly behavior?: ViewBlockBehavior
     }
   | {
-      readonly type: 'agent.end'
+      readonly type: 'block.end'
       readonly id: string
-      readonly status: 'done' | 'cancelled' | 'failed'
+      readonly agentStatus?: 'running' | 'done' | 'cancelled' | 'failed'
     }
-  | { readonly type: 'worked'; readonly text: string }
-  | { readonly type: 'interrupted'; readonly text: string }
-  | { readonly type: 'system'; readonly text: string; readonly tone?: ViewTone }
   | { readonly type: 'mode'; readonly mode: ViewMode }
   | { readonly type: 'status'; readonly status: Partial<ViewStatus> }
   | { readonly type: 'input'; readonly text: string }
@@ -233,219 +233,147 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
   }
 }
 
-function upsert(
-  state: ViewState,
-  id: string,
-  text: string,
-  done: boolean,
-  role: 'assistant' | 'thinking' | 'agent' = 'assistant',
-): ViewState {
-  const index = state.messages.findIndex((message) => message.id === id)
-  if (
-    (role === 'assistant' || role === 'thinking') &&
-    index === -1 &&
-    text.trim().length === 0
-  ) {
-    return state
+export function defaultBlockBehavior(kind: string): Required<ViewBlockBehavior> {
+  switch (kind) {
+    case 'user':
+      return { role: 'user', collapsible: false, markdown: false, emptyIgnore: false, closeOnBusyEnd: false }
+    case 'assistant':
+      return { role: 'node', collapsible: false, markdown: true, emptyIgnore: false, closeOnBusyEnd: false }
+    case 'thinking':
+      return { role: 'node', collapsible: true, markdown: false, emptyIgnore: false, closeOnBusyEnd: false }
+    case 'tool':
+      return { role: 'node', collapsible: true, markdown: false, emptyIgnore: false, closeOnBusyEnd: true }
+    case 'agent':
+      return { role: 'node', collapsible: false, markdown: false, emptyIgnore: false, closeOnBusyEnd: false }
+    case 'worked':
+    case 'interrupted':
+      return { role: 'footer', collapsible: false, markdown: false, emptyIgnore: false, closeOnBusyEnd: false }
+    case 'system':
+      return { role: 'notice', collapsible: false, markdown: false, emptyIgnore: true, closeOnBusyEnd: false }
+    default:
+      return { role: 'node', collapsible: false, markdown: false, emptyIgnore: false, closeOnBusyEnd: false }
   }
-
-  if (index === -1) {
-    return {
-      ...state,
-      messages: [...state.messages, { id, role, text, done }],
-    }
-  }
-
-  const existing = state.messages[index]
-  if (existing === undefined) return state
-
-  const updated = { ...existing, text: existing.text + text, done }
-  const messages = [...state.messages]
-  messages[index] = updated
-  return { ...state, messages }
 }
 
-function markDone(state: ViewState, id: string): ViewState {
-  const index = state.messages.findIndex((message) => message.id === id)
-  if (index === -1) return state
-  const existing = state.messages[index]
-  if (existing === undefined || existing.done) return state
-
-  const messages = [...state.messages]
-  messages[index] = { ...existing, done: true }
-  return { ...state, messages }
+export function blockBehaviorOf(message: ViewMessage): Required<ViewBlockBehavior> {
+  const base = defaultBlockBehavior(message.kind)
+  if (message.behavior === undefined) return base
+  return {
+    role: message.behavior.role ?? base.role,
+    collapsible: message.behavior.collapsible ?? base.collapsible,
+    markdown: message.behavior.markdown ?? base.markdown,
+    emptyIgnore: message.behavior.emptyIgnore ?? base.emptyIgnore,
+    closeOnBusyEnd: message.behavior.closeOnBusyEnd ?? base.closeOnBusyEnd,
+  }
 }
 
-function sealLiveTools(messages: readonly ViewMessage[]): readonly ViewMessage[] {
-  if (!messages.some((message) => message.role === 'tool' && !message.done)) {
+function clipLiveText(text: string, maxLength?: number): string {
+  if (maxLength === undefined || text.length <= maxLength) return text
+  return text.slice(-maxLength)
+}
+
+function sealLiveBlocks(messages: readonly ViewMessage[]): readonly ViewMessage[] {
+  if (!messages.some((message) => !message.done && blockBehaviorOf(message).closeOnBusyEnd)) {
     return messages
   }
   return messages.map((message) =>
-    message.role === 'tool' && !message.done ? { ...message, done: true } : message,
+    !message.done && blockBehaviorOf(message).closeOnBusyEnd
+      ? { ...message, done: true }
+      : message,
   )
 }
 
 export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
   switch (event.type) {
-    case 'user':
+    case 'block.append': {
+      const done = event.done ?? true
+      const baseMessages = event.sealLive ? sealLiveBlocks(state.messages) : state.messages
+      const resetFocus =
+        (event.behavior?.role ?? defaultBlockBehavior(event.kind).role) === 'user'
+      if (event.id !== undefined) {
+        const index = baseMessages.findIndex((message) => message.id === event.id)
+        const existing = index >= 0 ? baseMessages[index] : undefined
+        if (existing !== undefined) {
+          const messages = [...baseMessages]
+          messages[index] = {
+            ...existing,
+            text: event.text,
+            done,
+            ...(event.title === undefined ? {} : { title: event.title }),
+            ...(event.tone === undefined ? {} : { tone: event.tone }),
+            ...(event.agentStatus === undefined ? {} : { agentStatus: event.agentStatus }),
+            ...(event.behavior === undefined ? {} : { behavior: event.behavior }),
+          }
+          return {
+            ...state,
+            ...(resetFocus ? { focusCard: -1 } : {}),
+            messages,
+          }
+        }
+      }
+      const next: ViewMessage = {
+        id: event.id ?? `${event.kind}-${baseMessages.length}`,
+        kind: event.kind,
+        text: event.text,
+        done,
+        ...(event.title === undefined ? {} : { title: event.title }),
+        ...(event.tone === undefined ? {} : { tone: event.tone }),
+        ...(event.agentStatus === undefined ? {} : { agentStatus: event.agentStatus }),
+        ...(event.behavior === undefined ? {} : { behavior: event.behavior }),
+      }
       return {
         ...state,
-        focusCard: -1,
-        messages: [
-          ...state.messages,
-          { id: `user-${state.messages.length}`, role: 'user', text: event.text, done: true },
-        ],
+        ...(resetFocus ? { focusCard: -1 } : {}),
+        messages: [...baseMessages, next],
       }
-    case 'assistant.delta':
-      return upsert(state, event.id, event.text, false)
-    case 'assistant.end':
-      return markDone(state, event.id)
-    case 'thinking.delta':
-      return upsert(state, event.id, event.text, false, 'thinking')
-    case 'thinking.end':
-      return markDone(state, event.id)
-    case 'tool.delta': {
-      const MAX_LIVE = 40_000
+    }
+    case 'block.delta': {
       const index = state.messages.findIndex((message) => message.id === event.id)
+      if (index === -1 && event.skipEmptyStart && event.text.trim().length === 0) {
+        return state
+      }
       if (index === -1) {
-        const clipped = event.text.length > MAX_LIVE ? event.text.slice(-MAX_LIVE) : event.text
+        const created: ViewMessage = {
+          id: event.id,
+          kind: event.kind,
+          text: clipLiveText(event.text, event.maxLength),
+          done: false,
+          ...(event.title === undefined ? {} : { title: event.title }),
+          ...(event.behavior === undefined ? {} : { behavior: event.behavior }),
+        }
         return {
           ...state,
-          messages: [
-            ...state.messages,
-            {
-              id: event.id,
-              role: 'tool',
-              title: event.title,
-              text: clipped,
-              done: false,
-            },
-          ],
+          messages: [...state.messages, created],
         }
       }
       const existing = state.messages[index]
       if (existing === undefined) return state
-      const combined = existing.text + event.text
-      const clipped = combined.length > MAX_LIVE ? combined.slice(-MAX_LIVE) : combined
       const messages = [...state.messages]
       messages[index] = {
         ...existing,
-        title: event.title,
-        text: clipped,
+        text: clipLiveText(existing.text + event.text, event.maxLength),
         done: false,
+        ...(event.title === undefined ? {} : { title: event.title }),
+        ...(event.behavior === undefined ? {} : { behavior: event.behavior }),
       }
       return { ...state, messages }
     }
-    case 'tool': {
-      if (event.id !== undefined) {
-        const index = state.messages.findIndex((message) => message.id === event.id)
-        const existing = index >= 0 ? state.messages[index] : undefined
-        if (existing !== undefined) {
-          const messages = [...state.messages]
-          messages[index] = {
-            ...existing,
-            text: event.text,
-            ...(event.title === undefined ? {} : { title: event.title }),
-            done: true,
-          }
-          return { ...state, messages }
-        }
-      }
-      return {
-        ...state,
-        messages: [
-          ...state.messages,
-          {
-            id: event.id ?? `tool-${state.messages.length}`,
-            role: 'tool',
-            text: event.text,
-            ...(event.title === undefined ? {} : { title: event.title }),
-            done: true,
-          },
-        ],
-      }
-    }
-    case 'agent.start':
-      return {
-        ...state,
-        messages: [
-          ...state.messages,
-          {
-            id: event.id,
-            role: 'agent',
-            title: event.title,
-            text: event.text,
-            done: false,
-            agentStatus: 'running',
-          },
-        ],
-      }
-    case 'agent.delta':
-      return upsert(state, event.id, event.text, false, 'agent')
-    case 'agent.tool': {
+    case 'block.end': {
       const index = state.messages.findIndex((message) => message.id === event.id)
-      const existing = index >= 0 ? state.messages[index] : undefined
+      if (index === -1) return state
+      const existing = state.messages[index]
       if (existing === undefined) return state
-      const messages = [...state.messages]
-      messages[index] = {
-        ...existing,
-        text: `${existing.text}\n\n▸ ${event.tool}\n${event.text}`,
-        done: false,
+      if (existing.done && (event.agentStatus === undefined || existing.agentStatus === event.agentStatus)) {
+        return state
       }
-      return { ...state, messages }
-    }
-    case 'agent.end': {
-      const index = state.messages.findIndex((message) => message.id === event.id)
-      const existing = index >= 0 ? state.messages[index] : undefined
-      if (existing === undefined) return state
       const messages = [...state.messages]
       messages[index] = {
         ...existing,
         done: true,
-        agentStatus: event.status,
+        ...(event.agentStatus === undefined ? {} : { agentStatus: event.agentStatus }),
       }
       return { ...state, messages }
     }
-    case 'worked':
-      return {
-        ...state,
-        messages: [
-          ...state.messages,
-          {
-            id: `worked-${state.messages.length}`,
-            role: 'worked',
-            text: event.text,
-            done: true,
-          },
-        ],
-      }
-    case 'interrupted':
-      return {
-        ...state,
-        messages: [
-          ...sealLiveTools(state.messages),
-          {
-            id: `interrupted-${state.messages.length}`,
-            role: 'interrupted',
-            text: event.text,
-            done: true,
-          },
-        ],
-      }
-    case 'system':
-      return {
-        ...state,
-        messages: [
-          ...state.messages,
-          {
-            id: `system-${state.messages.length}`,
-            role: 'system',
-            text: event.text,
-            done: true,
-            ...(event.tone === undefined ? {} : { tone: event.tone }),
-          },
-        ],
-      }
     case 'mode':
       return { ...state, mode: event.mode }
     case 'status':
@@ -461,7 +389,7 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
     case 'busy':
       return event.busy
         ? { ...state, busy: true }
-        : { ...state, busy: false, messages: sealLiveTools(state.messages) }
+        : { ...state, busy: false, messages: sealLiveBlocks(state.messages) }
     case 'compaction':
       return { ...state, compaction: event.compaction }
     case 'modal':

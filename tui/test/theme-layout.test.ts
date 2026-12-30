@@ -56,8 +56,8 @@ test('layout theme can place the composer above the transcript', () => {
     }),
   })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: 'hello' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a', text: 'world' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a', text: 'world' })
   renderer.render(state)
   const rows = rowsOf(out.output(), COLS.rows)
   assert.ok(rows.slice(0, 3).some((row) => row.includes('─')), rows.slice(0, 4).join('\n'))
@@ -91,7 +91,7 @@ test('layout theme can place the composer in a right column', () => {
     }),
   })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: 'left side message' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'left side message' })
   state = applyEvent(state, { type: 'status', status: { mode: 'auto', model: 'm' } })
   renderer.render(state)
   const rows = rowsOf(out.output(), COLS.rows)
@@ -154,7 +154,7 @@ test('layout split switches the composition when the terminal is narrow', () => 
     const out = terminal(columns, 12)
     const renderer = createRenderer(out, { color: false, layout: { language: 'en' }, themeLayout: layout })
     let state = initialState('fullscreen')
-    state = applyEvent(state, { type: 'user', text: 'message' })
+    state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'message' })
     renderer.render(state)
     const rows = rowsOf(out.output(), 12)
     const inputRow = rows.findIndex((row) => row.includes('│>'))
@@ -182,10 +182,10 @@ test('transcript direction reverse puts the newest turn at the top', () => {
     }),
   })
   let state = initialState('fullscreen')
-  state = applyEvent(state, { type: 'user', text: 'FIRST-TURN' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'first answer' })
-  state = applyEvent(state, { type: 'user', text: 'SECOND-TURN' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a2', text: 'second answer' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'FIRST-TURN' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: 'first answer' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'SECOND-TURN' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a2', text: 'second answer' })
   renderer.render(state)
   const content = rowsOf(out.output(), 18).join('\n')
   assert.ok(content.indexOf('SECOND-TURN') < content.indexOf('FIRST-TURN'), content)
@@ -311,8 +311,8 @@ test('theme style tokens render box composer, card banner, and stream prefixes',
   assert.match(emptyText, /╰─+╯/)
   assert.match(emptyText, /│❯/)
 
-  state = applyEvent(state, { type: 'user', text: 'hello' })
-  state = applyEvent(state, { type: 'assistant.delta', id: 'a1', text: 'world' })
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hello' })
+  state = applyEvent(state, { type: 'block.delta', kind: 'assistant', skipEmptyStart: true, id: 'a1', text: 'world' })
   renderer.render(state)
   const chatText = rowsOf(out.output(), 18).join('\n')
   assert.match(chatText, /❯ hello/)
@@ -423,4 +423,131 @@ test('theme style enforces kvGap >= 1, kvMaxGap >= kvGap, and renders column/spr
   const tightRows = makePreferences('column', 36)
   const tightLine = tightRows.find((r) => r.includes('Update check')) ?? ''
   assert.match(tightLine, /Update check\s+\[/)
+})
+
+test('theme style.blocks hides thinking at display layer without losing state', () => {
+  const baseRoot = {
+    type: 'column' as const,
+    children: [
+      { type: 'component' as const, component: 'transcript', grow: 1 },
+      { type: 'component' as const, component: 'composer', height: 'auto' as const },
+    ],
+  }
+  let state = initialState('fullscreen')
+  state = applyEvent(state, { type: 'block.append', kind: 'user', text: 'hi' })
+  state = applyEvent(state, {
+    type: 'block.delta',
+    id: 't1',
+    kind: 'thinking',
+    text: 'secret reasoning',
+    skipEmptyStart: true,
+  })
+  state = applyEvent(state, { type: 'block.end', id: 't1' })
+  state = applyEvent(state, { type: 'expand.tools', expanded: true })
+  state = applyEvent(state, {
+    type: 'block.delta',
+    id: 'a1',
+    kind: 'assistant',
+    text: 'hello!',
+    skipEmptyStart: true,
+  })
+
+  const hiddenOut = terminal(80, 16)
+  const hiddenRenderer = createRenderer(hiddenOut, {
+    color: false,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'hide-thinking',
+      style: {
+        timelineStyle: 'stream',
+        blocks: { thinking: { visible: false } },
+      },
+      root: baseRoot,
+    }),
+  })
+  hiddenRenderer.render(state)
+  const hiddenText = rowsOf(hiddenOut.output(), 16).join('\n')
+  assert.ok(!hiddenText.includes('secret reasoning'), hiddenText)
+  assert.ok(hiddenText.includes('hello!'), hiddenText)
+  // State still holds the thinking block so switching themes restores it.
+  assert.equal(state.messages.some((m) => m.kind === 'thinking'), true)
+
+  const shownOut = terminal(80, 16)
+  const shownRenderer = createRenderer(shownOut, {
+    color: false,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'show-thinking',
+      style: { timelineStyle: 'stream' },
+      root: baseRoot,
+    }),
+  })
+  shownRenderer.render(state)
+  const shownText = rowsOf(shownOut.output(), 16).join('\n')
+  assert.ok(shownText.includes('secret reasoning'), shownText)
+})
+
+test('custom block kind renders with declared behavior and theme style.blocks override', () => {
+  const out = terminal(80, 16)
+  const renderer = createRenderer(out, {
+    color: false,
+    themeLayout: parseLayoutTheme({
+      version: 1,
+      name: 'custom-block',
+      style: {
+        timelineStyle: 'stream',
+        blocks: {
+          diagnostic: { prefix: '★ ', color: 'green' },
+        },
+      },
+      root: {
+        type: 'column',
+        children: [
+          { type: 'component', component: 'transcript', grow: 1 },
+          { type: 'component', component: 'composer', height: 'auto' },
+        ],
+      },
+    }),
+  })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'block.append',
+    id: 'd1',
+    kind: 'diagnostic',
+    title: 'env-check',
+    text: 'all systems green',
+    behavior: { role: 'notice', collapsible: false },
+  })
+  renderer.render(state)
+  const text = rowsOf(out.output(), 16).join('\n')
+  assert.ok(text.includes('★ all systems green'), text)
+})
+
+test('theme style.blocks rejects invalid entries', () => {
+  assert.throws(
+    () =>
+      parseLayoutTheme({
+        version: 1,
+        name: 'bad-block-color',
+        style: { blocks: { thinking: { color: 'neon' } } },
+        root: {
+          type: 'column',
+          children: [{ type: 'component', component: 'composer', grow: 1 }],
+        },
+      }),
+    /Invalid theme layout/,
+  )
+  assert.throws(
+    () =>
+      parseLayoutTheme({
+        version: 1,
+        name: 'bad-block-visible',
+        style: { blocks: { thinking: { visible: 'no' } } },
+        root: {
+          type: 'column',
+          children: [{ type: 'component', component: 'composer', grow: 1 }],
+        },
+      }),
+    /Invalid theme layout/,
+  )
 })

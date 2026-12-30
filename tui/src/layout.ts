@@ -11,6 +11,12 @@ export type TimelineStyle = 'margin' | 'stream'
 export type KvAlign = 'column' | 'spread'
 export type TextRole = 'ink' | 'accent' | 'muted' | 'faint' | 'bold' | 'green' | 'red' | 'cyan'
 
+export interface BlockStyle {
+  readonly visible?: boolean
+  readonly prefix?: string
+  readonly color?: LayoutLineStyle
+}
+
 export interface LayoutStyle {
   readonly composer?: ComposerStyle
   readonly prompt?: string
@@ -39,6 +45,7 @@ export interface LayoutStyle {
   readonly kvMarginNarrowWidth?: number
   readonly kvMarginTinyWidth?: number
   readonly kvShortHint?: string
+  readonly blocks?: Readonly<Record<string, BlockStyle>>
 }
 
 export interface LayoutCondition {
@@ -278,6 +285,31 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
     const kvMarginNarrowWidth = intRange('kvMarginNarrowWidth', 10, 80)
     const kvMarginTinyWidth = intRange('kvMarginTinyWidth', 6, 60)
     const kvShortHint = textField('kvShortHint', 64)
+    let blocks: Record<string, BlockStyle> | undefined
+    if (raw.blocks !== undefined) {
+      if (!isRecord(raw.blocks)) return invalid(path + '.blocks')
+      blocks = {}
+      for (const [key, entry] of Object.entries(raw.blocks)) {
+        if (!singleLine(key) || key.length === 0 || key.length > 32) {
+          return invalid(`${path}.blocks.${key}`)
+        }
+        if (!isRecord(entry)) return invalid(`${path}.blocks.${key}`)
+        if (entry.visible !== undefined && typeof entry.visible !== 'boolean') {
+          return invalid(`${path}.blocks.${key}.visible`)
+        }
+        if (entry.prefix !== undefined && (!singleLine(entry.prefix) || entry.prefix.length > 12)) {
+          return invalid(`${path}.blocks.${key}.prefix`)
+        }
+        if (entry.color !== undefined && !LINE_STYLES.includes(entry.color as LayoutLineStyle)) {
+          return invalid(`${path}.blocks.${key}.color`)
+        }
+        blocks[key] = {
+          ...(entry.visible === undefined ? {} : { visible: entry.visible }),
+          ...(entry.prefix === undefined ? {} : { prefix: entry.prefix }),
+          ...(entry.color === undefined ? {} : { color: entry.color as LayoutLineStyle }),
+        }
+      }
+    }
     return {
       ...(composer === undefined ? {} : { composer: composer as ComposerStyle }),
       ...(prompt === undefined ? {} : { prompt }),
@@ -306,6 +338,7 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
       ...(kvMarginNarrowWidth === undefined ? {} : { kvMarginNarrowWidth }),
       ...(kvMarginTinyWidth === undefined ? {} : { kvMarginTinyWidth }),
       ...(kvShortHint === undefined ? {} : { kvShortHint }),
+      ...(blocks === undefined ? {} : { blocks }),
     }
   }
 

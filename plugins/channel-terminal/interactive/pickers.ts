@@ -206,7 +206,7 @@ export function createPickers(
 
   function openModelsNow(scope: ProviderGroup | null = null, initialFilter = ''): void {
     if (ctx.active !== null) {
-      ctx.set({ type: 'system', text: ctx.copy().view.switchWhileBusy })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
       return
     }
     if (!ctx.providerOpen) ctx.pickerScroll = ctx.state.scroll
@@ -310,7 +310,7 @@ export function createPickers(
 
   async function openProviderPicker(message = ''): Promise<void> {
     if (ctx.active !== null) {
-      ctx.set({ type: 'system', text: ctx.copy().view.switchWhileBusy })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
       return
     }
     if (!ctx.providerOpen) ctx.pickerScroll = ctx.state.scroll
@@ -411,7 +411,7 @@ export function createPickers(
 
   async function changeModelProtocol(value: string): Promise<void> {
     if (ctx.active !== null) {
-      ctx.set({ type: 'system', text: ctx.copy().view.switchWhileBusy })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
       return
     }
     if (shared.modelState.pinned) {
@@ -442,7 +442,7 @@ export function createPickers(
 
   async function chooseModelByText(query: string): Promise<void> {
     if (ctx.active !== null) {
-      ctx.set({ type: 'system', text: ctx.copy().view.switchWhileBusy })
+      ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
       return
     }
     if (shared.modelState.pinned) {

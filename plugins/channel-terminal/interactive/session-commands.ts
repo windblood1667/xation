@@ -70,7 +70,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
           { scope, bucket, pattern },
         )
         ctx.set({
-          type: 'system',
+          type: 'block.append', kind: 'system',
           text: zh
             ? `已${action === 'add' ? '添加' : '移除'}规则：[${scope}/${bucket}] ${pattern}`
             : `${action === 'add' ? 'Added' : 'Removed'} rule: [${scope}/${bucket}] ${pattern}`,
@@ -129,7 +129,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
       try {
         await clients.policy.call('addPermissionRule', { scope, bucket: pickedBucket, pattern: pattern.trim() })
         ctx.set({
-          type: 'system',
+          type: 'block.append', kind: 'system',
           text: zh
             ? `已添加规则：[${scope}/${pickedBucket}] ${pattern.trim()}`
             : `Added rule: [${scope}/${pickedBucket}] ${pattern.trim()}`,
@@ -142,7 +142,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
 
     const existing = scoped[scope].rules[pickedBucket]
     if (existing.length === 0) {
-      ctx.set({ type: 'system', text: zh ? '该分组下没有可删除的规则' : 'No rules to remove in this bucket' })
+      ctx.set({ type: 'block.append', kind: 'system', text: zh ? '该分组下没有可删除的规则' : 'No rules to remove in this bucket' })
       return
     }
     const target = await dialogs.chooseOption(
@@ -153,7 +153,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
     try {
       await clients.policy.call('removePermissionRule', { scope, bucket: pickedBucket, pattern: target })
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: zh
           ? `已移除规则：[${scope}/${pickedBucket}] ${target}`
           : `Removed rule: [${scope}/${pickedBucket}] ${target}`,
@@ -177,7 +177,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
         title: string | null
       }
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: result.title === null
           ? (zh ? `已清除会话 ${result.id} 的标题` : `Cleared title for session ${result.id}`)
           : (zh ? `已将当前会话重命名为：${result.title}` : `Renamed session to: ${result.title}`),
@@ -205,7 +205,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
       }[]
       if (hits.length === 0) {
         ctx.set({
-          type: 'system',
+          type: 'block.append', kind: 'system',
           text: zh ? `没有找到包含“${query}”的会话` : `No sessions matched "${query}"`,
         })
         return
@@ -214,7 +214,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
         const label = hit.title ? `${hit.title} (${hit.id})` : hit.id
         return `- [${hit.storage}] ${label} (${hit.matches}): ${hit.snippet}`
       })
-      ctx.set({ type: 'system', text: lines.join('\n') })
+      ctx.set({ type: 'block.append', kind: 'system', text: lines.join('\n') })
     } catch (error) {
       ctx.setError(messageOf(error))
     }
@@ -240,7 +240,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
 
       const tree = (await clients.loop.call('sessionTree', { sessionId })) as SessionTreeResult | null
       if (tree === null || tree.nodes.length === 0) {
-        ctx.set({ type: 'system', text: zh ? '当前会话还没有树节点' : 'No tree nodes in current session yet' })
+        ctx.set({ type: 'block.append', kind: 'system', text: zh ? '当前会话还没有树节点' : 'No tree nodes in current session yet' })
         return
       }
 
@@ -280,7 +280,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
         nodeId: target.node.id,
       })) as { activeLeaf: string; records: number }
       ctx.set({
-        type: 'system',
+        type: 'block.append', kind: 'system',
         text: zh
           ? `已切换到分支节点 ${switched.activeLeaf}（共 ${switched.records} 条记录）`
           : `Checked out node ${switched.activeLeaf} (${switched.records} records)`,

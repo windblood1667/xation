@@ -119,7 +119,7 @@ export function createUsagePanel(
           day ? copy.usage.detailsKind : copy.usage.calendarKind,
           messageOf(error),
         )
-        set({ type: 'system', text, tone: 'error' })
+        set({ type: 'block.append', kind: 'system', text, tone: 'error' })
       }
     } finally {
       clearTimeout(timeout)
@@ -138,7 +138,7 @@ export function createUsagePanel(
   function open(scroll: number): Promise<void> {
     const copy = terminalCopy(language())
     if (!client) {
-      set({ type: 'system', text: copy.usage.pluginMissing })
+      set({ type: 'block.append', kind: 'system', text: copy.usage.pluginMissing })
       return Promise.resolve()
     }
     before = scroll
