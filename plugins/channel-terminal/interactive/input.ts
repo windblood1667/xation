@@ -39,6 +39,7 @@ import { workflowCopy } from '../workflow-copy.ts'
 import { createInteractiveContext, REWIND_MODES } from './context.ts'
 import { createDialogs } from './dialogs.ts'
 import { createPanels } from './panels.ts'
+import { createSessionCommands } from './session-commands.ts'
 import { createPickers } from './pickers.ts'
 import { createSettingsPanel } from './settings-panel.ts'
 import { createTurnRunner } from './turn-runner.ts'
@@ -67,6 +68,46 @@ export function runInteractive(shared: SharedState): void {
   const { clients } = shared
   const ctx = createInteractiveContext(shared)
   const dialogs = createDialogs(ctx)
+  const sessionCommands = createSessionCommands(ctx, dialogs)
+
+  async function requestShutdown(): Promise<void> {
+    if (clients.jobs === undefined) {
+      ctx.shutdown()
+      return
+    }
+    let runningCount = 0
+    try {
+      const list = (await clients.jobs.call('list', {})) as readonly { status?: string }[]
+      runningCount = Array.isArray(list) ? list.filter((j) => j.status === 'running').length : 0
+    } catch {
+      // 查询后台任务失败时不阻塞正常退出
+      ctx.shutdown()
+      return
+    }
+    if (runningCount === 0) {
+      ctx.shutdown()
+      return
+    }
+    const zh = ctx.tuiConfig.language === 'zh-CN'
+    const keepLabel = zh ? '保留在后台继续运行' : 'Keep running in background'
+    const stopLabel = zh ? '停止全部后台任务并退出' : 'Stop all jobs and exit'
+    const cancelLabel = zh ? '取消退出' : 'Cancel'
+    const choice = await dialogs.chooseOption(
+      zh
+        ? `当前有 ${runningCount} 个后台任务正在运行，退出前如何处理？`
+        : `${runningCount} background job(s) are still running. What should happen on exit?`,
+      [keepLabel, stopLabel, cancelLabel],
+    )
+    if (choice === null || choice === cancelLabel) return
+    if (choice === stopLabel) {
+      try {
+        await clients.jobs.call('stopAll', {})
+      } catch {
+        // 停止失败仍继续退出，避免卡死终端
+      }
+    }
+    ctx.shutdown()
+  }
   const settingsPanel = createSettingsPanel(ctx)
   const panels = createPanels(
     ctx,
@@ -169,6 +210,22 @@ export function runInteractive(shared: SharedState): void {
     }
     if (text === '/convert' || text.startsWith('/convert ')) {
       await panels.handleConvertCommand(text.slice('/convert'.length).trim())
+      return
+    }
+    if (text === '/permissions' || text.startsWith('/permissions ')) {
+      await sessionCommands.handlePermissionsCommand(text.slice('/permissions'.length).trim())
+      return
+    }
+    if (text === '/rename' || text.startsWith('/rename ')) {
+      await sessionCommands.handleRenameCommand(text.slice('/rename'.length).trim())
+      return
+    }
+    if (text === '/search' || text.startsWith('/search ')) {
+      await sessionCommands.handleSearchCommand(text.slice('/search'.length).trim())
+      return
+    }
+    if (text === '/tree') {
+      await sessionCommands.handleTreeCommand()
       return
     }
     if (text === '/cd' || text.startsWith('/cd ')) {
@@ -351,6 +408,58 @@ export function runInteractive(shared: SharedState): void {
         return
       }
       await ctx.usage.open(ctx.state.scroll)
+      return
+    }
+    if (text === '/update') {
+      const zh = ctx.tuiConfig.language === 'zh-CN'
+      const updateClient = clients.update
+      if (updateClient === undefined || !(await clients.available('update'))) {
+        ctx.set({
+          type: 'system',
+          text: zh
+            ? '未安装更新检查插件；安装或启用 update-checker 后可用 /update'
+            : 'Update checker plugin is not installed; enable update-checker to use /update',
+        })
+        return
+      }
+      try {
+        const result = (await updateClient.call('check', { force: true })) as {
+          status: string
+          currentVersion: string
+          latestVersion?: string
+          releaseUrl?: string
+          checksumUrl?: string
+          notes?: string
+          error?: string
+        }
+        if (result.status === 'up-to-date') {
+          ctx.set({
+            type: 'system',
+            text: zh
+              ? `已是最新版本：v${result.currentVersion}`
+              : `Already up to date: v${result.currentVersion}`,
+          })
+        } else if (result.status === 'update-available') {
+          const lines = [
+            zh
+              ? `发现新版本：v${result.latestVersion}（当前 v${result.currentVersion}）`
+              : `Update available: v${result.latestVersion} (current v${result.currentVersion})`,
+          ]
+          if (result.releaseUrl) lines.push(result.releaseUrl)
+          if (result.checksumUrl) lines.push(`SHA256: ${result.checksumUrl}`)
+          if (result.notes) lines.push(result.notes)
+          ctx.set({ type: 'system', text: lines.join('\n') })
+        } else {
+          ctx.set({
+            type: 'system',
+            text: zh
+              ? `检查更新失败：${result.error ?? result.status}`
+              : `Update check failed: ${result.error ?? result.status}`,
+          })
+        }
+      } catch (error) {
+        ctx.setError(messageOf(error))
+      }
       return
     }
     if (text === '/model' || text === '/models') {
@@ -615,6 +724,19 @@ export function runInteractive(shared: SharedState): void {
     }
     const setup = ctx.state.setup
     if (hit.area !== 'setup' || setup === null) return
+    if (setup.phase === 'language') {
+      ctx.languageIndex = hit.index
+      dialogs.confirmLanguage(() => {
+        if (isTrustedOnDisk(currentWorkspacePath())) void continueStartup()
+        else dialogs.showTrust()
+      })
+      return
+    }
+    if (setup.phase === 'preferences') {
+      ctx.prefIndex = hit.index
+      dialogs.togglePreference()
+      return
+    }
     if (setup.phase === 'trust') {
       ctx.trustIndex = hit.index
       dialogs.confirmTrust()
@@ -654,6 +776,14 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (hit.area === 'setup') {
+      if (ctx.state.setup?.phase === 'language' && (hit.index === 0 || hit.index === 1)) {
+        if (ctx.languageIndex !== hit.index) {
+          ctx.languageIndex = hit.index
+          ctx.previewLanguage(hit.index === 1 ? 'zh-CN' : 'en')
+          ctx.set({ type: 'setup', setup: { ...ctx.state.setup, presetIndex: ctx.languageIndex } })
+        }
+        return
+      }
       if (ctx.setupPresetIndex !== hit.index) {
         ctx.setupPresetIndex = hit.index
         dialogs.publishSetup()
@@ -726,7 +856,7 @@ export function runInteractive(shared: SharedState): void {
     if (hit.area === 'ask') return ctx.askData !== null
     if (hit.area === 'setup') {
       const phase = ctx.state.setup?.phase
-      return phase === 'trust' || phase === 'provider' || phase === 'failed'
+      return phase === 'language' || phase === 'preferences' || phase === 'trust' || phase === 'provider' || phase === 'failed'
     }
     if (hit.area !== 'modal') return false
     if (ctx.storageOpen || ctx.rewindOpen || ctx.rewindActionOpen || ctx.providerOpen) return true
@@ -851,7 +981,10 @@ export function runInteractive(shared: SharedState): void {
     const cancel = action === 'cancel'
 
     if (action === 'none') return
-    if (action === 'quit') ctx.shutdown()
+    if (action === 'quit') {
+      void requestShutdown()
+      return
+    }
     if (action === 'interrupt') {
       ctx.active?.abort()
       return
@@ -1032,6 +1165,47 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (ctx.state.setup !== null) {
+      if (ctx.state.setup.phase === 'language') {
+        if (cancel) {
+          ctx.shutdown()
+          return
+        }
+        if (key.type === 'up' || key.type === 'down') {
+          ctx.languageIndex = ctx.languageIndex === 0 ? 1 : 0
+          ctx.previewLanguage(ctx.languageIndex === 1 ? 'zh-CN' : 'en')
+          ctx.set({ type: 'setup', setup: { ...ctx.state.setup, presetIndex: ctx.languageIndex } })
+          return
+        }
+        if (key.type === 'enter') {
+          dialogs.confirmLanguage(() => {
+            if (isTrustedOnDisk(currentWorkspacePath())) void continueStartup()
+            else dialogs.showTrust()
+          })
+        }
+        return
+      }
+      if (ctx.state.setup.phase === 'preferences') {
+        if (cancel) {
+          dialogs.skipPreferences()
+          return
+        }
+        if (key.type === 'up') {
+          ctx.prefIndex = Math.max(0, ctx.prefIndex - 1)
+          dialogs.publishPreferences()
+          return
+        }
+        if (key.type === 'down') {
+          ctx.prefIndex = Math.min(2, ctx.prefIndex + 1)
+          dialogs.publishPreferences()
+          return
+        }
+        if (key.type === 'left' || key.type === 'right' || (key.type === 'text' && key.text === ' ')) {
+          dialogs.togglePreference()
+          return
+        }
+        if (key.type === 'enter') void dialogs.savePreferences()
+        return
+      }
       if (ctx.state.setup.phase === 'trust') {
         if (cancel) ctx.shutdown()
         if (key.type === 'up' || key.type === 'down') {
@@ -1092,7 +1266,7 @@ export function runInteractive(shared: SharedState): void {
         ctx.set({ type: 'completion.index', index: 0 })
         return
       }
-      if (key.type === 'ctrl-c') ctx.shutdown()
+      if (key.type === 'ctrl-c') void requestShutdown()
       return
     }
 
@@ -1213,7 +1387,18 @@ export function runInteractive(shared: SharedState): void {
     }
   }
 
+  async function shouldShowLanguageFirst(): Promise<boolean> {
+    try {
+      const prefs = (await clients.setup.call('preferences', {})) as { completed?: boolean }
+      return prefs.completed !== true
+    } catch {
+      // 老版本引导没有 preferences 接口时跳过语言首屏
+      return false
+    }
+  }
+
   async function continueStartup(): Promise<void> {
+    let openedProviderSetup = false
     try {
       if (
         !shared.modelState.pinned &&
@@ -1222,10 +1407,24 @@ export function runInteractive(shared: SharedState): void {
       ) {
         if (!shared.modelName) await ensureModelState(shared)
         if (!shared.modelName && shared.modelState.groups.length > 0) pickers.openModels()
-        else if (!shared.modelName || !shared.modelState.active.baseUrl) await dialogs.beginSetup()
+        else if (!shared.modelName || !shared.modelState.active.baseUrl) {
+          await dialogs.beginSetup()
+          openedProviderSetup = true
+        }
       }
     } catch {
       // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
+    }
+
+    if (!openedProviderSetup && ctx.state.setup === null) {
+      try {
+        const prefs = (await clients.setup.call('preferences', {})) as { completed?: boolean }
+        if (prefs.completed !== true) {
+          await dialogs.showPreferences()
+        }
+      } catch {
+        // 老版本引导没有 preferences 接口时继续正常启动
+      }
     }
 
     if ((process.env['XATION_RESUME'] ?? '').length > 0) {
@@ -1307,18 +1506,25 @@ export function runInteractive(shared: SharedState): void {
 
   ctx.renderer.render(ctx.state)
 
-  if (isTrustedOnDisk(currentWorkspacePath())) {
-    void continueStartup()
-  } else {
-    void clients.workspace
-      .call('isTrusted', { path: currentWorkspacePath() })
-      .then((result) => {
-        const trusted = (result as { trusted?: boolean }).trusted === true
-        if (trusted) void continueStartup()
-        else dialogs.showTrust()
-      })
-      .catch(() => {
-        dialogs.showTrust()
-      })
+  function proceedToTrustCheck(): void {
+    if (isTrustedOnDisk(currentWorkspacePath())) {
+      void continueStartup()
+    } else {
+      void clients.workspace
+        .call('isTrusted', { path: currentWorkspacePath() })
+        .then((result) => {
+          const trusted = (result as { trusted?: boolean }).trusted === true
+          if (trusted) void continueStartup()
+          else dialogs.showTrust()
+        })
+        .catch(() => {
+          dialogs.showTrust()
+        })
+    }
   }
+
+  void shouldShowLanguageFirst().then((askLanguage) => {
+    if (askLanguage) dialogs.showLanguage()
+    else proceedToTrustCheck()
+  })
 }

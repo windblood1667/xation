@@ -20,7 +20,7 @@ const runtime = await serve({
   name: 'channel-terminal',
   version: '0.0.1',
   provides: { channel: '1.0.0' },
-  optionalRequires: { 'usage-calendar': '^1.0.0', ui: '^1.0.0' },
+  optionalRequires: { 'usage-calendar': '^1.0.0', ui: '^1.0.0', update: '^1.0.0', jobs: '^1.0.0' },
   requires: {
     'chat-loop': '^1.0.0',
     'chat-model': '^1.0.0',
@@ -50,6 +50,27 @@ const market = runtime.client('market')
 const modelProfiles = runtime.client('model-profiles')
 const workspace = runtime.client('workspace')
 const commands = runtime.client('commands')
+const jobs = runtime.has('jobs') ? runtime.client('jobs') : undefined
+
+async function handleTerminalClose(): Promise<void> {
+  if (jobs === undefined) return
+  try {
+    const mode = (await settings.call('get', { key: 'jobs.onClose' })) as string | null
+    if (mode !== 'keep') {
+      await jobs.call('stopAll', {})
+    }
+  } catch {
+    // 关闭信号期间读取配置或停止任务失败不应挂起退出
+  }
+}
+
+for (const signal of ['SIGHUP', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    void handleTerminalClose().finally(() => {
+      process.exit(0)
+    })
+  })
+}
 
 async function decide(name: string, kind: string): Promise<Verdict> {
   return (await policy.call('decide', { tool: { name, kind } })) as Verdict
@@ -69,6 +90,8 @@ const clients: Clients = {
   workspace,
   commands,
   usageCalendar: runtime.has('usage-calendar') ? runtime.client('usage-calendar') : undefined,
+  update: runtime.has('update') ? runtime.client('update') : undefined,
+  jobs,
   ui: runtime.has('ui') ? runtime.client('ui') : undefined,
   decide,
   generateRecapText: createRecapRequest(settings, loop),

@@ -123,6 +123,8 @@ export interface Clients {
   readonly workspace: Client
   readonly commands: Client
   readonly usageCalendar: Client | undefined
+  readonly update?: Client | undefined
+  readonly jobs?: Client | undefined
   readonly ui: Client | undefined
   readonly decide: (name: string, kind: string) => Promise<Verdict>
   readonly generateRecapText: (language: TuiLanguage) => Promise<string | null>

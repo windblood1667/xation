@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Client } from '../../sdk/src/index.ts'
 import { xationHome } from '../../sdk/src/index.ts'
-import { loadGoal, saveGoal, type Goal } from './goal.ts'
+import { loadGoal, resolveUnattendedApproval, saveGoal, type Goal } from './goal.ts'
 import { judgeGoal } from './goal-judge.ts'
 import type {
   ChatMessage,
@@ -232,6 +232,8 @@ export function createTurn(
   const steerQueue: string[] = []
   let sessionId: string | null = null
   let runningGoal: AbortController | null = null
+  let lastGoalDeniedTool: string | null = null
+  let lastGoalDeniedCount = 0
   let resumed = false
   // 上下文压缩会移除旧消息，会话轮数仍按完整历史计算。
   let turns = 0
@@ -1182,6 +1184,20 @@ export function createTurn(
             blocked = true
             output = copy.denied(verdict.reason)
           } else if (verdict.decision === 'ask') {
+            if (runningGoal !== null && process.env['XATION_GOAL_UNATTENDED'] === '1') {
+              const outcome = resolveUnattendedApproval(
+                call.name,
+                lastGoalDeniedTool,
+                lastGoalDeniedCount,
+              )
+              lastGoalDeniedTool = call.name
+              lastGoalDeniedCount = outcome.consecutiveCount
+              blocked = true
+              output = outcome.reason
+              if (outcome.pauseGoal) {
+                runningGoal.abort()
+              }
+            } else {
             const approvalId = `approval-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
             const answerPromise = waitForAnswer(approvalId, context.signal, 'deny')
             yield {
@@ -1214,6 +1230,7 @@ export function createTurn(
             } else {
               blocked = true
               output = copy.deniedWithFeedback(call.name, choice.trim())
+            }
             }
           }
 
@@ -1478,6 +1495,79 @@ export function createTurn(
     return { storage: typeof info?.storage === 'string' ? info.storage : null }
   }
 
+  async function renameSession(input: {
+    readonly sessionId?: string
+    readonly title: string
+  }): Promise<{ readonly id: string; readonly title: string | null }> {
+    if (!(await supports('rename'))) {
+      throw new Error('当前会话存储不支持重命名')
+    }
+    const id = input.sessionId && input.sessionId.length > 0 ? input.sessionId : await ensureSession()
+    return (await session.call('rename', { sessionId: id, title: input.title })) as {
+      id: string
+      title: string | null
+    }
+  }
+
+  async function searchSessions(input: {
+    readonly query: string
+  }): Promise<readonly {
+    readonly id: string
+    readonly storage: string
+    readonly title?: string
+    readonly snippet: string
+    readonly matches: number
+  }[]> {
+    if (!(await supports('search'))) {
+      throw new Error('当前会话存储不支持正文搜索')
+    }
+    return (await session.call('search', { query: input.query })) as readonly {
+      id: string
+      storage: string
+      title?: string
+      snippet: string
+      matches: number
+    }[]
+  }
+
+  async function sessionTree(input: { readonly sessionId?: string } = {}): Promise<{
+    readonly id: string
+    readonly activeLeaf: string | null
+    readonly nodes: readonly {
+      readonly id: string
+      readonly parentId: string | null
+      readonly record: { readonly role: string; readonly content: string; readonly at: number }
+    }[]
+  } | null> {
+    if (!(await supports('tree'))) {
+      throw new Error('当前会话存储不支持树形分支导航')
+    }
+    const id = input.sessionId && input.sessionId.length > 0 ? input.sessionId : await ensureSession()
+    return (await session.call('tree', { sessionId: id })) as {
+      id: string
+      activeLeaf: string | null
+      nodes: readonly {
+        id: string
+        parentId: string | null
+        record: { role: string; content: string; at: number }
+      }[]
+    } | null
+  }
+
+  async function checkoutSession(input: {
+    readonly sessionId?: string
+    readonly nodeId: string
+  }): Promise<{ readonly activeLeaf: string; readonly records: number }> {
+    if (!(await supports('checkout'))) {
+      throw new Error('当前会话存储不支持树形分支切换')
+    }
+    const id = input.sessionId && input.sessionId.length > 0 ? input.sessionId : await ensureSession()
+    return (await session.call('checkout', { sessionId: id, nodeId: input.nodeId })) as {
+      activeLeaf: string
+      records: number
+    }
+  }
+
   function skills(): Array<{
     readonly name: string
     readonly description: string
@@ -1556,6 +1646,10 @@ export function createTurn(
     rewind,
     sessionBackends,
     convertSession,
+    renameSession,
+    searchSessions,
+    sessionTree,
+    checkoutSession,
     sessionStorage,
     sessionExists,
     sessionStatus,

@@ -49,3 +49,35 @@ export function saveGoal(home: string, sessionId: string, workspace: string, goa
     rmSync(temp, { force: true })
   }
 }
+
+export const DEFAULT_FAILURE_BREAKER = 3
+
+export interface UnattendedApprovalOutcome {
+  readonly allow: false
+  readonly pauseGoal: boolean
+  readonly consecutiveCount: number
+  readonly reason: string
+}
+
+/**
+ * In unattended /goal execution, a risky tool call requiring human approval is
+ * denied for that single call without pausing the goal so the model can try an
+ * alternative path. Only repeated identical denials/failures trip the breaker.
+ */
+export function resolveUnattendedApproval(
+  toolName: string,
+  previousTool: string | null,
+  previousCount: number,
+  breakerLimit: number = DEFAULT_FAILURE_BREAKER,
+): UnattendedApprovalOutcome {
+  const consecutiveCount = previousTool === toolName ? previousCount + 1 : 1
+  const pauseGoal = consecutiveCount >= breakerLimit
+  return {
+    allow: false,
+    pauseGoal,
+    consecutiveCount,
+    reason: pauseGoal
+      ? `后台无人值守模式连续 ${consecutiveCount} 次拒绝 ${toolName}，已触发熔断并暂停目标`
+      : `后台无人值守模式已拒绝此次高危调用（${toolName}），目标继续执行`,
+  }
+}

@@ -132,6 +132,8 @@ export interface InteractiveContext {
   readonly setError: (text: string) => void
   readonly showCompaction: (compaction: ViewCompaction | null) => void
   readonly applyTuiConfig: (patch: Partial<TuiConfig>) => void
+  readonly previewLanguage: (language: 'en' | 'zh-CN') => void
+  readonly themeLayout: () => LayoutTheme
   readonly reloadTuiConfig: () => void
   readonly refreshPlugins: () => Promise<void>
   readonly shutdown: () => never
@@ -237,6 +239,13 @@ export interface InteractiveContext {
   modelSwitch: Promise<boolean> | null
   setupMessage: string | null
   trustIndex: number
+  languageIndex: number
+  prefIndex: number
+  prefDraft: {
+    updateCheck: boolean
+    sessionStorage: 'jsonl' | 'tree'
+    jobsOnClose: 'stop' | 'keep'
+  }
   scrollbarDrag: { readonly target: ScrollbarTarget; readonly grabOffset: number } | null
   pendingKeyInput: string
   keyFlushTimer: ReturnType<typeof setTimeout> | null
@@ -431,6 +440,26 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
         },
       })
     },
+    previewLanguage: (language) => {
+      renderer.update({
+        colors: colors(),
+        themeLayout: themeLayout ?? DEFAULT_THEME_LAYOUT,
+        layout: {
+          spacing: ctx.tuiConfig.spacing === 'comfortable' ? 1 : 0,
+          banner: ctx.tuiConfig.banner === 'on',
+          prompt: ctx.tuiConfig.prompt,
+          workingFormat: ctx.tuiConfig.workingFormat,
+          suggestionWidth: ctx.tuiConfig.suggestionWidth,
+          suggestionLimit: ctx.tuiConfig.suggestionLimit,
+          panelHeight: ctx.tuiConfig.panelHeight,
+          scrollbar: ctx.tuiConfig.scrollbar,
+          mouse: true,
+          language,
+          statusLine: ctx.tuiConfig.statusLine,
+        },
+      })
+    },
+    themeLayout: () => themeLayout ?? DEFAULT_THEME_LAYOUT,
     reloadTuiConfig: () => {
       const next = loadTuiConfig()
       ctx.tuiConfig = next.config
@@ -692,6 +721,9 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     modelSwitch: null,
     setupMessage: null,
     trustIndex: 0,
+    languageIndex: loaded.config.language === 'zh-CN' ? 1 : 0,
+    prefIndex: 0,
+    prefDraft: { updateCheck: true, sessionStorage: 'jsonl', jobsOnClose: 'stop' },
     scrollbarDrag: null,
     pendingKeyInput: '',
     keyFlushTimer: null,

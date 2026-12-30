@@ -80,6 +80,32 @@ await serve({
         storage: String(input.storage ?? ''),
       })
     },
+    renameSession: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成')
+      const input = (payload ?? {}) as { sessionId?: unknown; title?: unknown }
+      return loop.renameSession({
+        ...(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {}),
+        title: String(input.title ?? ''),
+      })
+    },
+    searchSessions: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成')
+      const input = (payload ?? {}) as { query?: unknown }
+      return loop.searchSessions({ query: String(input.query ?? '') })
+    },
+    sessionTree: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成')
+      const input = (payload ?? {}) as { sessionId?: unknown }
+      return loop.sessionTree(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {})
+    },
+    checkoutSession: (payload) => {
+      if (loop === undefined) throw new Error('对话循环还没装配完成')
+      const input = (payload ?? {}) as { sessionId?: unknown; nodeId?: unknown }
+      return loop.checkoutSession({
+        ...(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {}),
+        nodeId: String(input.nodeId ?? ''),
+      })
+    },
     sessionStorage: () => {
       if (loop === undefined) throw new Error('对话循环还没装配完成')
       return loop.sessionStorage()

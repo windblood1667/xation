@@ -19,15 +19,53 @@ const runtime = await serve({
   version: '0.0.1',
   provides: { jobs: '1.0.0' },
   methods: {
-    start: (payload) => jobs.start(String((payload as { command?: unknown }).command ?? '')),
+    start: (payload) => {
+      const input = (payload ?? {}) as { command?: unknown; detached?: unknown }
+      return jobs.start(String(input.command ?? ''), {
+        ...(typeof input.detached === 'boolean' ? { detached: input.detached } : {}),
+      })
+    },
     list: () => jobs.list(),
     logs: (payload) => jobs.logs(String((payload as { id?: unknown }).id ?? '')),
     stop: (payload) => jobs.stop(String((payload as { id?: unknown }).id ?? '')),
+    stopAll: () => jobs.stopAll(),
+    setRetention: (payload) =>
+      jobs.setRetention((payload as { retention?: string | number | null } | null)?.retention),
     setWorkspace: (payload) =>
       jobs.setWorkspace(String((payload as { path?: unknown }).path ?? '')),
     currentWorkspace: () => ({ workspace: jobs.currentWorkspace() }),
   },
 })
+
+if (runtime.has('settings')) {
+  const settings = runtime.client('settings')
+  void (async () => {
+    try {
+      await settings.call('register', {
+        plugin: 'job-runner',
+        items: [
+          {
+            key: 'jobs.onClose',
+            label: 'Jobs on terminal close',
+            kind: 'choice',
+            values: ['stop', 'keep'],
+            default: 'stop',
+          },
+          {
+            key: 'jobs.retention',
+            label: 'Job history retention',
+            kind: 'text',
+            default: '50',
+          },
+        ],
+      })
+      const savedRetention = (await settings.call('get', { key: 'jobs.retention' })) as string | null
+      if (savedRetention !== null) jobs.setRetention(savedRetention)
+    } catch (error) {
+      reportUiError(error)
+    }
+  })()
+}
 
 ui = runtime.has('ui') ? runtime.client('ui') : null
 const UI_OWNER = 'job-runner'

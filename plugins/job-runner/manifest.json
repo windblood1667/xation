@@ -3,6 +3,6 @@
   "version": "0.0.1",
   "main": "index.ts",
   "provides": { "jobs": "1.0.0" },
-  "optionalRequires": { "ui": "^1.0.0" },
+  "optionalRequires": { "ui": "^1.0.0", "settings": "^1.0.0" },
   "startup": "eager"
 }

@@ -6,7 +6,12 @@ import {
   moveSelect,
 } from '../../../tui/src/index.ts'
 import type { Key, ViewModal, ViewSetup } from '../../../tui/src/index.ts'
-import { approvalPrompt } from '../approval.ts'
+import {
+  approvalPrompt,
+  permanentAllowConfirmLabel,
+  permanentAllowLabel,
+  permanentRulePattern,
+} from '../approval.ts'
 import type { ApprovalRequest } from '../approval.ts'
 import { messageOf } from '../message.ts'
 import { DEFAULT_MODEL_PROTOCOL, normalizeModelProtocol, sameProvider, validEndpoint } from '../model-view.ts'
@@ -53,7 +58,25 @@ export function createDialogs(ctx: InteractiveContext) {
     })
   }
 
+  const ALWAYS_CONFIRM_TIMEOUT_MS = 4000
+  let pendingAlways: {
+    readonly request: ApprovalRequest
+    readonly baseOptions: readonly string[]
+    readonly optionIndex: number
+    armed: boolean
+    timer: ReturnType<typeof setTimeout> | null
+  } | null = null
+
+  function resetPendingAlways(): void {
+    if (pendingAlways?.timer != null) {
+      clearTimeout(pendingAlways.timer)
+      pendingAlways.timer = null
+    }
+    pendingAlways = null
+  }
+
   function closeAsk(): void {
+    resetPendingAlways()
     ctx.askData = null
     ctx.askEditor = createInlineInput()
     ctx.askIndex = 0
@@ -61,9 +84,60 @@ export function createDialogs(ctx: InteractiveContext) {
   }
 
   function submitAsk(value: string): void {
+    const data = ctx.askData
+    if (data !== null) {
+      const optionIndex = data.options.indexOf(value)
+      const canonical =
+        data.values !== undefined && optionIndex >= 0
+          ? data.values[optionIndex] ?? value
+          : value
+      if (canonical === 'allow-always' && pendingAlways !== null) {
+        if (!pendingAlways.armed) {
+          pendingAlways.armed = true
+          const confirmLabel = permanentAllowConfirmLabel(ctx.tuiConfig.language)
+          const updated = [...pendingAlways.baseOptions]
+          updated[pendingAlways.optionIndex] = confirmLabel
+          ctx.askData = { ...data, options: updated }
+          syncAsk()
+          if (pendingAlways.timer !== null) clearTimeout(pendingAlways.timer)
+          pendingAlways.timer = setTimeout(() => {
+            if (pendingAlways === null || ctx.askData === null) return
+            const reverted = [...pendingAlways.baseOptions]
+            reverted[pendingAlways.optionIndex] = permanentAllowLabel(
+              pendingAlways.request,
+              ctx.tuiConfig.language,
+            )
+            pendingAlways.armed = false
+            pendingAlways.timer = null
+            ctx.askData = { ...ctx.askData, options: reverted }
+            syncAsk()
+          }, ALWAYS_CONFIRM_TIMEOUT_MS)
+          return
+        }
+        const request = pendingAlways.request
+        const pattern = permanentRulePattern(request)
+        resetPendingAlways()
+        const local = ctx.localAskResolve
+        ctx.localAskResolve = null
+        closeAsk()
+        if (local !== null) {
+          local('allow')
+          return
+        }
+        void clients.policy
+          .call('addPermissionRule', { scope: 'global', bucket: 'allow', pattern })
+          .catch((error: unknown) => {
+            ctx.setError(messageOf(error))
+          })
+          .finally(() => {
+            void clients.loop.call('answer', { id: data.id, value: 'allow' })
+          })
+        return
+      }
+    }
+
     const local = ctx.localAskResolve
     ctx.localAskResolve = null
-    const data = ctx.askData
     closeAsk()
     if (local !== null) {
       local(value)
@@ -130,6 +204,7 @@ export function createDialogs(ctx: InteractiveContext) {
   }
 
   function openApproval(request: ApprovalRequest): void {
+    resetPendingAlways()
     const view = ctx.state
     const prompt = approvalPrompt(request, ctx.tuiConfig.language, {
       cwd: view.cwd,
@@ -141,6 +216,16 @@ export function createDialogs(ctx: InteractiveContext) {
       currentTui: ctx.tuiConfig as unknown as Readonly<Record<string, unknown>>,
       currentSettings: ctx.settingsValues,
     })
+    const alwaysIdx = prompt.values.indexOf('allow-always')
+    if (alwaysIdx >= 0) {
+      pendingAlways = {
+        request,
+        baseOptions: prompt.options,
+        optionIndex: alwaysIdx,
+        armed: false,
+        timer: null,
+      }
+    }
     openAsk({
       id: request.id,
       question: prompt.question,
@@ -278,6 +363,151 @@ export function createDialogs(ctx: InteractiveContext) {
       ctx.dangerApproval = { title, lines, action, resolve, presses: 0 }
       dangerModal()
     })
+  }
+
+  function showLanguage(): void {
+    const language = ctx.languageIndex === 1 ? 'zh-CN' : 'en'
+    ctx.previewLanguage(language)
+    ctx.set({
+      type: 'setup',
+      setup: {
+        phase: 'language',
+        presets: [
+          { id: 'en', label: 'English' },
+          { id: 'zh-CN', label: '简体中文' },
+        ],
+        presetIndex: ctx.languageIndex,
+        fields: [],
+        fieldIndex: 0,
+        message: null,
+      },
+    })
+  }
+
+  function confirmLanguage(after: () => void): void {
+    const language = ctx.languageIndex === 1 ? 'zh-CN' : 'en'
+    ctx.applyTuiConfig({ language })
+    void clients.settings
+      .call('set', { key: 'ui.language', value: language })
+      .catch(() => {
+        // 语言已写入 tui.json，settings 写入失败不阻塞引导继续
+      })
+    after()
+  }
+
+  function preferencesFields() {
+    const zh = ctx.tuiConfig.language === 'zh-CN'
+    return [
+      {
+        key: 'updateCheck',
+        label: zh ? '检查更新' : 'Update check',
+        value: ctx.prefDraft.updateCheck
+          ? zh
+            ? '开启 (默认)'
+            : 'On (default)'
+          : zh
+            ? '关闭'
+            : 'Off',
+        secret: false,
+      },
+      {
+        key: 'sessionStorage',
+        label: zh ? '默认会话存储' : 'Default session storage',
+        value:
+          ctx.prefDraft.sessionStorage === 'tree'
+            ? zh
+              ? '树形 (tree)'
+              : 'Tree'
+            : zh
+              ? '线性 (jsonl，默认)'
+              : 'Linear (jsonl, default)',
+        secret: false,
+      },
+      {
+        key: 'jobsOnClose',
+        label: zh ? '关终端时后台任务' : 'Jobs when terminal closes',
+        value:
+          ctx.prefDraft.jobsOnClose === 'keep'
+            ? zh
+              ? '保留后台运行'
+              : 'Keep running'
+            : zh
+              ? '全部停止 (默认)'
+              : 'Stop all (default)',
+        secret: false,
+      },
+    ]
+  }
+
+  function publishPreferences(): void {
+    ctx.set({
+      type: 'setup',
+      setup: {
+        phase: 'preferences',
+        presets: [],
+        presetIndex: 0,
+        fields: preferencesFields(),
+        fieldIndex: ctx.prefIndex,
+        message: null,
+      },
+    })
+  }
+
+  async function showPreferences(): Promise<void> {
+    try {
+      const saved = (await clients.setup.call('preferences', {})) as {
+        updateCheck?: boolean
+        sessionStorage?: 'jsonl' | 'tree'
+        jobsOnClose?: 'stop' | 'keep'
+      }
+      ctx.prefDraft = {
+        updateCheck: typeof saved.updateCheck === 'boolean' ? saved.updateCheck : true,
+        sessionStorage: saved.sessionStorage === 'tree' ? 'tree' : 'jsonl',
+        jobsOnClose: saved.jobsOnClose === 'keep' ? 'keep' : 'stop',
+      }
+    } catch {
+      // 老版本引导没有 preferences 接口时保留默认值
+    }
+    ctx.prefIndex = 0
+    publishPreferences()
+  }
+
+  function togglePreference(): void {
+    if (ctx.prefIndex === 0) ctx.prefDraft.updateCheck = !ctx.prefDraft.updateCheck
+    else if (ctx.prefIndex === 1) {
+      ctx.prefDraft.sessionStorage = ctx.prefDraft.sessionStorage === 'jsonl' ? 'tree' : 'jsonl'
+    } else if (ctx.prefIndex === 2) {
+      ctx.prefDraft.jobsOnClose = ctx.prefDraft.jobsOnClose === 'stop' ? 'keep' : 'stop'
+    }
+    publishPreferences()
+  }
+
+  async function savePreferences(): Promise<void> {
+    try {
+      await clients.setup.call('savePreferences', {
+        language: ctx.tuiConfig.language,
+        updateCheck: ctx.prefDraft.updateCheck,
+        sessionStorage: ctx.prefDraft.sessionStorage,
+        jobsOnClose: ctx.prefDraft.jobsOnClose,
+      })
+    } catch (error) {
+      ctx.setError(messageOf(error))
+    }
+    ctx.set({ type: 'setup', setup: null })
+  }
+
+  function skipPreferences(): void {
+    void clients.setup
+      .call('savePreferences', {
+        language: ctx.tuiConfig.language,
+        updateCheck: true,
+        sessionStorage: 'jsonl',
+        jobsOnClose: 'stop',
+      })
+      .catch(() => {
+        // 跳过引导时保存默认偏好失败不阻塞进入界面
+      })
+    ctx.set({ type: 'setup', setup: null })
   }
 
   function showTrust(): void {
@@ -621,6 +851,13 @@ export function createDialogs(ctx: InteractiveContext) {
     dangerModal,
     finishDanger,
     confirmDanger,
+    showLanguage,
+    confirmLanguage,
+    showPreferences,
+    publishPreferences,
+    togglePreference,
+    savePreferences,
+    skipPreferences,
     showTrust,
     confirmTrust,
     publishSetup,
