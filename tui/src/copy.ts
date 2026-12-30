@@ -36,6 +36,11 @@ export interface TuiCopy {
     readonly editProvider: string
     readonly confirmEdit: string
     readonly selectConfirmBack: string
+    readonly languageTitle: string
+    readonly languageBody: string
+    readonly preferencesTitle: string
+    readonly preferencesBody: string
+    readonly preferencesHint: string
   }
   readonly transcript: {
     readonly title: string
@@ -120,6 +125,11 @@ const EN: TuiCopy = {
     editProvider: 'Edit provider',
     confirmEdit: 'Enter Save changes · Esc Edit',
     selectConfirmBack: '↑↓ Select · Enter Confirm · Esc Back',
+    languageTitle: 'Choose language / 选择语言',
+    languageBody: 'You can change this anytime in /settings.',
+    preferencesTitle: 'Startup preferences',
+    preferencesBody: 'Adjust defaults now or press Enter to continue.',
+    preferencesHint: '↑↓ Select · ←→ Toggle · Enter Save · Esc Skip',
   },
   transcript: {
     title: 'Transcript',
@@ -260,6 +270,11 @@ const ZH_CN: TuiCopy = {
     editProvider: '编辑提供商',
     confirmEdit: 'Enter 保存修改 · Esc 返回编辑',
     selectConfirmBack: '↑↓ 选择 · Enter 确认 · Esc 返回',
+    languageTitle: '选择语言 / Choose language',
+    languageBody: '之后随时可以在 /settings 中修改。',
+    preferencesTitle: '初始偏好',
+    preferencesBody: '现在调整默认选项，或直接按 Enter 按默认继续。',
+    preferencesHint: '↑↓ 选择 · ←→ 切换 · Enter 保存 · Esc 跳过',
   },
   transcript: {
     title: '转录',

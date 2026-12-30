@@ -334,3 +334,93 @@ test('theme style rejects invalid composer value', () => {
     /Invalid theme layout/,
   )
 })
+
+test('theme style enforces kvGap >= 1, kvMaxGap >= kvGap, and renders column/spread KV rows', () => {
+  assert.throws(
+    () =>
+      parseLayoutTheme({
+        version: 1,
+        name: 'bad-gap',
+        style: { kvGap: 0 },
+        root: {
+          type: 'column',
+          children: [{ type: 'component', component: 'composer', grow: 1 }],
+        },
+      }),
+    /Invalid theme layout/,
+  )
+  assert.throws(
+    () =>
+      parseLayoutTheme({
+        version: 1,
+        name: 'bad-max-gap',
+        style: { kvGap: 4, kvMaxGap: 2 },
+        root: {
+          type: 'column',
+          children: [{ type: 'component', component: 'composer', grow: 1 }],
+        },
+      }),
+    /Invalid theme layout/,
+  )
+
+  const makePreferences = (align: 'column' | 'spread', cols: number) => {
+    const out = terminal(cols, 14)
+    const renderer = createRenderer(out, {
+      color: false,
+      themeLayout: parseLayoutTheme({
+        version: 1,
+        name: `prefs-${align}`,
+        style: {
+          screenMargin: 2,
+          kvGap: 1,
+          kvMaxGap: 3,
+          kvToggleLeft: '[ ',
+          kvToggleRight: ' ]',
+          kvAlign: align,
+          kvActiveKeyRole: 'bold',
+          kvActiveValueRole: 'bold',
+          kvInactiveKeyRole: 'muted',
+          kvInactiveValueRole: 'faint',
+          kvMarkerRole: 'accent',
+          kvCompactHeight: 13,
+          kvTinyHeight: 9,
+          kvMarginNarrowWidth: 28,
+          kvMarginTinyWidth: 18,
+          kvShortHint: '↑↓ · ←→',
+        },
+        root: {
+          type: 'column',
+          children: [{ type: 'component', component: 'composer', grow: 1 }],
+        },
+      }),
+    })
+    const state = applyEvent(initialState('fullscreen'), {
+      type: 'setup',
+      setup: {
+        phase: 'preferences',
+        presets: [],
+        presetIndex: 0,
+        fieldIndex: 0,
+        message: null,
+        fields: [
+          { key: 'updateCheck', label: 'Update check', value: 'On (default)', secret: false },
+          { key: 'sessionStorage', label: 'Default storage', value: 'Linear', secret: false },
+        ],
+      },
+    })
+    renderer.render(state)
+    return rowsOf(out.output(), 14)
+  }
+
+  const colRows = makePreferences('column', 60)
+  const colLine = colRows.find((r) => r.includes('Update check')) ?? ''
+  assert.match(colLine, /Update check\s+\[ On \(default\) \]/)
+
+  const spreadRows = makePreferences('spread', 60)
+  const spreadLine = spreadRows.find((r) => r.includes('Update check')) ?? ''
+  assert.ok(spreadLine.indexOf('[ On (default) ]') > colLine.indexOf('[ On (default) ]'))
+
+  const tightRows = makePreferences('column', 36)
+  const tightLine = tightRows.find((r) => r.includes('Update check')) ?? ''
+  assert.match(tightLine, /Update check\s+\[/)
+})

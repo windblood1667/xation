@@ -69,7 +69,7 @@ export interface ViewModal {
   }[]
 }
 
-export type ViewSetupPhase = 'trust' | 'provider' | 'credentials' | 'testing' | 'failed' | 'review'
+export type ViewSetupPhase = 'language' | 'trust' | 'provider' | 'credentials' | 'testing' | 'failed' | 'review' | 'preferences'
 
 export interface ViewSetupPreset {
   readonly id: string

@@ -113,3 +113,33 @@ test('字段与自定义预设按界面语言切换', () => {
   assert.equal(intro.presets('en').find((preset) => preset.id === 'custom')?.label, 'Custom')
   assert.equal(intro.presets('zh-CN').find((preset) => preset.id === 'custom')?.label, '自定义')
 })
+
+test('偏好默认值保险：默认英文、开启更新、线性存储、关终端停止后台任务', async () => {
+  const intro = createIntro(memorySettings())
+  assert.deepEqual(await intro.preferences(), {
+    language: 'en',
+    updateCheck: true,
+    sessionStorage: 'jsonl',
+    jobsOnClose: 'stop',
+    completed: false,
+  })
+})
+
+test('保存偏好会写入语言、更新开关、存储偏好和关终端后台策略并标记完成', async () => {
+  const settings = memorySettings()
+  const intro = createIntro(settings)
+  const saved = await intro.savePreferences({
+    language: 'zh-CN',
+    updateCheck: false,
+    sessionStorage: 'tree',
+    jobsOnClose: 'keep',
+  })
+  assert.deepEqual(saved, {
+    language: 'zh-CN',
+    updateCheck: false,
+    sessionStorage: 'tree',
+    jobsOnClose: 'keep',
+    completed: true,
+  })
+  assert.deepEqual(await intro.preferences(), saved)
+})

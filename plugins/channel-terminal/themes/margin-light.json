@@ -30,6 +30,24 @@
     "cell3": "48;2;223;224;246",
     "cell4": "48;2;203;205;240"
   },
+  "style": {
+    "screenMargin": 2,
+    "kvGap": 2,
+    "kvMaxGap": 4,
+    "kvAlign": "column",
+    "kvToggleLeft": "< ",
+    "kvToggleRight": " >",
+    "kvActiveKeyRole": "bold",
+    "kvActiveValueRole": "bold",
+    "kvInactiveKeyRole": "muted",
+    "kvInactiveValueRole": "faint",
+    "kvMarkerRole": "accent",
+    "kvCompactHeight": 13,
+    "kvTinyHeight": 9,
+    "kvMarginNarrowWidth": 28,
+    "kvMarginTinyWidth": 18,
+    "kvShortHint": "↑↓ · ←→ · Enter"
+  },
   "root": {
     "type": "column",
     "children": [

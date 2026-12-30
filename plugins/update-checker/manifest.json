@@ -1,0 +1,8 @@
+{
+  "name": "update-checker",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "provides": { "update": "1.0.0" },
+  "requires": { "settings": "^1.0.0" },
+  "idleRetire": true
+}

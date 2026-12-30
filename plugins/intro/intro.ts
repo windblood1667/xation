@@ -78,6 +78,20 @@ export function loadPresets(file: string = providersFile()): Preset[] {
   }
 }
 
+export interface IntroPreferences {
+  readonly language: IntroLanguage
+  readonly updateCheck: boolean
+  readonly sessionStorage: 'jsonl' | 'tree'
+  readonly jobsOnClose: 'stop' | 'keep'
+  readonly completed: boolean
+}
+
+export const SETTING_UI_LANGUAGE = 'ui.language'
+export const SETTING_UPDATE_CHECK = 'update.check'
+export const SETTING_DEFAULT_STORAGE = 'session.defaultStorage'
+export const SETTING_JOBS_ON_CLOSE = 'jobs.onClose'
+export const SETTING_INTRO_COMPLETED = 'intro.preferencesCompleted'
+
 export interface SettingsClient {
   call(method: string, payload?: unknown): Promise<unknown>
 }
@@ -97,6 +111,17 @@ const FIELD_DEFS: readonly {
   { key: 'model.model', labelKey: 'model', example: 'your-model' },
 ]
 
+export function parsePreferences(values: Record<string, string>): IntroPreferences {
+  const language: IntroLanguage = values[SETTING_UI_LANGUAGE] === 'zh-CN' ? 'zh-CN' : 'en'
+  const rawUpdate = (values[SETTING_UPDATE_CHECK] ?? '').trim().toLowerCase()
+  const updateCheck = rawUpdate !== 'false' && rawUpdate !== 'off' && rawUpdate !== '0'
+  const sessionStorage: 'jsonl' | 'tree' =
+    values[SETTING_DEFAULT_STORAGE] === 'tree' ? 'tree' : 'jsonl'
+  const jobsOnClose: 'stop' | 'keep' = values[SETTING_JOBS_ON_CLOSE] === 'keep' ? 'keep' : 'stop'
+  const completed = values[SETTING_INTRO_COMPLETED] === 'true'
+  return { language, updateCheck, sessionStorage, jobsOnClose, completed }
+}
+
 export function createIntro(settings: SettingsClient) {
   async function stored(): Promise<Record<string, string>> {
     return (await settings.call('all', {})) as Record<string, string>
@@ -106,6 +131,41 @@ export function createIntro(settings: SettingsClient) {
     const values = await stored()
     if (values['model.verified'] === 'false') return true
     return FIELD_DEFS.some((field) => (values[field.key] ?? '').trim().length === 0)
+  }
+
+  async function preferences(): Promise<IntroPreferences> {
+    return parsePreferences(await stored())
+  }
+
+  async function savePreferences(
+    input: Partial<Omit<IntroPreferences, 'completed'>> = {},
+  ): Promise<IntroPreferences> {
+    const current = await preferences()
+    const next: IntroPreferences = {
+      language:
+        input.language === 'zh-CN' || input.language === 'en' ? input.language : current.language,
+      updateCheck:
+        typeof input.updateCheck === 'boolean' ? input.updateCheck : current.updateCheck,
+      sessionStorage:
+        input.sessionStorage === 'tree' || input.sessionStorage === 'jsonl'
+          ? input.sessionStorage
+          : current.sessionStorage,
+      jobsOnClose:
+        input.jobsOnClose === 'keep' || input.jobsOnClose === 'stop'
+          ? input.jobsOnClose
+          : current.jobsOnClose,
+      completed: true,
+    }
+
+    await settings.call('set', { key: SETTING_UI_LANGUAGE, value: next.language })
+    await settings.call('set', {
+      key: SETTING_UPDATE_CHECK,
+      value: next.updateCheck ? 'true' : 'false',
+    })
+    await settings.call('set', { key: SETTING_DEFAULT_STORAGE, value: next.sessionStorage })
+    await settings.call('set', { key: SETTING_JOBS_ON_CLOSE, value: next.jobsOnClose })
+    await settings.call('set', { key: SETTING_INTRO_COMPLETED, value: 'true' })
+    return next
   }
 
   return {
@@ -127,6 +187,8 @@ export function createIntro(settings: SettingsClient) {
     },
 
     needsSetup,
+    preferences,
+    savePreferences,
 
     async submit(
       values: Record<string, unknown>,

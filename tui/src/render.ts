@@ -11,6 +11,7 @@ import { commandSuggestions, isKnownCommand } from './commands.ts'
 import { copyFor } from './copy.ts'
 import { animateScan } from './animation.ts'
 import { clampSelect, selectRows } from './select.ts'
+import { applyTextRole, formatKvRows, resolveKvStyle } from './kv.ts'
 import { TextSelection } from './text-selection.ts'
 import { padToWidth, stripAnsi, textWidth, truncate, wrap, wrapCells } from './wrap.ts'
 
@@ -682,16 +683,87 @@ export function createRenderer(
     const setup = state.setup
     if (setup === null) return []
     const copy = copyFor(layout.language)
+    const kv = resolveKvStyle(themeLayout.style, width)
+    const pad = kv.pad
+    const innerWidth = kv.innerWidth
 
     const title = setup.editingProvider ? `${copy.setup.editProvider} · ${setup.editingProvider}` : copy.setup.title
-    const lines: string[] = ['', `  ${theme.bold('xation')}`, `  ${theme.accent(title)}`, '']
-    const rowWidth = Math.max(1, width - 2)
+    const lines: string[] = ['', `${pad}${theme.bold('xation')}`, `${pad}${theme.accent(title)}`, '']
+    const rowWidth = Math.max(1, width - kv.margin)
     let hint = ''
 
+    if (setup.phase === 'language') {
+      lines.push(`${pad}${theme.bold(copy.setup.languageTitle)}`, '')
+      lines.push(`${pad}${theme.faint(copy.setup.languageBody)}`, '')
+      const rows = selectRows(
+        {
+          options: setup.presets.map((preset) => ({ label: preset.label })),
+          index: setup.presetIndex,
+          hoverIndex: hoverIndex('setup'),
+          width: rowWidth,
+        },
+        theme,
+      )
+      for (const row of rows) {
+        lines.push(`${pad}${row.text}`)
+        listHits.push({ area: 'setup', index: row.index, row: lines.length })
+      }
+      hint = copy.setup.selectConfirmExit
+    }
+
+    if (setup.phase === 'preferences') {
+      const compact = height < kv.kvCompactHeight
+      const tiny = height < kv.kvTinyHeight
+      const prefLines: string[] = []
+      const prefHits: { readonly index: number; readonly rowOffset: number }[] = []
+
+      if (!compact) prefLines.push('')
+      if (!tiny) {
+        prefLines.push(`${pad}${theme.bold('xation')}  ${theme.accent(truncate(title, Math.max(1, innerWidth - 8)))}`)
+      }
+      prefLines.push(`${pad}${theme.bold(truncate(copy.setup.preferencesTitle, innerWidth))}`)
+      if (!compact) {
+        prefLines.push(`${pad}${theme.faint(truncate(copy.setup.preferencesBody, innerWidth))}`, '')
+      }
+
+      const itemRows = formatKvRows(
+        setup.fields.map((field) => ({ key: field.label, value: field.value, toggle: true })),
+        setup.fieldIndex,
+        width,
+        themeLayout.style,
+        theme,
+      )
+
+      const reservedBottom = 1
+      const availableForItems = Math.max(1, height - reservedBottom - prefLines.length)
+      let startRow = 0
+      if (itemRows.length > availableForItems) {
+        const activeStart = itemRows.findIndex((row) => row.index === setup.fieldIndex)
+        const activeCount = itemRows.filter((row) => row.index === setup.fieldIndex).length
+        const anchor = activeStart < 0 ? 0 : activeStart
+        startRow = clamp(anchor - Math.floor((availableForItems - activeCount) / 2), 0, itemRows.length - availableForItems)
+      }
+      const visibleItems = itemRows.slice(startRow, startRow + availableForItems)
+      visibleItems.forEach((row) => {
+        prefLines.push(row.text)
+        prefHits.push({ index: row.index, rowOffset: prefLines.length })
+      })
+
+      for (const hit of prefHits) {
+        listHits.push({ area: 'setup', index: hit.index, row: hit.rowOffset })
+      }
+      while (prefLines.length < height - 1) prefLines.push('')
+      const shortHint = innerWidth < textWidth(copy.setup.preferencesHint)
+        ? kv.kvShortHint
+        : copy.setup.preferencesHint
+      prefLines.push(`${pad}${theme.faint(truncate(shortHint, innerWidth))}`)
+      return prefLines.slice(0, height)
+    }
+
     if (setup.phase === 'trust') {
-      lines.push(`  ${theme.bold(copy.setup.trustTitle)}`, '')
-      if ((setup.message ?? '').length > 0) lines.push(`  ${theme.accent(setup.message ?? '')}`, '')
-      lines.push(`  ${theme.faint(copy.setup.trustBody)}`, '')
+      lines.push(`${pad}${theme.bold(copy.setup.trustTitle)}`, '')
+      if ((setup.message ?? '').length > 0) lines.push(`${pad}${theme.accent(setup.message ?? '')}`, '')
+      lines.push(`${pad}${theme.faint(copy.setup.trustBody)}`, '')
       const rows = selectRows(
         {
           options: [{ label: copy.setup.trustYes }, { label: copy.setup.trustNo }],
@@ -702,7 +774,7 @@ export function createRenderer(
         theme,
       )
       for (const row of rows) {
-        lines.push(`  ${row.text}`)
+        lines.push(`${pad}${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
       hint = copy.setup.selectConfirmExit
@@ -721,18 +793,19 @@ export function createRenderer(
         theme,
       )
       for (const row of rows) {
-        lines.push(`  ${row.text}`)
+        lines.push(`${pad}${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
       hint = copy.setup.selectConfirmExit
     }
 
     if (setup.phase === 'credentials') {
-      lines.push(`  ${theme.bold(copy.setup.credentials)}  ${theme.faint(`${setup.fieldIndex + 1}/${setup.fields.length}`)}`, '')
+      lines.push(`${pad}${theme.bold(copy.setup.credentials)}  ${theme.faint(`${setup.fieldIndex + 1}/${setup.fields.length}`)}`, '')
       const labelWidth = Math.max(
         0,
         ...setup.fields.map((field) => textWidth(field.label)),
       )
+      const gap = ' '.repeat(kv.kvGap)
       setup.fields.forEach((field, index) => {
         listHits.push({ area: 'setup', index, row: lines.length + 1 })
         const current = index === setup.fieldIndex
@@ -741,7 +814,7 @@ export function createRenderer(
         const label = padToWidth(field.label, labelWidth)
 
         if (!current) {
-          lines.push(`  ${theme.muted(label)}  ${theme.faint(shown)}`)
+          lines.push(`${pad}  ${applyTextRole(theme, kv.kvInactiveKeyRole, label)}${gap}${applyTextRole(theme, kv.kvInactiveValueRole, shown)}`)
           return
         }
 
@@ -749,39 +822,45 @@ export function createRenderer(
         const before = shown.slice(0, cursor)
         const at = shown.slice(cursor, cursor + 1) || ' '
         const after = shown.slice(cursor + 1)
-        lines.push(`  ${theme.accent('> ')}${label}  ${before}${theme.reversed(at)}${after}`)
+        lines.push(`${pad}${applyTextRole(theme, kv.kvMarkerRole, '> ')}${applyTextRole(theme, kv.kvActiveKeyRole, label)}${gap}${before}${theme.reversed(at)}${after}`)
       })
-      if (setup.message !== null) lines.push('', `  ${theme.faint(setup.message)}`)
+      if (setup.message !== null) lines.push('', `${pad}${theme.faint(setup.message)}`)
       hint = copy.setup.continueBack
     }
 
     if (setup.phase === 'review') {
-      lines.push(`  ${theme.bold(copy.setup.credentials)}`, '')
-      for (const field of setup.fields) {
-        if (!field.secret) lines.push(`  ${field.label}  ${field.value}`)
-      }
+      lines.push(`${pad}${theme.bold(copy.setup.credentials)}`, '')
+      const reviewFields = setup.fields.filter((field) => !field.secret)
+      const reviewRows = formatKvRows(
+        reviewFields.map((field) => ({ key: field.label, value: field.value, toggle: false })),
+        -1,
+        width,
+        themeLayout.style,
+        theme,
+      )
+      for (const row of reviewRows) lines.push(row.text)
       lines.push('')
-      for (const line of wrap(setup.message ?? '', Math.max(1, width - 4))) {
+      for (const line of wrap(setup.message ?? '', Math.max(1, innerWidth))) {
         if (lines.length >= height - 2) break
-        lines.push(`  ${theme.accent(line)}`)
+        lines.push(`${pad}${theme.accent(line)}`)
       }
       hint = setup.editingProvider ? copy.setup.confirmEdit : copy.setup.confirmProvider
     }
 
     if (setup.phase === 'testing') {
-      lines.push(`  ${theme.bold(copy.setup.testing)}`, '')
+      lines.push(`${pad}${theme.bold(copy.setup.testing)}`, '')
       const frames = ['-', '\\', '|', '/']
       const frame = frames[Math.floor(Date.now() / 1000) % frames.length] ?? '-'
-      lines.push(`  ${theme.accent(`${frame} ${copy.setup.testingMessage}`)}`)
-      if (setup.message !== null) lines.push('', `  ${theme.faint(setup.message)}`)
+      lines.push(`${pad}${theme.accent(`${frame} ${copy.setup.testingMessage}`)}`)
+      if (setup.message !== null) lines.push('', `${pad}${theme.faint(setup.message)}`)
       hint = copy.setup.wait
     }
 
     if (setup.phase === 'failed') {
-      lines.push(`  ${theme.red(copy.setup.failed)}`, '')
-      const detail = wrap(setup.message ?? copy.setup.failedDetail, Math.max(10, width - 4))
+      lines.push(`${pad}${theme.red(copy.setup.failed)}`, '')
+      const detail = wrap(setup.message ?? copy.setup.failedDetail, Math.max(10, innerWidth))
       for (const line of detail.slice(0, Math.max(1, height - 10))) {
-        lines.push(`  ${theme.muted(line)}`)
+        lines.push(`${pad}${theme.muted(line)}`)
       }
       const rows = selectRows(
         {
@@ -793,14 +872,14 @@ export function createRenderer(
         theme,
       )
       for (const row of rows) {
-        lines.push(`  ${row.text}`)
+        lines.push(`${pad}${row.text}`)
         listHits.push({ area: 'setup', index: row.index, row: lines.length })
       }
       hint = copy.setup.selectConfirmBack
     }
 
     while (lines.length < height - 1) lines.push('')
-    lines.push(`  ${theme.faint(hint)}`)
+    lines.push(`${pad}${theme.faint(truncate(hint, innerWidth))}`)
 
     return lines.slice(0, height)
   }

@@ -8,6 +8,8 @@ export type LayoutLineStyle = 'plain' | 'accent' | 'muted' | 'faint' | 'surface'
 export type ComposerStyle = 'rules' | 'box' | 'minimal' | 'divider' | 'prompt'
 export type BannerStyle = 'editorial' | 'card' | 'minimal' | 'mascot' | 'off'
 export type TimelineStyle = 'margin' | 'stream'
+export type KvAlign = 'column' | 'spread'
+export type TextRole = 'ink' | 'accent' | 'muted' | 'faint' | 'bold' | 'green' | 'red' | 'cyan'
 
 export interface LayoutStyle {
   readonly composer?: ComposerStyle
@@ -21,6 +23,22 @@ export interface LayoutStyle {
   readonly spinnerFrames?: readonly string[]
   readonly timelineStyle?: TimelineStyle
   readonly modeHint?: boolean
+  readonly screenMargin?: number
+  readonly kvGap?: number
+  readonly kvMaxGap?: number
+  readonly kvAlign?: KvAlign
+  readonly kvToggleLeft?: string
+  readonly kvToggleRight?: string
+  readonly kvActiveKeyRole?: TextRole
+  readonly kvActiveValueRole?: TextRole
+  readonly kvInactiveKeyRole?: TextRole
+  readonly kvInactiveValueRole?: TextRole
+  readonly kvMarkerRole?: TextRole
+  readonly kvCompactHeight?: number
+  readonly kvTinyHeight?: number
+  readonly kvMarginNarrowWidth?: number
+  readonly kvMarginTinyWidth?: number
+  readonly kvShortHint?: string
 }
 
 export interface LayoutCondition {
@@ -94,6 +112,7 @@ export interface LayoutResult {
 const COMPOSER_STYLES: readonly ComposerStyle[] = ['rules', 'box', 'minimal', 'divider', 'prompt']
 const BANNER_STYLES: readonly BannerStyle[] = ['editorial', 'card', 'minimal', 'mascot', 'off']
 const TIMELINE_STYLES: readonly TimelineStyle[] = ['margin', 'stream']
+const TEXT_ROLES: readonly TextRole[] = ['ink', 'accent', 'muted', 'faint', 'bold', 'green', 'red', 'cyan']
 
 const LINE_STYLES: readonly LayoutLineStyle[] = [
   'plain',
@@ -221,6 +240,44 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
     if (raw.modeHint !== undefined && typeof raw.modeHint !== 'boolean') {
       return invalid(path + '.modeHint')
     }
+    const intRange = (key: string, min: number, max: number): number | undefined => {
+      const value = raw[key]
+      if (value === undefined) return undefined
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+        return invalid(`${path}.${key}`)
+      }
+      return value
+    }
+    const roleField = (key: string): TextRole | undefined => {
+      const value = raw[key]
+      if (value === undefined) return undefined
+      if (typeof value !== 'string' || !TEXT_ROLES.includes(value as TextRole)) {
+        return invalid(`${path}.${key}`)
+      }
+      return value as TextRole
+    }
+    const screenMargin = intRange('screenMargin', 0, 8)
+    const kvGap = intRange('kvGap', 1, 12)
+    const kvMaxGap = intRange('kvMaxGap', 1, 24)
+    if (kvGap !== undefined && kvMaxGap !== undefined && kvMaxGap < kvGap) {
+      return invalid(path + '.kvMaxGap')
+    }
+    const kvAlign = raw.kvAlign
+    if (kvAlign !== undefined && kvAlign !== 'column' && kvAlign !== 'spread') {
+      return invalid(path + '.kvAlign')
+    }
+    const kvToggleLeft = textField('kvToggleLeft', 8)
+    const kvToggleRight = textField('kvToggleRight', 8)
+    const kvActiveKeyRole = roleField('kvActiveKeyRole')
+    const kvActiveValueRole = roleField('kvActiveValueRole')
+    const kvInactiveKeyRole = roleField('kvInactiveKeyRole')
+    const kvInactiveValueRole = roleField('kvInactiveValueRole')
+    const kvMarkerRole = roleField('kvMarkerRole')
+    const kvCompactHeight = intRange('kvCompactHeight', 6, 40)
+    const kvTinyHeight = intRange('kvTinyHeight', 4, 20)
+    const kvMarginNarrowWidth = intRange('kvMarginNarrowWidth', 10, 80)
+    const kvMarginTinyWidth = intRange('kvMarginTinyWidth', 6, 60)
+    const kvShortHint = textField('kvShortHint', 64)
     return {
       ...(composer === undefined ? {} : { composer: composer as ComposerStyle }),
       ...(prompt === undefined ? {} : { prompt }),
@@ -233,6 +290,22 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
       ...(spinnerFrames === undefined ? {} : { spinnerFrames }),
       ...(timelineStyle === undefined ? {} : { timelineStyle: timelineStyle as TimelineStyle }),
       ...(raw.modeHint === undefined ? {} : { modeHint: raw.modeHint }),
+      ...(screenMargin === undefined ? {} : { screenMargin }),
+      ...(kvGap === undefined ? {} : { kvGap }),
+      ...(kvMaxGap === undefined ? {} : { kvMaxGap }),
+      ...(kvAlign === undefined ? {} : { kvAlign: kvAlign as KvAlign }),
+      ...(kvToggleLeft === undefined ? {} : { kvToggleLeft }),
+      ...(kvToggleRight === undefined ? {} : { kvToggleRight }),
+      ...(kvActiveKeyRole === undefined ? {} : { kvActiveKeyRole }),
+      ...(kvActiveValueRole === undefined ? {} : { kvActiveValueRole }),
+      ...(kvInactiveKeyRole === undefined ? {} : { kvInactiveKeyRole }),
+      ...(kvInactiveValueRole === undefined ? {} : { kvInactiveValueRole }),
+      ...(kvMarkerRole === undefined ? {} : { kvMarkerRole }),
+      ...(kvCompactHeight === undefined ? {} : { kvCompactHeight }),
+      ...(kvTinyHeight === undefined ? {} : { kvTinyHeight }),
+      ...(kvMarginNarrowWidth === undefined ? {} : { kvMarginNarrowWidth }),
+      ...(kvMarginTinyWidth === undefined ? {} : { kvMarginTinyWidth }),
+      ...(kvShortHint === undefined ? {} : { kvShortHint }),
     }
   }
 

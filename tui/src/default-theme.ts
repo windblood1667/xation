@@ -5,6 +5,24 @@ import type { LayoutTheme } from './layout.ts'
 export const DEFAULT_THEME_LAYOUT: LayoutTheme = {
   version: 1,
   name: 'default',
+  style: {
+    screenMargin: 2,
+    kvGap: 2,
+    kvMaxGap: 4,
+    kvAlign: 'column',
+    kvToggleLeft: '< ',
+    kvToggleRight: ' >',
+    kvActiveKeyRole: 'bold',
+    kvActiveValueRole: 'bold',
+    kvInactiveKeyRole: 'muted',
+    kvInactiveValueRole: 'faint',
+    kvMarkerRole: 'accent',
+    kvCompactHeight: 13,
+    kvTinyHeight: 9,
+    kvMarginNarrowWidth: 28,
+    kvMarginTinyWidth: 18,
+    kvShortHint: '↑↓ · ←→ · Enter',
+  },
   root: {
     type: 'column',
     children: [

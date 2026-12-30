@@ -45,6 +45,28 @@ await serve({
       if (intro === undefined) throw notReady(payload)
       return intro.status()
     },
+    preferences: (payload) => {
+      if (intro === undefined) throw notReady(payload)
+      return intro.preferences()
+    },
+    savePreferences: (payload) => {
+      if (intro === undefined) throw notReady(payload)
+      const input = (payload ?? {}) as Record<string, unknown>
+      return intro.savePreferences({
+        ...(input['language'] === 'en' || input['language'] === 'zh-CN'
+          ? { language: input['language'] }
+          : {}),
+        ...(typeof input['updateCheck'] === 'boolean'
+          ? { updateCheck: input['updateCheck'] }
+          : {}),
+        ...(input['sessionStorage'] === 'jsonl' || input['sessionStorage'] === 'tree'
+          ? { sessionStorage: input['sessionStorage'] }
+          : {}),
+        ...(input['jobsOnClose'] === 'stop' || input['jobsOnClose'] === 'keep'
+          ? { jobsOnClose: input['jobsOnClose'] }
+          : {}),
+      })
+    },
   },
   onReady(runtime) {
     intro = createIntro(runtime.client('settings'))
