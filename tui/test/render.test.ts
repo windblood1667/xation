@@ -3053,7 +3053,9 @@ test('Margin: input top and bottom rules both use the brand accent', () => {
   const accentRule = `\x1b[${MARGIN_DARK_COLORS.accent}m${'─'.repeat(measure)}`
   const faintRule = `\x1b[${MARGIN_DARK_COLORS.faint}m${'─'.repeat(measure)}`
   const output = terminal.output()
-  assert.equal(output.split(accentRule).length - 1, 2)
+  const accentLead = `\x1b[${MARGIN_DARK_COLORS.accent}m${'─'.repeat(4)}`
+  assert.equal(output.split(accentRule).length - 1, 1)
+  assert.ok(output.includes(accentLead) && output.includes('voice'))
   assert.equal(output.split(faintRule).length - 1, 0)
   renderer.close()
 })

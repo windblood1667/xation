@@ -4,7 +4,7 @@ import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
 import type { BlockStyle, LayoutBox, LayoutLineStyle, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme } from './layout.ts'
-import { computeLayout, layoutNaturalHeight, renderLayoutTemplate } from './layout.ts'
+import { computeLayout, layoutHasComponent, layoutNaturalHeight, renderLayoutTemplate } from './layout.ts'
 import { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 import { formatDuration, formatTokens, paintMetricText } from './format.ts'
 import { renderMarkdown } from './markdown.ts'
@@ -1346,6 +1346,10 @@ export function createRenderer(
     measure: (state) => composerHeight(state),
     render: (state, box) => renderComposerComponent(state, box),
   })
+  registerComponent('voice', {
+    measure: () => 0,
+    render: () => [],
+  })
   registerComponent('statusline', {
     measure: () => 1,
     render: (state, box) => {
@@ -1493,7 +1497,7 @@ export function createRenderer(
     startCol: number,
     row: number,
   ): string {
-    const show = themeLayout.style?.voiceButton === true || state.voice !== 'idle'
+    const show = layoutHasComponent(themeLayout.root, 'voice') || state.voice !== 'idle'
     if (!show || measure < 10) {
       voiceHit = null
       return paint(ruleChar.repeat(measure))

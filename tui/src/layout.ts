@@ -29,7 +29,6 @@ export interface LayoutStyle {
   readonly spinnerFrames?: readonly string[]
   readonly timelineStyle?: TimelineStyle
   readonly modeHint?: boolean
-  readonly voiceButton?: boolean
   readonly screenMargin?: number
   readonly kvGap?: number
   readonly kvMaxGap?: number
@@ -248,9 +247,6 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
     if (raw.modeHint !== undefined && typeof raw.modeHint !== 'boolean') {
       return invalid(path + '.modeHint')
     }
-    if (raw.voiceButton !== undefined && typeof raw.voiceButton !== 'boolean') {
-      return invalid(path + '.voiceButton')
-    }
     const intRange = (key: string, min: number, max: number): number | undefined => {
       const value = raw[key]
       if (value === undefined) return undefined
@@ -326,7 +322,6 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
       ...(spinnerFrames === undefined ? {} : { spinnerFrames }),
       ...(timelineStyle === undefined ? {} : { timelineStyle: timelineStyle as TimelineStyle }),
       ...(raw.modeHint === undefined ? {} : { modeHint: raw.modeHint }),
-      ...(raw.voiceButton === undefined ? {} : { voiceButton: raw.voiceButton }),
       ...(screenMargin === undefined ? {} : { screenMargin }),
       ...(kvGap === undefined ? {} : { kvGap }),
       ...(kvMaxGap === undefined ? {} : { kvMaxGap }),
@@ -565,5 +560,14 @@ export function renderLayoutTemplate(
   const remaining = Math.max(0, width - textWidth(prefix) - textWidth(suffix))
   const line = `${prefix}${' '.repeat(remaining)}${suffix}`
   return textWidth(line) > width ? truncate(line, width) : line
+}
+
+export function layoutHasComponent(node: LayoutNode, name: string): boolean {
+  if (node.type === 'component') return node.component === name
+  if (node.type === 'line') return false
+  if (node.type === 'split') {
+    return layoutHasComponent(node.wide, name) || layoutHasComponent(node.narrow, name)
+  }
+  return node.children.some((child) => layoutHasComponent(child, name))
 }
 

@@ -96,15 +96,57 @@ test('voice: transcribeAudioFile 发送 multipart 并返回文本，HTTP 错误�
   )
 })
 
-test('voice: 主题 style.voiceButton 校验与开关行为', () => {
-  const enabled = parseLayoutTheme({ ...DEFAULT_THEME_LAYOUT, style: { voiceButton: true } })
-  const disabled = parseLayoutTheme({ ...DEFAULT_THEME_LAYOUT, style: { voiceButton: false } })
-  assert.equal(enabled.style?.voiceButton, true)
-  assert.equal(disabled.style?.voiceButton, false)
-  assert.throws(() => parseLayoutTheme({ ...DEFAULT_THEME_LAYOUT, style: { voiceButton: 'yes' } }))
+test('voice: 主题通过布局树组件槽位决定是否常驻显示 voice 按钮', () => {
+  const themeWithVoice = parseLayoutTheme({
+    version: 1,
+    name: 'with-voice',
+    root: {
+      type: 'column',
+      children: [
+        { type: 'component', component: 'transcript', grow: 1 },
+        { type: 'component', component: 'voice', height: 'auto' },
+        { type: 'component', component: 'composer', height: 'auto' },
+        { type: 'component', component: 'statusline', height: 1 },
+      ],
+    },
+  })
+  assert.equal(themeWithVoice.name, 'with-voice')
+  const themeWithoutVoice = parseLayoutTheme({
+    version: 1,
+    name: 'without-voice',
+    root: {
+      type: 'column',
+      children: [
+        { type: 'component', component: 'transcript', grow: 1 },
+        { type: 'component', component: 'composer', height: 'auto' },
+        { type: 'component', component: 'statusline', height: 1 },
+      ],
+    },
+  })
+  let withoutBuf = ''
+  const withoutRenderer = createRenderer(
+    { columns: 80, rows: 16, write: (chunk) => { withoutBuf += chunk } },
+    { themeLayout: themeWithoutVoice },
+  )
+  withoutRenderer.render(initialState('fullscreen'))
+  assert.ok(!withoutBuf.includes('voice'))
+  withoutRenderer.close()
 })
 
 test('voice: TUI 边框渲染 voice / recording 闪烁 / recorded 状态并支持点击命中', () => {
+  const themeWithVoice = parseLayoutTheme({
+    version: 1,
+    name: 'with-voice',
+    root: {
+      type: 'column',
+      children: [
+        { type: 'component', component: 'transcript', grow: 1 },
+        { type: 'component', component: 'voice', height: 'auto' },
+        { type: 'component', component: 'composer', height: 'auto' },
+        { type: 'component', component: 'statusline', height: 1 },
+      ],
+    },
+  })
   let buf = ''
   const renderer = createRenderer(
     {
@@ -114,12 +156,7 @@ test('voice: TUI 边框渲染 voice / recording 闪烁 / recorded 状态并支�
         buf += chunk
       },
     },
-    {
-      themeLayout: {
-        ...DEFAULT_THEME_LAYOUT,
-        style: { ...DEFAULT_THEME_LAYOUT.style, voiceButton: true },
-      },
-    },
+    { themeLayout: themeWithVoice },
   )
 
   let state = initialState('fullscreen')

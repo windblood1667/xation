@@ -33,6 +33,7 @@ export const DEFAULT_THEME_LAYOUT: LayoutTheme = {
       { type: 'component', component: 'back-to-bottom', height: 'auto' },
       { type: 'component', component: 'suggestions', height: 'auto' },
       { type: 'component', component: 'ask', height: 'auto' },
+      { type: 'component', component: 'voice', height: 'auto' },
       { type: 'component', component: 'composer', height: 'auto' },
       { type: 'component', component: 'statusline', height: 1 },
       { type: 'component', component: 'shortcuts', height: 1 },
