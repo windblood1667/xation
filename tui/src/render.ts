@@ -67,6 +67,7 @@ export interface Renderer {
   hitAction(x: number, y: number): boolean
   hitScrollbar(x: number, y: number): ScrollbarHit | null
   hitComponent(x: number, y: number): UiComponentHit | null
+  hitVoice(x: number, y: number): boolean
   dragScrollbar(target: ScrollbarTarget, y: number, grabOffset: number): number | null
   scrollLimit(): number
   close(): void
@@ -371,6 +372,7 @@ export function createRenderer(
     readonly row: number
   }> = []
   let tabHits: Array<{ readonly index: number; readonly start: number; readonly end: number; readonly row: number }> = []
+  let voiceHit: { readonly row: number; readonly start: number; readonly end: number } | null = null
   let searchRow = 0
   let bottomRow = 0
   let actionRow = 0
@@ -1483,6 +1485,48 @@ export function createRenderer(
     return out
   }
 
+  function buildVoiceTopRule(
+    state: ViewState,
+    ruleChar: string,
+    measure: number,
+    paint: (text: string) => string,
+    startCol: number,
+    row: number,
+  ): string {
+    const show = layout.voiceButton === true || state.voice !== 'idle'
+    if (!show || measure < 10) {
+      voiceHit = null
+      return paint(ruleChar.repeat(measure))
+    }
+    const dot = state.animationFrame % 2 === 0 ? '●' : '○'
+    const labelText =
+      state.voice === 'recording'
+        ? `${dot} recording`
+        : state.voice === 'transcribing'
+          ? '… transcribing'
+          : state.voice === 'recorded'
+            ? 'recorded'
+            : 'voice'
+    const labelWidth = textWidth(labelText)
+    const badgeWidth = labelWidth + 2
+    if (measure < badgeWidth + 2) {
+      voiceHit = null
+      return paint(ruleChar.repeat(measure))
+    }
+    const lead = Math.min(4, Math.max(1, measure - badgeWidth - 1))
+    const tail = Math.max(0, measure - lead - badgeWidth)
+    const styled =
+      state.voice === 'recording'
+        ? `${theme.purple(dot)} ${theme.purple('recording')}`
+        : state.voice === 'transcribing'
+          ? `${theme.purple('…')} ${theme.faint('transcribing')}`
+          : state.voice === 'recorded'
+            ? theme.accent('recorded')
+            : theme.faint('voice')
+    voiceHit = { row, start: startCol + lead, end: startCol + lead + badgeWidth }
+    return `${paint(ruleChar.repeat(lead))} ${styled} ${paint(ruleChar.repeat(tail))}`
+  }
+
   function renderComposerComponent(state: ViewState, box: LayoutBox): string[] {
     const style = themeLayout.style
     const width = componentWidth(box)
@@ -1493,28 +1537,31 @@ export function createRenderer(
     const ask = state.ask
     const keepInput = ask?.keepInput === true
     const lines: string[] = []
+    voiceHit = null
     if (ask === null || keepInput) {
       inputRow = box.y + 2
+      const topRow = box.y + 1
       const active = !modal && !ask && state.focusCard < 0
       const saved = style?.prompt ?? layout.prompt
       if (composerStyle === 'divider') {
         const prompt = saved === 'Enter >' ? '> ' : saved
         inputInset = box.x + textWidth(prompt)
         const rule = theme.muted(ruleChar.repeat(width))
-        lines.push(rule)
+        lines.push(buildVoiceTopRule(state, ruleChar, width, theme.muted, box.x, topRow))
         lines.push(inputLine(state, width, active, theme.bold(prompt)))
         lines.push(rule)
       } else if (composerStyle === 'prompt') {
         const prompt = saved === 'Enter >' ? '> ' : saved
         inputInset = box.x + textWidth(prompt)
-        lines.push(theme.faint(ruleChar.repeat(width)))
+        lines.push(buildVoiceTopRule(state, ruleChar, width, theme.faint, box.x, topRow))
         lines.push(inputLine(state, width, active, prompt))
       } else if (composerStyle === 'box') {
         const innerWidth = Math.max(0, width - 2)
         const prompt = saved === 'Enter >' ? '> ' : saved
         inputInset = box.x + 1 + textWidth(prompt)
         const borderPaint = active ? theme.accent : theme.muted
-        lines.push(borderPaint(`╭${ruleChar.repeat(innerWidth)}╮`))
+        const topInner = buildVoiceTopRule(state, ruleChar, innerWidth, borderPaint, box.x + 1, topRow)
+        lines.push(`${borderPaint('╭')}${topInner}${borderPaint('╮')}`)
         lines.push(`${borderPaint('│')}${inputLine(state, innerWidth, active, prompt)}${borderPaint('│')}`)
         lines.push(borderPaint(`╰${ruleChar.repeat(innerWidth)}╯`))
       } else if (composerStyle === 'minimal') {
@@ -1523,7 +1570,7 @@ export function createRenderer(
         const measure = Math.max(0, width - 2 * inset)
         const prompt = saved === 'Enter >' ? '> ' : saved
         inputInset = box.x + inset + textWidth(prompt)
-        const topRule = space + theme.accent(ruleChar.repeat(measure))
+        const topRule = space + buildVoiceTopRule(state, ruleChar, measure, theme.accent, box.x + inset, topRow)
         const bottomRule = space + theme.faint(ruleChar.repeat(measure))
         lines.push(topRule)
         lines.push(space + theme.surface(inputLine(state, measure, active, prompt)))
@@ -1534,10 +1581,11 @@ export function createRenderer(
         const measure = width - 2 * inset
         const prompt = saved === '> ' || saved === 'Enter >' ? '' : saved
         inputInset = box.x + inset + textWidth(prompt)
-        const inputRule = space + theme.accent(ruleChar.repeat(measure))
-        lines.push(inputRule)
+        const topRule = space + buildVoiceTopRule(state, ruleChar, measure, theme.accent, box.x + inset, topRow)
+        const bottomRule = space + theme.accent(ruleChar.repeat(measure))
+        lines.push(topRule)
         lines.push(space + inputLine(state, measure, active, prompt))
-        lines.push(inputRule)
+        lines.push(bottomRule)
       }
     }
     if (ask !== null && !keepInput) lines.push('')
@@ -3166,6 +3214,12 @@ export function createRenderer(
         return { componentId: hit.componentId, actionId: hit.actionId }
       }
       return null
+    },
+
+    hitVoice(x, y) {
+      if (mode !== 'fullscreen' || x < 1 || voiceHit === null) return false
+      const column = x - 1
+      return y === voiceHit.row && column >= voiceHit.start && column < voiceHit.end
     },
 
     close() {

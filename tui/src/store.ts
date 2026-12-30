@@ -123,7 +123,10 @@ export interface ViewState {
   readonly compaction: ViewCompaction | null
   readonly tasks: readonly ViewTask[]
   readonly expandTasks: boolean
+  readonly voice: ViewVoiceState
 }
+
+export type ViewVoiceState = 'idle' | 'recording' | 'transcribing' | 'recorded'
 
 export type ViewTaskStatus = 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed'
 
@@ -199,6 +202,7 @@ export type ViewEvent =
   | { readonly type: 'tasks'; readonly items: readonly ViewTask[] }
   | { readonly type: 'tasks.toggle' }
   | { readonly type: 'tasks.clear' }
+  | { readonly type: 'voice'; readonly voice: ViewVoiceState }
 
 export function initialState(mode: ViewMode = 'inline'): ViewState {
   return {
@@ -230,6 +234,7 @@ export function initialState(mode: ViewMode = 'inline'): ViewState {
     compaction: null,
     tasks: [],
     expandTasks: false,
+    voice: 'idle',
   }
 }
 
@@ -446,6 +451,8 @@ export function applyEvent(state: ViewState, event: ViewEvent): ViewState {
       return { ...state, expandTasks: !state.expandTasks }
     case 'tasks.clear':
       return { ...state, tasks: [], expandTasks: false }
+    case 'voice':
+      return { ...state, voice: event.voice }
     case 'history':
       return {
         ...state,

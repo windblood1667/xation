@@ -14,6 +14,7 @@ export type {
   ViewStatus,
   ViewTask,
   ViewTaskStatus,
+  ViewVoiceState,
   ViewModal,
 } from './store.ts'
 export { applyEvent, blockBehaviorOf, defaultBlockBehavior, initialState } from './store.ts'

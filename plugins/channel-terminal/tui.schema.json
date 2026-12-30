@@ -60,6 +60,11 @@
       "default": "strict",
       "description": "隐藏提供商/模型的展示策略：strict 严格隐藏（默认，仅 JSON 与助手可见），tabs 在选择器里显示切换标签"
     },
+    "voiceButton": {
+      "enum": ["on", "off"],
+      "default": "on",
+      "description": "在输入框上边框左侧显示可点击的 voice 按钮；关闭后仍可使用 /voice 命令"
+    },
     "notify": {
       "enum": ["on", "off"],
       "description": "一轮结束后是否响铃提醒"

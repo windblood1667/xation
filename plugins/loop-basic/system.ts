@@ -23,6 +23,8 @@ const FALLBACK = [
   '',
   '可用工具：',
   '{{tools}}',
+  '',
+  '用户消息中以 `<voice>...</voice>` 包裹的内容全部来自语音输入转写，可能包含错别字或误识，请结合上下文理解。',
 ].join('\n')
 
 function defaultFile(): string {

@@ -110,6 +110,18 @@ test('config.hiddenModels.tabs: 允许选择器显示切换标签', () => {
   assert.equal(warning, null)
 })
 
+test('config.voiceButton.on: 默认在输入框上边框显示语音按钮', () => {
+  assert.equal(parseTuiConfig({}).config.voiceButton, 'on')
+  assert.equal(parseTuiConfig({ voiceButton: 'on' }).config.voiceButton, 'on')
+  assert.ok(parseTuiConfig({ voiceButton: 'invalid' }).warning)
+})
+
+test('config.voiceButton.off: 关闭上边框语音按钮', () => {
+  const { config, warning } = parseTuiConfig({ voiceButton: 'off' })
+  assert.equal(config.voiceButton, 'off')
+  assert.equal(warning, null)
+})
+
 test('config.prompt.custom: accepts a custom prompt', () => {
   const { config } = parseTuiConfig({ prompt: 'λ ' })
   assert.equal(config.prompt, 'λ ')

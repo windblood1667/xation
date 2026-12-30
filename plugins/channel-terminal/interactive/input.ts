@@ -44,6 +44,7 @@ import { createSessionCommands } from './session-commands.ts'
 import { createPickers } from './pickers.ts'
 import { createSettingsPanel } from './settings-panel.ts'
 import { createTurnRunner } from './turn-runner.ts'
+import { createVoiceController } from './voice-controller.ts'
 
 const KEY_SEQUENCE_FLUSH_MS = 30
 
@@ -125,6 +126,7 @@ export function runInteractive(shared: SharedState): void {
     closeAsk: dialogs.closeAsk,
     beginSetup: dialogs.beginSetup,
   })
+  const voice = createVoiceController(ctx)
 
   async function submit(text: string): Promise<void> {
     if (ctx.modelSwitch && !(await ctx.modelSwitch)) {
@@ -135,6 +137,23 @@ export function runInteractive(shared: SharedState): void {
     }
     panels.cancelIdleRecap()
 
+    if (text === '/voice' || text.startsWith('/voice ')) {
+      const arg = text.slice('/voice'.length).trim()
+      if (arg === 'cancel') {
+        voice.cancel()
+        return
+      }
+      if (arg === 'stop' && voice.isRecording()) {
+        voice.toggle()
+        return
+      }
+      if (arg.length > 0 && arg !== 'start') {
+        await voice.transcribeFile(arg)
+        return
+      }
+      voice.toggle()
+      return
+    }
     if (text === '/attach' || text.startsWith('/attach ')) {
       runner.handleAttach(text.slice('/attach'.length).trim())
       return
@@ -1086,6 +1105,10 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (key.type === 'mouse') {
+      if (ctx.renderer.hitVoice(key.x, key.y)) {
+        voice.toggle()
+        return
+      }
       const scrollbar = ctx.renderer.hitScrollbar(key.x, key.y)
       if (scrollbar !== null) {
         ctx.renderer.hover(key.x, key.y)
