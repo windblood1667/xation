@@ -414,6 +414,42 @@ export function createTurnRunner(
       lines.push(c.recapCurrent)
     }
 
+    const zh = ctx.tuiConfig.language === 'zh-CN'
+    const sbMode =
+      process.env['XATION_SANDBOX'] === 'off' || process.env['XATION_SANDBOX'] === 'require'
+        ? process.env['XATION_SANDBOX']
+        : 'preferred'
+    let sbLine: string
+    if (sbMode === 'off') {
+      sbLine = zh
+        ? '沙箱：已关闭（写入=否 · 网络=否 · 进程树=否）'
+        : 'Sandbox: off (write=no · network=no · processTree=no)'
+    } else if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) {
+      sbLine = zh
+        ? `沙箱：sandbox-exec [${sbMode}]（写入隔离=是 · 网络阻断=是 · 进程树=是）`
+        : `Sandbox: sandbox-exec [${sbMode}] (write=yes · network=yes · processTree=yes)`
+    } else if (process.platform === 'linux' && fs.existsSync('/usr/bin/bwrap')) {
+      sbLine = zh
+        ? `沙箱：bubblewrap [${sbMode}]（写入隔离=是 · 网络阻断=是 · 进程树=是）`
+        : `Sandbox: bubblewrap [${sbMode}] (write=yes · network=yes · processTree=yes)`
+    } else if (
+      process.platform === 'win32' &&
+      [
+        process.env['XATION_WIN_SANDBOX'] ?? '',
+        path.join(home, 'runtime', 'xation-win-sandbox.exe'),
+        path.join(path.dirname(process.execPath), 'xation-win-sandbox.exe'),
+      ].some((candidate) => candidate.length > 0 && fs.existsSync(candidate))
+    ) {
+      sbLine = zh
+        ? `沙箱：xation-win-sandbox（AppContainer） [${sbMode}]（写入隔离=是 · 网络阻断=是 · 进程树=是）`
+        : `Sandbox: xation-win-sandbox (AppContainer) [${sbMode}] (write=yes · network=yes · processTree=yes)`
+    } else {
+      sbLine = zh
+        ? `沙箱：${process.platform} 未检测到可用工具 [${sbMode}]（写入=否 · 网络=否 · 进程树=否）`
+        : `Sandbox: unavailable on ${process.platform} [${sbMode}] (write=no · network=no · processTree=no)`
+    }
+    lines.push(sbLine)
+
     const autoMode = stored['autocompact.mode'] ?? 'percent'
     if (autoMode === 'off') {
       lines.push(c.autoOff)

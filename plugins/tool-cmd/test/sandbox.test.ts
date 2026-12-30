@@ -1,7 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildSandbox, macProfile, SandboxUnavailableError } from '../sandbox.ts'
+import {
+  buildSandbox,
+  describeSandbox,
+  macProfile,
+  SandboxUnavailableError,
+} from '../sandbox.ts'
 
 test('sandbox: macOS 使用 sandbox-exec，禁止联网与工作区外写入', () => {
   const plan = buildSandbox('darwin', 'ls', ['-la'], '/tmp/ws', 'preferred', () => true)
@@ -22,6 +27,23 @@ test('sandbox: Linux 使用 bubblewrap 并禁网', () => {
   assert.equal(plan.sandboxed, true)
 })
 
+test('sandbox: Windows 使用 xation-win-sandbox（AppContainer）并阻断网络', () => {
+  const fakeHelper = 'C:/xation/runtime/xation-win-sandbox.exe'
+  const exists = (file: string) => file === fakeHelper
+  const env = { XATION_WIN_SANDBOX: fakeHelper }
+  const plan = buildSandbox('win32', 'git', ['status'], 'C:/ws', 'preferred', exists, env)
+  assert.equal(plan.program, fakeHelper)
+  assert.equal(plan.sandboxed, true)
+  assert.deepEqual(plan.args, ['--workspace', 'C:/ws', '--', 'git', 'status'])
+
+  const caps = describeSandbox('win32', 'preferred', exists, env)
+  assert.equal(caps.backend, 'xation-win-sandbox')
+  assert.equal(caps.writeIsolated, true)
+  assert.equal(caps.processTreeIsolated, true)
+  assert.equal(caps.networkBlocked, true)
+  assert.match(caps.summary, /AppContainer/)
+})
+
 test('sandbox: 没有工具时 auto 降级，require 拒绝', () => {
   const fallback = buildSandbox('win32', 'git', ['--version'], 'C:/ws', 'preferred', () => false)
   assert.equal(fallback.sandboxed, false)
@@ -33,8 +55,14 @@ test('sandbox: 没有工具时 auto 降级，require 拒绝', () => {
   )
 })
 
-test('sandbox: off 直接执行', () => {
+test('sandbox: off 直接执行且能力说明如实报告无隔离', () => {
   const plan = buildSandbox('darwin', 'ls', [], '/tmp/ws', 'off', () => true)
   assert.equal(plan.sandboxed, false)
   assert.equal(plan.program, 'ls')
+
+  const caps = describeSandbox('darwin', 'off', () => true)
+  assert.equal(caps.sandboxed, false)
+  assert.equal(caps.writeIsolated, false)
+  assert.equal(caps.networkBlocked, false)
+  assert.equal(caps.processTreeIsolated, false)
 })
