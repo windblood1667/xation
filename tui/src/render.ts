@@ -1493,7 +1493,7 @@ export function createRenderer(
     startCol: number,
     row: number,
   ): string {
-    const show = layout.voiceButton === true || state.voice !== 'idle'
+    const show = themeLayout.style?.voiceButton === true || state.voice !== 'idle'
     if (!show || measure < 10) {
       voiceHit = null
       return paint(ruleChar.repeat(measure))

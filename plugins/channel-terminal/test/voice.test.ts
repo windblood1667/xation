@@ -4,7 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { applyEvent, createRenderer, initialState } from '../../../tui/src/index.ts'
+import {
+  applyEvent,
+  createRenderer,
+  DEFAULT_THEME_LAYOUT,
+  initialState,
+  parseLayoutTheme,
+} from '../../../tui/src/index.ts'
 import {
   buildRecorderCommand,
   insertTextAtCursor,
@@ -90,6 +96,14 @@ test('voice: transcribeAudioFile 发送 multipart 并返回文本，HTTP 错误�
   )
 })
 
+test('voice: 主题 style.voiceButton 校验与开关行为', () => {
+  const enabled = parseLayoutTheme({ ...DEFAULT_THEME_LAYOUT, style: { voiceButton: true } })
+  const disabled = parseLayoutTheme({ ...DEFAULT_THEME_LAYOUT, style: { voiceButton: false } })
+  assert.equal(enabled.style?.voiceButton, true)
+  assert.equal(disabled.style?.voiceButton, false)
+  assert.throws(() => parseLayoutTheme({ ...DEFAULT_THEME_LAYOUT, style: { voiceButton: 'yes' } }))
+})
+
 test('voice: TUI 边框渲染 voice / recording 闪烁 / recorded 状态并支持点击命中', () => {
   let buf = ''
   const renderer = createRenderer(
@@ -100,7 +114,12 @@ test('voice: TUI 边框渲染 voice / recording 闪烁 / recorded 状态并支�
         buf += chunk
       },
     },
-    { layout: { voiceButton: true } },
+    {
+      themeLayout: {
+        ...DEFAULT_THEME_LAYOUT,
+        style: { ...DEFAULT_THEME_LAYOUT.style, voiceButton: true },
+      },
+    },
   )
 
   let state = initialState('fullscreen')

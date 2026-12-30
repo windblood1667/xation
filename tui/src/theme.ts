@@ -297,7 +297,6 @@ export interface LayoutOptions {
   readonly language: TuiLanguage
   readonly mouse: boolean
   readonly statusLine: StatusLineConfig
-  readonly voiceButton?: boolean
 }
 
 export type ScrollbarMode = 'always' | 'hidden' | 'overflow' | 'scrolling'
@@ -314,7 +313,6 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   language: 'zh-CN',
   mouse: true,
   statusLine: DEFAULT_STATUS_LINE,
-  voiceButton: false,
 }
 
 export function colorEnabled(): boolean {

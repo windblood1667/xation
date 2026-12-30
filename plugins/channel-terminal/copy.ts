@@ -270,7 +270,6 @@ const EN = {
     panelHeight: 'Panel height',
     scrollbar: 'Scrollbar',
     hiddenModels: 'Hidden models',
-    voiceButton: 'Voice button',
     suggestionLimit: 'Suggestions',
     autoRecap: 'Auto recap',
     recapModel: 'Recap model',

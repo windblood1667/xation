@@ -38,7 +38,6 @@ export interface TuiConfig {
   readonly panelHeight: number
   readonly scrollbar: TuiScrollbar
   readonly hiddenModels: TuiHiddenModels
-  readonly voiceButton: TuiNotify
   readonly notify: TuiNotify
   readonly copyOnSelect: TuiNotify
   readonly scrollOnSend: TuiNotify
@@ -78,7 +77,6 @@ export const DEFAULT_TUI_CONFIG: TuiConfig = {
   panelHeight: 8,
   scrollbar: 'overflow',
   hiddenModels: 'strict',
-  voiceButton: 'on',
   notify: 'off',
   copyOnSelect: 'off',
   scrollOnSend: 'on',
@@ -282,14 +280,6 @@ export function parseTuiConfig(raw: unknown): LoadedTuiConfig {
       'hiddenModels',
       HIDDEN_MODELS,
       DEFAULT_TUI_CONFIG.hiddenModels,
-      warnings,
-      copy,
-    ),
-    voiceButton: pickEnum(
-      source,
-      'voiceButton',
-      NOTIFY,
-      DEFAULT_TUI_CONFIG.voiceButton,
       warnings,
       copy,
     ),

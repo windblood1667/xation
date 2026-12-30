@@ -51,7 +51,6 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         kind: 'choice',
         values: ['strict', 'tabs'],
       },
-      { key: 'voiceButton', label: c.voiceButton, kind: 'boolean' },
       {
         key: 'suggestionLimit',
         label: c.suggestionLimit,
@@ -105,7 +104,6 @@ export function createSettingsPanel(ctx: InteractiveContext) {
       'panelHeight',
       'scrollbar',
       'hiddenModels',
-      'voiceButton',
     ]
     if (ctx.settingsTab === 1) return all.filter((item) => item.key.startsWith('recap.'))
     if (ctx.settingsTab === 2) return all.filter((item) => item.key.startsWith('approver.'))
@@ -134,7 +132,6 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     if (item.key === 'panelHeight') return String(ctx.tuiConfig.panelHeight)
     if (item.key === 'scrollbar') return ctx.tuiConfig.scrollbar
     if (item.key === 'hiddenModels') return ctx.tuiConfig.hiddenModels
-    if (item.key === 'voiceButton') return ctx.tuiConfig.voiceButton
     if (item.key === 'suggestionLimit') return String(ctx.tuiConfig.suggestionLimit)
     if (item.key === 'recap.enabled') return ctx.settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return ctx.settingsValues['recap.provider'] ?? 'current'
@@ -327,8 +324,6 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         saveSetting({ copyOnSelect: ctx.tuiConfig.copyOnSelect === 'on' ? 'off' : 'on' })
       } else if (item.key === 'scrollOnSend') {
         saveSetting({ scrollOnSend: ctx.tuiConfig.scrollOnSend === 'on' ? 'off' : 'on' })
-      } else if (item.key === 'voiceButton') {
-        saveSetting({ voiceButton: ctx.tuiConfig.voiceButton === 'on' ? 'off' : 'on' })
       } else {
         await saveStored(item.key, settingValue(item) === 'on' ? 'off' : 'on')
       }
