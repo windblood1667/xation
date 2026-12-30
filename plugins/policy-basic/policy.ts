@@ -81,7 +81,7 @@ export function createPolicy(
         return { decision: 'deny', reason: '当前模式禁止调用工具' }
       }
 
-      const ruled = ruleDecision(rules(), name)
+      const ruled = ruleDecision(rules(), name, input.args)
       if (ruled !== null) {
         return {
           decision: ruled,

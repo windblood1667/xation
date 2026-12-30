@@ -205,6 +205,53 @@ function extractArgReason(args: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
+export function extractCommandHeader(args: unknown): string {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return ''
+  const record = args as Record<string, unknown>
+  let raw = ''
+  if (typeof record['command'] === 'string') {
+    const rest = Array.isArray(record['args'])
+      ? record['args'].filter((item): item is string => typeof item === 'string').join(' ')
+      : ''
+    raw = rest.length > 0 ? `${record['command']} ${rest}` : record['command']
+  } else if (typeof record['cmd'] === 'string') raw = record['cmd']
+  else if (typeof record['program'] === 'string') {
+    const rest = Array.isArray(record['args'])
+      ? record['args'].filter((item): item is string => typeof item === 'string').join(' ')
+      : ''
+    raw = rest.length > 0 ? `${record['program']} ${rest}` : record['program']
+  }
+  const clean = sanitize(raw, false).trim()
+  if (clean.length === 0) return ''
+  const tokens = clean.split(/\s+/).filter((t) => t.length > 0)
+  const head = tokens[0] ?? ''
+  if (tokens.length >= 2 && /^(git|npm|pnpm|yarn|cargo|go|docker|kubectl|python|python3|node)$/i.test(head)) {
+    return `${head} ${tokens[1]}`
+  }
+  return head
+}
+
+export function permanentRulePattern(request: ApprovalRequest): string {
+  const header = extractCommandHeader(request.args)
+  if (request.kind === 'execute' && header.length > 0) {
+    return `${request.tool}:${header}*`
+  }
+  return request.tool
+}
+
+export function permanentAllowLabel(request: ApprovalRequest, language: TuiLanguage = 'en'): string {
+  const header = extractCommandHeader(request.args) || request.tool
+  return language === 'zh-CN'
+    ? `是，且不再询问 \`${header}\``
+    : `Yes and don't ask me again for \`${header}\``
+}
+
+export function permanentAllowConfirmLabel(language: TuiLanguage = 'en'): string {
+  return language === 'zh-CN'
+    ? '确定？再按一次 Enter 继续'
+    : 'Sure? Enter again to proceed'
+}
+
 export function approvalPrompt(
   request: ApprovalRequest,
   language: TuiLanguage = 'en',
@@ -234,8 +281,9 @@ export function approvalPrompt(
       request.kind === 'execute'
         ? copy.approval.allowCallSession
         : copy.approval.allowToolSession,
+      permanentAllowLabel(request, language),
       copy.approval.deny,
     ],
-    values: ['allow', 'allow-session', 'deny'],
+    values: ['allow', 'allow-session', 'allow-always', 'deny'],
   }
 }

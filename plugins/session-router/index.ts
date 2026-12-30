@@ -31,6 +31,16 @@ function clientBackend(name: string, client: Client): AttachedBackend {
     async remove(input) {
       return (await client.call('remove', input)) as { removed: boolean }
     },
+    ...(name === 'tree'
+      ? {
+          async tree(input: { sessionId: string }) {
+            return (await client.call('tree', input)) as Awaited<ReturnType<Router['tree']>>
+          },
+          async checkout(input: { sessionId: string; nodeId: string }) {
+            return (await client.call('checkout', input)) as { activeLeaf: string; records: number }
+          },
+        }
+      : {}),
   }
   return { backend, close: () => client.close() }
 }
@@ -57,6 +67,10 @@ const runtime = await serve({
     backends: () => currentRouter().backends(),
     storageOf: (payload) => currentRouter().storageOf(payload as Parameters<Router['storageOf']>[0]),
     convert: (payload) => currentRouter().convert(payload as Parameters<Router['convert']>[0]),
+    rename: (payload) => currentRouter().rename(payload as Parameters<Router['rename']>[0]),
+    search: (payload) => currentRouter().search(payload as Parameters<Router['search']>[0]),
+    tree: (payload) => currentRouter().tree(payload as Parameters<Router['tree']>[0]),
+    checkout: (payload) => currentRouter().checkout(payload as Parameters<Router['checkout']>[0]),
     remove: (payload) => currentRouter().remove(payload as Parameters<Router['remove']>[0]),
     describe: () => currentRouter().describe(),
   },

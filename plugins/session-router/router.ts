@@ -17,6 +17,7 @@ import type {
 interface IndexEntry {
   readonly storage: string
   readonly updatedAt: number
+  readonly title?: string
 }
 
 interface IndexData {
@@ -97,7 +98,14 @@ export function createRouter(options: RouterOptions): Router {
       const entry = value as Record<string, unknown>
       if (typeof entry['storage'] !== 'string') return null
       if (typeof entry['updatedAt'] !== 'number' || !Number.isFinite(entry['updatedAt'])) return null
-      sessions[id] = { storage: entry['storage'], updatedAt: entry['updatedAt'] }
+      const title = typeof entry['title'] === 'string' && entry['title'].trim().length > 0
+        ? entry['title'].trim()
+        : undefined
+      sessions[id] = {
+        storage: entry['storage'],
+        updatedAt: entry['updatedAt'],
+        ...(title === undefined ? {} : { title }),
+      }
     }
     return { version: 1, sessions }
   }
@@ -128,8 +136,20 @@ export function createRouter(options: RouterOptions): Router {
     fs.renameSync(temporary, indexFile)
   }
 
-  function setEntry(index: IndexData, sessionId: string, storage: string, updatedAt: number): void {
-    index.sessions[sessionId] = { storage, updatedAt }
+  function setEntry(
+    index: IndexData,
+    sessionId: string,
+    storage: string,
+    updatedAt: number,
+    title?: string | null,
+  ): void {
+    const existing = index.sessions[sessionId]?.title
+    const nextTitle = title === undefined ? existing : (title === null || title.length === 0 ? undefined : title)
+    index.sessions[sessionId] = {
+      storage,
+      updatedAt,
+      ...(nextTitle === undefined ? {} : { title: nextTitle }),
+    }
   }
 
   async function findStorage(sessionId: string): Promise<string | null> {
@@ -309,7 +329,11 @@ export function createRouter(options: RouterOptions): Router {
       if (changed) writeIndex(index)
       return Object.entries(index.sessions)
         .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
-        .map(([id, entry]) => ({ id, storage: entry.storage }))
+        .map(([id, entry]) => ({
+          id,
+          storage: entry.storage,
+          ...(entry.title === undefined ? {} : { title: entry.title }),
+        }))
     },
 
     async create(input) {
@@ -333,6 +357,103 @@ export function createRouter(options: RouterOptions): Router {
     },
 
     convert,
+
+    async rename({ sessionId, title }) {
+      const storage = await findStorage(sessionId)
+      if (storage === null) {
+        throw new Error(`找不到会话：${sessionId}`)
+      }
+      const cleaned = title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80)
+      const index = readIndex()
+      const current = index.sessions[sessionId]
+      setEntry(
+        index,
+        sessionId,
+        storage,
+        current?.updatedAt ?? now(),
+        cleaned.length > 0 ? cleaned : null,
+      )
+      writeIndex(index)
+      return { id: sessionId, title: cleaned.length > 0 ? cleaned : null }
+    },
+
+    async search({ query }) {
+      const needle = query.trim().toLowerCase()
+      if (needle.length === 0) return []
+      const { index, changed } = await refresh()
+      if (changed) writeIndex(index)
+      const hits: {
+        readonly id: string
+        readonly storage: string
+        readonly title?: string
+        readonly snippet: string
+        readonly matches: number
+      }[] = []
+      const entries = Object.entries(index.sessions).sort((left, right) => right[1].updatedAt - left[1].updatedAt)
+      for (const [id, entry] of entries) {
+        const backend = byName.get(entry.storage)
+        if (backend === undefined) continue
+        let matches = 0
+        let snippet = ''
+        if (id.toLowerCase().includes(needle)) matches += 1
+        if (entry.title !== undefined && entry.title.toLowerCase().includes(needle)) {
+          matches += 1
+          snippet = entry.title
+        }
+        const loaded = await backend.load({ sessionId: id })
+        if (loaded !== null) {
+          for (const record of loaded.records) {
+            const text = record.content
+            const lower = text.toLowerCase()
+            const pos = lower.indexOf(needle)
+            if (pos >= 0) {
+              matches += 1
+              if (snippet.length === 0) {
+                const start = Math.max(0, pos - 20)
+                const end = Math.min(text.length, pos + needle.length + 40)
+                snippet = text.slice(start, end).replace(/\s+/g, ' ').trim()
+              }
+            }
+          }
+        }
+        if (matches > 0) {
+          hits.push({
+            id,
+            storage: entry.storage,
+            ...(entry.title === undefined ? {} : { title: entry.title }),
+            snippet: snippet || id,
+            matches,
+          })
+        }
+      }
+      return hits
+    },
+
+    async tree({ sessionId }) {
+      const storage = await findStorage(sessionId)
+      if (storage === null) return null
+      const backend = backendOf(storage)
+      if (backend.tree === undefined) {
+        throw new Error(`存储后端 ${storage} 不支持树形分支导航`)
+      }
+      return backend.tree({ sessionId })
+    },
+
+    async checkout({ sessionId, nodeId }) {
+      const storage = await findStorage(sessionId)
+      if (storage === null) {
+        throw new Error(`找不到会话：${sessionId}`)
+      }
+      const backend = backendOf(storage)
+      if (backend.checkout === undefined) {
+        throw new Error(`存储后端 ${storage} 不支持树形分支切换`)
+      }
+      const result = await backend.checkout({ sessionId, nodeId })
+      const index = readIndex()
+      setEntry(index, sessionId, storage, now())
+      writeIndex(index)
+      return result
+    },
 
     async remove({ sessionId }) {
       const storage = await findStorage(sessionId)
@@ -358,6 +479,10 @@ export function createRouter(options: RouterOptions): Router {
           'backends',
           'storageOf',
           'convert',
+          'rename',
+          'search',
+          'tree',
+          'checkout',
           'remove',
           'describe',
         ],

@@ -6,8 +6,20 @@ import type { Client } from '../../sdk/src/index.ts'
 import { createPolicy } from './policy.ts'
 import type { DecideInput, Mode, Policy, SessionAllowInput, ToolKind } from './policy.ts'
 import { MODES } from './policy.ts'
-import { loadRules } from './permissions.ts'
+import { addRule, listRulesByScope, loadRules, PermissionError, removeRule } from './permissions.ts'
+import type { RuleBucket, RuleScope } from './permissions.ts'
 import { createReviewer } from './review.ts'
+
+function parseScope(value: unknown): RuleScope {
+  if (value === 'project') return 'project'
+  if (value === 'global' || value === undefined) return 'global'
+  throw new PermissionError(`未知作用域：${String(value)}`)
+}
+
+function parseBucket(value: unknown): RuleBucket {
+  if (value === 'allow' || value === 'ask' || value === 'deny') return value
+  throw new PermissionError(`未知规则分组：${String(value)}`)
+}
 
 function initialMode(): Mode {
   const value = process.env['XATION_MODE']
@@ -45,6 +57,23 @@ await serve({
     isPlanMode: () => current().isPlanMode(),
     modes: () => [...MODES],
     permissions: () => loadRules(),
+    permissionsByScope: () => listRulesByScope(),
+    addPermissionRule: (payload) => {
+      const input = (payload ?? {}) as { scope?: unknown; bucket?: unknown; pattern?: unknown }
+      return addRule({
+        scope: parseScope(input.scope),
+        bucket: parseBucket(input.bucket),
+        pattern: String(input.pattern ?? ''),
+      })
+    },
+    removePermissionRule: (payload) => {
+      const input = (payload ?? {}) as { scope?: unknown; bucket?: unknown; pattern?: unknown }
+      return removeRule({
+        scope: parseScope(input.scope),
+        bucket: parseBucket(input.bucket),
+        pattern: String(input.pattern ?? ''),
+      })
+    },
     allowForSession: (payload) => {
       if (typeof payload === 'string') return current().allowForSession(payload)
       const input = (payload ?? {}) as {

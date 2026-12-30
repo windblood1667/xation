@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { approvalPrompt } from '../approval.ts'
 
-test('审批提示显示工具、原因、参数与三项选择', () => {
+test('审批提示显示工具、原因、参数与四项选择（含永久允许）', () => {
   const prompt = approvalPrompt(
     {
       id: 'a1',
@@ -18,8 +18,13 @@ test('审批提示显示工具、原因、参数与三项选择', () => {
   assert.match(prompt.question, /run/)
   assert.match(prompt.question, /manual 模式需要确认/)
   assert.match(prompt.question, /npm/)
-  assert.deepEqual(prompt.options, ['允许本次', '本会话允许相同调用', '拒绝'])
-  assert.deepEqual(prompt.values, ['allow', 'allow-session', 'deny'])
+  assert.deepEqual(prompt.options, [
+    '允许本次',
+    '本会话允许相同调用',
+    '是，且不再询问 `npm test`',
+    '拒绝',
+  ])
+  assert.deepEqual(prompt.values, ['allow', 'allow-session', 'allow-always', 'deny'])
 })
 
 test('审批提示支持英文并清理控制字符', () => {
@@ -37,7 +42,9 @@ test('审批提示支持英文并清理控制字符', () => {
   assert.match(prompt.question, /Allow run/)
   assert.doesNotMatch(prompt.question, /\u001b|\u0007/)
   assert.equal(prompt.options[0], 'Allow once')
-  assert.equal(prompt.values[2], 'deny')
+  assert.match(prompt.options[2] ?? '', /^Yes and don't ask me again for `echo`$/)
+  assert.equal(prompt.values[2], 'allow-always')
+  assert.equal(prompt.values[3], 'deny')
 })
 
 test('审批提示对非命令工具说明本会话允许整个工具', () => {

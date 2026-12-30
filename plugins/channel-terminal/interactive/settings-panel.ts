@@ -155,6 +155,9 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     ctx.settingsIndex = clampSelect(ctx.settingsIndex, items.length)
     const theme = createTheme(colorEnabled(), ctx.colors())
     const editing = ctx.settingsEdit
+    const kvStyle = ctx.themeLayout().style
+    const kvGap = Math.max(1, kvStyle?.kvGap ?? 2)
+    const kvSpacer = ' '.repeat(kvGap)
     const labelWidth = Math.max(0, ...items.map((item) => textWidth(item.label)))
     const currentLabel = padToWidth(items[ctx.settingsIndex]?.label ?? '', labelWidth)
     const input =
@@ -167,12 +170,12 @@ export function createSettingsPanel(ctx: InteractiveContext) {
                 : editing.input.value,
             cursor: editing.input.cursor,
             placeholder: '',
-            prefix: `${currentLabel}  `,
+            prefix: `${currentLabel}${kvSpacer}`,
           }
     const rows = selectRows(
       {
         options: items.map((item) => ({
-          label: padToWidth(item.label, labelWidth),
+          label: `${padToWidth(item.label, labelWidth)}${kvSpacer}`,
           description: settingDisplay(item),
         })),
         index: ctx.settingsIndex,
