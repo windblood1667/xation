@@ -17,6 +17,15 @@ export interface BlockStyle {
   readonly color?: LayoutLineStyle
 }
 
+export type TitleBarState = 'idle' | 'working' | 'waiting' | 'done' | 'error'
+
+export interface TitleBarStyle {
+  readonly enabled?: boolean
+  readonly template?: string
+  readonly icons?: Readonly<Partial<Record<TitleBarState, string>>>
+  readonly spinnerFrames?: readonly string[]
+}
+
 export interface LayoutStyle {
   readonly composer?: ComposerStyle
   readonly prompt?: string
@@ -46,6 +55,7 @@ export interface LayoutStyle {
   readonly kvMarginTinyWidth?: number
   readonly kvShortHint?: string
   readonly blocks?: Readonly<Record<string, BlockStyle>>
+  readonly titleBar?: TitleBarStyle
 }
 
 export interface LayoutCondition {
@@ -118,6 +128,7 @@ export interface LayoutResult {
 
 const COMPOSER_STYLES: readonly ComposerStyle[] = ['rules', 'box', 'minimal', 'divider', 'prompt']
 const BANNER_STYLES: readonly BannerStyle[] = ['editorial', 'card', 'minimal', 'mascot', 'off']
+const TITLE_BAR_STATES: readonly TitleBarState[] = ['idle', 'working', 'waiting', 'done', 'error']
 const TIMELINE_STYLES: readonly TimelineStyle[] = ['margin', 'stream']
 const TEXT_ROLES: readonly TextRole[] = ['ink', 'accent', 'muted', 'faint', 'bold', 'green', 'red', 'cyan']
 
@@ -310,6 +321,56 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
         }
       }
     }
+    let titleBar: TitleBarStyle | undefined
+    if (raw.titleBar !== undefined) {
+      if (!isRecord(raw.titleBar)) return invalid(path + '.titleBar')
+      const entry = raw.titleBar
+      if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') {
+        return invalid(path + '.titleBar.enabled')
+      }
+      if (
+        entry.template !== undefined &&
+        (!singleLine(entry.template) || entry.template.length > 128)
+      ) {
+        return invalid(path + '.titleBar.template')
+      }
+      let titleIcons: Partial<Record<TitleBarState, string>> | undefined
+      if (entry.icons !== undefined) {
+        if (!isRecord(entry.icons)) return invalid(path + '.titleBar.icons')
+        titleIcons = {}
+        for (const [key, icon] of Object.entries(entry.icons)) {
+          if (!TITLE_BAR_STATES.includes(key as TitleBarState)) {
+            return invalid(`${path}.titleBar.icons.${key}`)
+          }
+          if (!singleLine(icon) || icon.length === 0 || icon.length > 8) {
+            return invalid(`${path}.titleBar.icons.${key}`)
+          }
+          titleIcons[key as TitleBarState] = icon
+        }
+      }
+      let titleSpinnerFrames: string[] | undefined
+      if (entry.spinnerFrames !== undefined) {
+        if (
+          !Array.isArray(entry.spinnerFrames) ||
+          entry.spinnerFrames.length === 0 ||
+          entry.spinnerFrames.length > 16
+        ) {
+          return invalid(path + '.titleBar.spinnerFrames')
+        }
+        titleSpinnerFrames = entry.spinnerFrames.map((item, i) => {
+          if (!singleLine(item) || item.length === 0 || item.length > 4) {
+            return invalid(`${path}.titleBar.spinnerFrames[${i}]`)
+          }
+          return item
+        })
+      }
+      titleBar = {
+        ...(entry.enabled === undefined ? {} : { enabled: entry.enabled }),
+        ...(entry.template === undefined ? {} : { template: entry.template }),
+        ...(titleIcons === undefined ? {} : { icons: titleIcons }),
+        ...(titleSpinnerFrames === undefined ? {} : { spinnerFrames: titleSpinnerFrames }),
+      }
+    }
     return {
       ...(composer === undefined ? {} : { composer: composer as ComposerStyle }),
       ...(prompt === undefined ? {} : { prompt }),
@@ -339,6 +400,7 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
       ...(kvMarginTinyWidth === undefined ? {} : { kvMarginTinyWidth }),
       ...(kvShortHint === undefined ? {} : { kvShortHint }),
       ...(blocks === undefined ? {} : { blocks }),
+      ...(titleBar === undefined ? {} : { titleBar }),
     }
   }
 

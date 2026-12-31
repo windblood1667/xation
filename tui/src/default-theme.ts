@@ -22,6 +22,18 @@ export const DEFAULT_THEME_LAYOUT: LayoutTheme = {
     kvMarginNarrowWidth: 28,
     kvMarginTinyWidth: 18,
     kvShortHint: '↑↓ · ←→ · Enter',
+    titleBar: {
+      enabled: true,
+      template: '{icon} {app} · {cwd}',
+      icons: {
+        idle: '◇',
+        working: '◇',
+        waiting: '◆',
+        done: '✓',
+        error: '×',
+      },
+      spinnerFrames: ['◇', '◇', '◇', '◈', '◆', '◈'],
+    },
   },
   root: {
     type: 'column',

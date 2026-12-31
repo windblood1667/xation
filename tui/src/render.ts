@@ -1962,8 +1962,8 @@ export function createRenderer(
         appendBody(`${gutter}${theme.faint('└ ')}${compactionLine(state, width - margin - 2)}`, Infinity)
       }
     } else if (state.busy) {
-      const frames = style?.spinnerFrames ?? (streamTimeline ? ['·', '✢', '✳', '✶', '✻', '✽'] : ['-', '\\', '|', '/'])
-      const frame = frames[Math.floor(state.status.elapsedMs / 160) % frames.length] ?? frames[0] ?? '·'
+      const frames = style?.spinnerFrames ?? (streamTimeline ? ['◇', '◇', '◇', '◈', '◆', '◈'] : ['-', '\\', '|', '/'])
+      const frame = frames[Math.floor(state.status.elapsedMs / 160) % frames.length] ?? frames[0] ?? '◇'
       const working = fillFormat(layout.workingFormat, {
         time: formatDuration(state.status.elapsedMs),
         tokens: formatTokens(state.status.tokens),

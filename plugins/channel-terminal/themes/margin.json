@@ -46,7 +46,19 @@
     "kvTinyHeight": 9,
     "kvMarginNarrowWidth": 28,
     "kvMarginTinyWidth": 18,
-    "kvShortHint": "↑↓ · ←→ · Enter"
+    "kvShortHint": "↑↓ · ←→ · Enter",
+    "titleBar": {
+      "enabled": true,
+      "template": "{icon} {app} · {cwd}",
+      "icons": {
+        "idle": "◇",
+        "working": "◇",
+        "waiting": "◆",
+        "done": "✓",
+        "error": "×"
+      },
+      "spinnerFrames": ["◇", "◇", "◇", "◈", "◆", "◈"]
+    }
   },
   "root": {
     "type": "column",

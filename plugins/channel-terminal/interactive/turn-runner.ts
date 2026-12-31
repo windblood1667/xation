@@ -98,6 +98,7 @@ export function createTurnRunner(
       ctx.set({ type: 'scroll', scroll: 0 })
       ctx.renderer.scrollToBottom()
     }
+    ctx.setTitleOutcome('idle')
     ctx.set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
     ctx.set({ type: 'busy', busy: true })
 
@@ -258,6 +259,7 @@ export function createTurnRunner(
       }
       if (ctx.askData !== null) dialogs.closeAsk()
       ctx.active = null
+      ctx.setTitleOutcome(failed ? 'error' : controller.signal.aborted ? 'idle' : 'done')
       ctx.set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
       ctx.set({ type: 'busy', busy: false })
       if (ctx.state.setup === null && !failed) ctx.hooks.scheduleIdleRecap()

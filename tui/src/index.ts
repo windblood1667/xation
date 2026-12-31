@@ -54,8 +54,19 @@ export { applyKey, createEditor } from './editor.ts'
 export type { InlineInput, InlineResult } from './inline.ts'
 export { createInlineInput, inlineInputKey, renderInlineInput } from './inline.ts'
 export { configPath, readMode, writeMode } from './config.ts'
-export type { BlockStyle, KvAlign, LayoutCondition, LayoutContainer, LayoutDirection, LayoutLine, LayoutNode, LayoutSize, LayoutSlot, LayoutSplit, LayoutStyle, LayoutTheme, TextRole } from './layout.ts'
+export type { BlockStyle, KvAlign, LayoutCondition, LayoutContainer, LayoutDirection, LayoutLine, LayoutNode, LayoutSize, LayoutSlot, LayoutSplit, LayoutStyle, LayoutTheme, TextRole, TitleBarState, TitleBarStyle } from './layout.ts'
 export { parseLayoutTheme } from './layout.ts'
+export {
+  DEFAULT_TITLE_BAR_ICONS,
+  DEFAULT_TITLE_BAR_TEMPLATE,
+  DEFAULT_TITLE_SPINNER_FRAMES,
+  encodeTerminalTitle,
+  formatTerminalTitle,
+  resetTerminalTitle,
+  resolveTitleBarStyle,
+  titleIconFor,
+} from './title-bar.ts'
+export type { ResolvedTitleBarStyle, TitleBarContext } from './title-bar.ts'
 export { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 export type { KvItem, KvRow, ResolvedKvStyle } from './kv.ts'
 export { applyTextRole, formatKvRows, resolveKvStyle } from './kv.ts'
