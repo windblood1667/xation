@@ -35,7 +35,7 @@ import {
   splitForCompaction,
 } from './compaction.ts'
 import type { AutocompactInput } from './compaction.ts'
-import { filterHooks, hookEntries, loadHooks, runHooks } from './hooks.ts'
+import { filterHooks, hookEntries, loadHooks, runHooksAsync } from './hooks.ts'
 import {
   extensionStateFile,
   loadExtensionState,
@@ -795,11 +795,15 @@ export function createTurn(
     const skills = toolVisibility === 'none' ? [] : enabledSkills()
     const hooks = enabledHooks()
     let userText = runningGoal ? payload.text : expandCommand(payload.text, loadCommands())
-    const promptHook = runHooks(hooks, {
-      event: 'UserPromptSubmit',
-      prompt: userText,
-      cwd: process.cwd(),
-    })
+    const promptHook = await runHooksAsync(
+      hooks,
+      {
+        event: 'UserPromptSubmit',
+        prompt: userText,
+        cwd: process.cwd(),
+      },
+      { signal: context.signal },
+    )
 
     if (promptHook.blocked) {
       yield { type: 'text', text: copy.promptHookBlocked(promptHook.output) }
@@ -1069,7 +1073,11 @@ export function createTurn(
           appendAutoMemory(`用户：${userText.slice(0, 120)}；回答：${answer.slice(0, 120)}`)
         }
 
-        const stopHook = runHooks(hooks, { event: 'Stop', cwd: process.cwd() })
+        const stopHook = await runHooksAsync(
+          hooks,
+          { event: 'Stop', cwd: process.cwd() },
+          { signal: context.signal },
+        )
         if (stopHook.output.length > 0) {
           yield { type: 'text', text: `\n[hook] ${stopHook.output}` }
         }
@@ -1092,12 +1100,16 @@ export function createTurn(
         const isSkill = call.name === 'skill'
         const isAsk = call.name === 'ask'
         const startedAt = Date.now()
-        const preHook = runHooks(hooks, {
-          event: 'PreToolUse',
-          tool: call.name,
-          args: JSON.stringify(call.args),
-          cwd: process.cwd(),
-        })
+        const preHook = await runHooksAsync(
+          hooks,
+          {
+            event: 'PreToolUse',
+            tool: call.name,
+            args: JSON.stringify(call.args),
+            cwd: process.cwd(),
+          },
+          { signal: context.signal },
+        )
 
         try {
           await events.call('publish', {
@@ -1364,12 +1376,16 @@ export function createTurn(
         }
 
         if (!preHook.blocked) {
-          const postHook = runHooks(hooks, {
-            event: 'PostToolUse',
-            tool: call.name,
-            args: JSON.stringify(call.args),
-            cwd: process.cwd(),
-          })
+          const postHook = await runHooksAsync(
+            hooks,
+            {
+              event: 'PostToolUse',
+              tool: call.name,
+              args: JSON.stringify(call.args),
+              cwd: process.cwd(),
+            },
+            { signal: context.signal },
+          )
           if (postHook.blocked) blocked = true
           if (postHook.output.length > 0) output += `\n[hook] ${postHook.output}`
         }

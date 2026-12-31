@@ -15,7 +15,7 @@ import type { SubagentCopy, SubagentLanguage } from './copy.ts'
 import { loadExtensionState } from './extension-state.ts'
 import { loadAgents, loadSkills, skillToolDescription } from './extensions.ts'
 import type { AgentDefinition, Skill } from './extensions.ts'
-import { filterHooks, loadHooks, runHooks } from './hooks.ts'
+import { filterHooks, loadHooks, runHooksAsync } from './hooks.ts'
 import type { LoadedHooks } from './hooks.ts'
 import type { ToolSources } from './sources.ts'
 
@@ -520,12 +520,16 @@ export function createSubagents(deps: SubagentDeps): Subagents {
               ? (call.args as Record<string, unknown>)
               : {}
           const allowed = allowedTool(definition, call.name)
-          const preHook = runHooks(options.hooks, {
-            event: 'PreToolUse',
-            tool: call.name,
-            args: JSON.stringify(callArgs),
-            cwd: deps.workspace(),
-          })
+          const preHook = await runHooksAsync(
+            options.hooks,
+            {
+              event: 'PreToolUse',
+              tool: call.name,
+              args: JSON.stringify(callArgs),
+              cwd: deps.workspace(),
+            },
+            { signal: parentSignal },
+          )
 
           if (preHook.blocked) {
             failed = true
@@ -627,12 +631,16 @@ export function createSubagents(deps: SubagentDeps): Subagents {
           }
 
           if (!preHook.blocked) {
-            const postHook = runHooks(options.hooks, {
-              event: 'PostToolUse',
-              tool: call.name,
-              args: JSON.stringify(callArgs),
-              cwd: deps.workspace(),
-            })
+            const postHook = await runHooksAsync(
+              options.hooks,
+              {
+                event: 'PostToolUse',
+                tool: call.name,
+                args: JSON.stringify(callArgs),
+                cwd: deps.workspace(),
+              },
+              { signal: parentSignal },
+            )
             if (postHook.output.length > 0) output += `\n[hook] ${postHook.output}`
           }
 

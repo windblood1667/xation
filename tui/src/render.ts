@@ -1655,24 +1655,27 @@ export function createRenderer(
         const title = style?.bannerTitle ?? 'xation'
         const topLabel = ` ${title} `
         const topFill = Math.max(0, cardWidth - 3 - textWidth(topLabel))
-        const row = (text: string): string =>
-          `${space}${theme.accent('│')} ${padToWidth(truncate(text, inner), inner)} ${theme.accent('│')}`
-        const kv = (label: string, value: string): string =>
-          row(`${padToWidth(label, 10)}${truncate(value, Math.max(1, inner - 10))}`)
+        const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
+        const cardRow = (text: string): string =>
+          `${space}${theme.accent('│')} ${padToWidth(text, inner)} ${theme.accent('│')}`
+        const kv = (label: string, value: string): string[] => {
+          const prefix = padToWidth(label, 10)
+          return fitLines(value, inner, overflow, prefix).map((l) => cardRow(l))
+        }
         body.push(
           '',
           `${space}${theme.accent('╭' + ruleChar)}${theme.bold(theme.accent(topLabel))}${theme.accent(ruleChar.repeat(topFill) + '╮')}`,
-          kv(copy.empty.project, state.cwd || '.'),
-          kv(copy.empty.model, state.status.model || copy.empty.notConfigured),
-          kv(copy.empty.plugins, String(state.plugins.length)),
+          ...kv(copy.empty.project, state.cwd || '.'),
+          ...kv(copy.empty.model, state.status.model || copy.empty.notConfigured),
+          ...kv(copy.empty.plugins, String(state.plugins.length)),
           `${space}${theme.accent('╰' + ruleChar.repeat(Math.max(0, cardWidth - 2)) + '╯')}`,
           '',
         )
         if (baseHeight + bodyGap >= 14) {
-          body.push(
-            `${space}${theme.faint(truncate(copy.empty.startHint, measure))}`,
-            '',
-          )
+          for (const line of fitLines(copy.empty.startHint, measure, overflow)) {
+            body.push(`${space}${theme.faint(line)}`)
+          }
+          body.push('')
         }
       } else if (bannerStyle === 'minimal') {
         const title = style?.bannerTitle ?? 'xation'
@@ -2153,10 +2156,11 @@ export function createRenderer(
           const width = componentWidth(box)
           const clean = (value: string): string =>
             stripAnsi(value).replace(/\p{Cc}/gu, ' ')
-          lines = [theme.accent(truncate(clean(contributed.title), width))]
+          const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
+          lines = fitLines(clean(contributed.title), width, overflow).map((l) => theme.accent(l))
           for (const bodyLine of contributed.body.split('\n')) {
-            for (const wrapped of wrap(clean(bodyLine), width)) {
-              lines.push(theme.muted(truncate(wrapped, width)))
+            for (const wrapped of fitLines(clean(bodyLine), width, overflow)) {
+              lines.push(theme.muted(wrapped))
             }
           }
           if (contributed.actions !== undefined && contributed.actions.length > 0) {
@@ -2228,10 +2232,11 @@ export function createRenderer(
     const width = componentWidth(box)
     const clean = (value: string): string =>
       stripAnsi(value).replace(/\p{Cc}/gu, ' ')
-    const lines = [theme.accent(truncate(clean(contributed.title), width))]
+    const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
+    const lines = fitLines(clean(contributed.title), width, overflow).map((l) => theme.accent(l))
     for (const bodyLine of contributed.body.split('\n')) {
-      for (const wrapped of wrap(clean(bodyLine), width)) {
-        lines.push(theme.muted(truncate(wrapped, width)))
+      for (const wrapped of fitLines(clean(bodyLine), width, overflow)) {
+        lines.push(theme.muted(wrapped))
       }
     }
     if (contributed.actions !== undefined && contributed.actions.length > 0) {

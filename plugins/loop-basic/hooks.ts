@@ -47,13 +47,36 @@ const EVENTS: readonly HookEvent[] = [
   'Stop',
 ]
 
-function files(): string[] {
+function isDirectoryTrusted(directory: string): boolean {
+  const file = process.env['XATION_TRUST_FILE'] ?? path.join(xationHome(), 'trust.json')
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      directories?: Record<string, unknown>
+    }
+    if (parsed.directories === null || typeof parsed.directories !== 'object') return false
+    const resolved = path.resolve(directory)
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    const entry = parsed.directories[key]
+    return entry === true || (typeof entry === 'object' && entry !== null)
+  } catch {
+    // 没有信任文件或文件损坏时一律按未信任处理
+    return false
+  }
+}
+
+function files(cwd: string = process.cwd()): { targets: string[]; skippedUntrusted: string | null } {
   const override = process.env['XATION_HOOKS_FILE']
-  if (override !== undefined && override.length > 0) return [override]
-  return [
-    path.join(xationHome(), 'hooks.json'),
-    path.join(process.cwd(), '.xation', 'hooks.json'),
-  ]
+  if (override !== undefined && override.length > 0) return { targets: [override], skippedUntrusted: null }
+  const targets = [path.join(xationHome(), 'hooks.json')]
+  const projectFile = path.join(path.resolve(cwd), '.xation', 'hooks.json')
+  if (fs.existsSync(projectFile)) {
+    if (isDirectoryTrusted(cwd)) {
+      targets.push(projectFile)
+      return { targets, skippedUntrusted: null }
+    }
+    return { targets, skippedUntrusted: projectFile }
+  }
+  return { targets, skippedUntrusted: null }
 }
 
 function readRules(file: string): { config: HookConfig; warning: string | null } {
@@ -89,11 +112,15 @@ function readRules(file: string): { config: HookConfig; warning: string | null }
   }
 }
 
-export function loadHooks(targets: string[] = files()): LoadedHooks {
+export function loadHooks(targets?: string[]): LoadedHooks {
   const config: Record<string, HookRule[]> = {}
   const warnings: string[] = []
+  const resolved = targets === undefined ? files() : { targets, skippedUntrusted: null }
+  if (resolved.skippedUntrusted !== null) {
+    warnings.push(`跳过未信任目录的项目钩子：${resolved.skippedUntrusted}`)
+  }
 
-  for (const file of targets) {
+  for (const file of resolved.targets) {
     if (!fs.existsSync(file)) continue
     const parsed = readRules(file)
     if (parsed.warning !== null) warnings.push(parsed.warning)
@@ -190,6 +217,103 @@ export function runHooks(
   for (const rule of rules) {
     if (!matches(rule, context.tool)) continue
     const result = runner(rule.command, context, timeoutMs)
+    const text = (result.stderr || result.stdout).trim()
+    if (text.length > 0) outputs.push(text)
+    if (result.status === 2) return { blocked: true, output: outputs.join('\n') }
+  }
+
+  return { blocked: false, output: outputs.join('\n') }
+}
+
+export type AsyncHookRunner = (
+  command: string,
+  context: HookContext,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) => Promise<RunResult>
+
+export async function defaultAsyncRunner(
+  command: string,
+  context: HookContext,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<RunResult> {
+  const { spawn } = await import('node:child_process')
+  const environment = {
+    ...process.env,
+    XATION_HOOK_EVENT: context.event,
+    XATION_HOOK_CWD: context.cwd,
+    ...(context.tool === undefined ? {} : { XATION_HOOK_TOOL: context.tool }),
+    ...(context.args === undefined ? {} : { XATION_HOOK_ARGS: context.args }),
+    ...(context.prompt === undefined ? {} : { XATION_HOOK_PROMPT: context.prompt }),
+  }
+
+  return new Promise((resolve) => {
+    const child = spawn(command, {
+      shell: true,
+      cwd: context.cwd,
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let done = false
+    const finish = (status: number | null): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+      resolve({ status, stdout, stderr })
+    }
+    const stopChild = (): void => {
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        // 子进程可能已退出
+      }
+    }
+    const onAbort = (): void => {
+      stopChild()
+      finish(null)
+    }
+    const timer = setTimeout(() => {
+      stopChild()
+      finish(null)
+    }, timeoutMs)
+    if (signal?.aborted) {
+      onAbort()
+      return
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8')
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+    })
+    child.on('error', () => finish(null))
+    child.on('close', (code) => finish(code))
+  })
+}
+
+export async function runHooksAsync(
+  loaded: LoadedHooks,
+  context: HookContext,
+  options: {
+    readonly runner?: AsyncHookRunner
+    readonly timeoutMs?: number
+    readonly signal?: AbortSignal
+  } = {},
+): Promise<HookOutcome> {
+  const rules = loaded.config[context.event] ?? []
+  const outputs: string[] = []
+  const runner = options.runner ?? defaultAsyncRunner
+  const timeoutMs = options.timeoutMs ?? 30_000
+
+  for (const rule of rules) {
+    if (options.signal?.aborted) return { blocked: false, output: outputs.join('\n') }
+    if (!matches(rule, context.tool)) continue
+    const result = await runner(rule.command, context, timeoutMs, options.signal)
     const text = (result.stderr || result.stdout).trim()
     if (text.length > 0) outputs.push(text)
     if (result.status === 2) return { blocked: true, output: outputs.join('\n') }

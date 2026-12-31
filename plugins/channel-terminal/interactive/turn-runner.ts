@@ -460,8 +460,8 @@ export function createTurnRunner(
         : `Sandbox: xation-win-sandbox (AppContainer) [${sbMode}] (write=yes · network=yes · processTree=yes)`
     } else {
       sbLine = zh
-        ? `沙箱：${process.platform} 未检测到可用工具 [${sbMode}]（写入=否 · 网络=否 · 进程树=否）`
-        : `Sandbox: unavailable on ${process.platform} [${sbMode}] (write=no · network=no · processTree=no)`
+        ? `⚠ 沙箱：${process.platform} 未检测到可用工具 [${sbMode}]（将无隔离直接执行：写入=否 · 网络=否 · 进程树=否）`
+        : `⚠ Sandbox: unavailable on ${process.platform} [${sbMode}] (commands run UNSANDBOXED: write=no · network=no · processTree=no)`
     }
     lines.push(sbLine)
 
