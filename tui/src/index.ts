@@ -34,7 +34,7 @@ export type { LayoutOptions, StatusLineConfig, StatusLineItemKey, ThemeColors } 
 export { CLAUDE_COLORS, colorEnabled, createTheme, DEFAULT_STATUS_LINE, MARGIN_DARK_COLORS, MARGIN_LIGHT_COLORS, MONO_COLORS } from './theme.ts'
 export type { TuiCopy, TuiLanguage } from './copy.ts'
 export { copyFor } from './copy.ts'
-export { padToWidth, stripAnsi, textWidth, truncate, wrap } from './wrap.ts'
+export { clip, fitLines, hangingPrefixOf, padToWidth, stripAnsi, textWidth, truncate, wrap, wrapHanging } from './wrap.ts'
 export { renderMarkdown } from './markdown.ts'
 export {
   CONTEXT_LIMIT_PERCENT,
@@ -54,7 +54,7 @@ export { applyKey, createEditor } from './editor.ts'
 export type { InlineInput, InlineResult } from './inline.ts'
 export { createInlineInput, inlineInputKey, renderInlineInput } from './inline.ts'
 export { configPath, readMode, writeMode } from './config.ts'
-export type { BlockStyle, KvAlign, LayoutCondition, LayoutContainer, LayoutDirection, LayoutLine, LayoutNode, LayoutSize, LayoutSlot, LayoutSplit, LayoutStyle, LayoutTheme, TextRole, TitleBarState, TitleBarStyle } from './layout.ts'
+export type { BlockStyle, KvAlign, LayoutCondition, LayoutContainer, LayoutDirection, LayoutLine, LayoutNode, LayoutSize, LayoutSlot, LayoutSplit, LayoutStyle, LayoutTheme, TextOverflowMode, TextRole, TitleBarState, TitleBarStyle } from './layout.ts'
 export { parseLayoutTheme } from './layout.ts'
 export {
   DEFAULT_TITLE_BAR_ICONS,

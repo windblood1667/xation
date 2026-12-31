@@ -96,12 +96,9 @@ function previewTheme(changes: Record<string, unknown>): string {
     lines.push(`  palette: ${sanitize(changes['palette'], false)}`)
   }
   if (isRecord(changes['colors'])) {
-    const entries = Object.entries(changes['colors']).slice(0, 8)
-    for (const [key, value] of entries) {
+    for (const [key, value] of Object.entries(changes['colors'])) {
       lines.push(`  ${sanitize(key, false)}: ${sanitize(String(value), false)}`)
     }
-    const extra = Object.keys(changes['colors']).length - entries.length
-    if (extra > 0) lines.push(`  … (+${extra} more colors)`)
   }
   if (changes['root'] !== undefined) {
     lines.push('  layout: custom root updated')
@@ -117,14 +114,12 @@ function previewDiff(
   current: Readonly<Record<string, unknown>>,
 ): string {
   const lines: string[] = []
-  for (const [key, nextVal] of Object.entries(changes).slice(0, 10)) {
+  for (const [key, nextVal] of Object.entries(changes)) {
     const prevVal = current[key]
     const prevText = prevVal === undefined ? '(default)' : sanitize(JSON.stringify(prevVal), false)
     const nextText = sanitize(JSON.stringify(nextVal), false)
     lines.push(`  ${sanitize(key, false)}: ${prevText} → ${nextText}`)
   }
-  const extra = Object.keys(changes).length - 10
-  if (extra > 0) lines.push(`  … (+${extra} more)`)
   return lines.join('\n') || '  (no changes)'
 }
 
@@ -262,11 +257,6 @@ export function approvalPrompt(
 
   const copy = terminalCopy(language)
   const args = displayArgs(request.args, copy)
-  const argLines = args.split('\n')
-  const lineLimited =
-    argLines.length > 12 ? `${argLines.slice(0, 12).join('\n')}\n…` : args
-  const clipped =
-    lineLimited.length > 1600 ? `${lineLimited.slice(0, 1600)}\n…` : lineLimited
   const argReason = extractArgReason(request.args)
   const reason = sanitize(argReason ?? request.reason, false)
   const title = copy.approval.question(request.tool, request.kind)
@@ -275,7 +265,7 @@ export function approvalPrompt(
   const separator = copy.approval.separator
 
   return {
-    question: `${title}\n${reasonLabel}${separator}${reason}\n${argsLabel}${separator}\n${clipped}\n${copy.approval.feedbackHint}`,
+    question: `${title}\n${reasonLabel}${separator}${reason}\n${argsLabel}${separator}\n${args}\n${copy.approval.feedbackHint}`,
     options: [
       copy.approval.allowOnce,
       request.kind === 'execute'

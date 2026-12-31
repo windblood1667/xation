@@ -6,6 +6,7 @@ export const DEFAULT_THEME_LAYOUT: LayoutTheme = {
   version: 1,
   name: 'default',
   style: {
+    textOverflow: 'wrap',
     screenMargin: 2,
     kvGap: 2,
     kvMaxGap: 4,

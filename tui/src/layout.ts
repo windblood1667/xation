@@ -26,6 +26,8 @@ export interface TitleBarStyle {
   readonly spinnerFrames?: readonly string[]
 }
 
+export type TextOverflowMode = 'wrap' | 'clip' | 'ellipsis'
+
 export interface LayoutStyle {
   readonly composer?: ComposerStyle
   readonly prompt?: string
@@ -37,6 +39,7 @@ export interface LayoutStyle {
   readonly workedPrefix?: string
   readonly spinnerFrames?: readonly string[]
   readonly timelineStyle?: TimelineStyle
+  readonly textOverflow?: TextOverflowMode
   readonly modeHint?: boolean
   readonly screenMargin?: number
   readonly kvGap?: number
@@ -130,6 +133,7 @@ const COMPOSER_STYLES: readonly ComposerStyle[] = ['rules', 'box', 'minimal', 'd
 const BANNER_STYLES: readonly BannerStyle[] = ['editorial', 'card', 'minimal', 'mascot', 'off']
 const TITLE_BAR_STATES: readonly TitleBarState[] = ['idle', 'working', 'waiting', 'done', 'error']
 const TIMELINE_STYLES: readonly TimelineStyle[] = ['margin', 'stream']
+const TEXT_OVERFLOW_MODES: readonly TextOverflowMode[] = ['wrap', 'clip', 'ellipsis']
 const TEXT_ROLES: readonly TextRole[] = ['ink', 'accent', 'muted', 'faint', 'bold', 'green', 'red', 'cyan']
 
 const LINE_STYLES: readonly LayoutLineStyle[] = [
@@ -229,6 +233,10 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
     const timelineStyle = raw.timelineStyle
     if (timelineStyle !== undefined && !TIMELINE_STYLES.includes(timelineStyle as TimelineStyle)) {
       return invalid(path + '.timelineStyle')
+    }
+    const textOverflow = raw.textOverflow
+    if (textOverflow !== undefined && !TEXT_OVERFLOW_MODES.includes(textOverflow as TextOverflowMode)) {
+      return invalid(path + '.textOverflow')
     }
     const textField = (key: string, max: number): string | undefined => {
       const value = raw[key]
@@ -382,6 +390,7 @@ export function parseLayoutTheme(value: unknown, language: TuiLanguage = 'en'): 
       ...(workedPrefix === undefined ? {} : { workedPrefix }),
       ...(spinnerFrames === undefined ? {} : { spinnerFrames }),
       ...(timelineStyle === undefined ? {} : { timelineStyle: timelineStyle as TimelineStyle }),
+      ...(textOverflow === undefined ? {} : { textOverflow: textOverflow as TextOverflowMode }),
       ...(raw.modeHint === undefined ? {} : { modeHint: raw.modeHint }),
       ...(screenMargin === undefined ? {} : { screenMargin }),
       ...(kvGap === undefined ? {} : { kvGap }),
