@@ -2,6 +2,14 @@
 
 ## 未发布
 
+- 插件依赖模型去能力化、开放命令聚合与可选插件解耦：
+  - 内核与 SDK 移除 `provides` / 能力登记簿，依赖关系全部改为直接声明**插件名 + 语义化版本范围**（`host` 为唯一内核内置服务）；新增控制台插件标识（`console: true`），确保控制台插件在立即启动的门面注册插件就绪后再启动。多实现路由继续由 `model-router`、`tool-hub`、`session-router`、`ui-hub`、`command-hub` 等门面插件开放注册或通过适配插件桥接。
+  - `command-hub` 改为开放式命令聚合（零依赖 `diagnostics`、`market-local`、`tool-agent`）；`/events` 迁回 `diagnostics`，`/market` 迁回 `market-local`，`/agents` 迁回 `tool-agent`，各自通过 `attachToHub` 主动登记。
+  - 全面梳理 34 个插件依赖：`intro`、`diagnostics`、`market-local`、`mode-file`、`model-registry`、`workspace-ops`、`command-hub`、`usage-calendar`、`ui-hub`、`update-checker`、`job-runner` 等均改为按需可选；不安装引导或诊断/市场插件时，终端可直接使用默认值正常启动并对话（新增无可选插件端到端冒烟验证）。
+  - 设置面板中的自动审批器与会话回顾支持选择已保存的 `<provider>/<model>` 模型档案（经由 `model-router` 跨档案转发），与 `current`、`endpoint` 并存。
+  - 清理 `tools/` 与全部测试夹具/用例中残留的 `下一步` 错误后缀。
+  - 通用化守卫 `lint:generic`、`meta:guards` 与打包校验 `bundle-dist.mjs` 升级为拒绝废弃的 `provides` 字段并校验插件硬依赖完整性。
+
 - 执行体验增强（内核零改动）：
   - 文件读取分页：`plugins/tool-fs` 的 `read` 新增按行分页（`offset` / `limit`，默认 200、上限 2000）与 `lineNumbers` 行号显示，超过 200KB 的文件自动分页并在尾部提示下一页偏移量。
   - 模型层稳定性与跨档案路由：`chat-model` 契约新增可选 `connection` 覆盖（全部 8 个插件同名副本同步），`model-router` 支持 `provider/model` 跨档案转发（仅在前缀匹配已保存提供商或档案时拆分）且默认优先选择声明 `auto` 协议的后端；`model-anthropic` 合并连续 `tool_result`、默认开启 `ephemeral` prompt caching（遇到 400 自动回退）并把默认输出上限提高到 `16384`；OpenAI 兼容（Chat Completions / Responses）与 Anthropic 统一改为空闲超时 + 首块前可重试。

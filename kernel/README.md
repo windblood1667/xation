@@ -27,7 +27,7 @@ go build -o xation ./cmd/xation
 
 `plan` reads `<dir>/*/manifest.json`, validates declarations, resolves dependency order, and prints the execution plan.
 
-`boot` spawns the plugin processes, completes handshakes, binds capabilities, and supervises them until exit:
+`boot` spawns the plugin processes, completes handshakes, binds plugin dependencies, and supervises them until exit:
 
 ```bash
 ./xation boot --runtime node testdata/node-plugins

@@ -36,7 +36,7 @@
 
 ---
 
-内核是一个原生程序（Go），只做五件事：**装载、依赖排序、拉起与握手、监督、登记**。模型、终端、对话循环、工具、会话、权限——全部是插件，各自跑在独立进程里，互相只认能力名，宿主不在数据路径上。
+内核是一个原生程序（Go），只做五件事：**装载、依赖排序、拉起与握手、监督、登记**。模型、终端、对话循环、工具、会话、权限——全部是插件，各自跑在独立进程里；依赖直接指向经过验证的插件名与语义化版本范围（内核只提供只读 `host` 服务），多实现通过门面插件（`model-router`、`tool-hub`、`session-router`、`command-hub`）开放聚合，宿主不在数据路径上。
 
 ## 现状
 
@@ -292,7 +292,7 @@ node tools/build-plugin.mjs session-tree
 
 ## 用真模型
 
-`model-router` 作为开放式模型路由门面，允许 `model-openai`、`model-anthropic`、`model-echo`（及第三方模型后端）各自以独立能力名同时安装并按协议切换：
+`model-router` 作为开放式模型路由门面，允许 `model-openai`、`model-anthropic`、`model-echo`（及第三方模型后端）同时安装、主动登记并按协议切换：
 
 - 默认发行组合（`standard`）安装 `model-router` + `model-openai`。
 - `anthropic` 预设安装 `model-router` + `model-anthropic`。

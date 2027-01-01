@@ -18,9 +18,9 @@ A directory with at least two files:
 
 ```
 plugins/hello/
-├── manifest.json   # Identity & capability declarations
+├── manifest.json   # Identity & dependency declarations
 ├── index.ts        # Entry point
-└── contracts/      # Optional: companion capability contracts carried by this plugin
+└── contracts/      # Optional: companion contracts carried by participating plugins
 ```
 
 `manifest.json`:
@@ -30,14 +30,15 @@ plugins/hello/
   "name": "hello",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "greeting": "1.0.0" },
-  "requires": { "chat-model": "^1.0.0" }
+  "requires": { "model-router": "^0.1.0" }
 }
 ```
 
-- `provides`: Capabilities and versions this plugin offers (only one active implementation per capability name at a time).
-- `requires`: Required capabilities and semver ranges; startup fails if a requirement is unsatisfied.
-- `optionalRequires`: Optional capabilities; bound and ordered when present, skipped when absent. Check with `runtime.has(name)` or `available()`.
+- `requires`: Required plugin names (or kernel builtin `host`) and semver ranges; startup fails if a requirement is unsatisfied.
+- `optionalRequires`: Optional plugin names; bound and ordered when present, skipped when absent. Check with `runtime.has(name)` or `available()`.
+- `console`: Set `true` for a console plugin that takes over stdio; the kernel boots it after eager hub-attaching plugins are ready.
+
+There is no `provides` / capability-name registry in the kernel. When multiple implementations share a contract (models, tools, sessions, slash commands), they attach to a hub plugin (`model-router`, `tool-hub`, `session-router`, `command-hub`) via `attachToHub` or are bridged by an adapter plugin.
 
 ## Entry Point
 
@@ -47,7 +48,6 @@ import { serve } from '../../sdk/src/index.ts'
 await serve({
   name: 'hello',
   version: '0.0.1',
-  provides: { greeting: '1.0.0' },
   methods: {
     hello: (payload) => ({ text: 'Hello' }),
   },
@@ -69,23 +69,23 @@ async *stream(payload) {
 
 ```ts
 const runtime = await serve({ ... })
-const model = runtime.client('chat-model')
+const model = runtime.client('model-router')
 
 for await (const chunk of model.stream('stream', { messages: [...] })) {
   // ...
 }
 ```
 
-Reference capability names only—never concrete plugin names. Swapping an implementation requires zero changes to your code.
+Declare the exact plugin (or hub plugin) name you depend on and have tested against. To plug in an alternative backend without changing consumers, attach it to the hub plugin (`model-router`, `tool-hub`, `session-router`, `command-hub`) or write a small translator/adapter plugin.
 
 ## Companion Contracts
 
-When sharing an interchangeable capability across plugins, place its contract inside your plugin's own `contracts/<capability>/` directory (message shapes, semantics, and conformance assertions). Import only from inside your plugin directory—never look for a repository-wide shared contract directory.
+When sharing an interchangeable contract across plugins, place its contract inside your plugin's own `contracts/<contract>/` directory (message shapes, semantics, and conformance assertions). Import only from inside your plugin directory—never look for a repository-wide shared contract directory.
 
 - With only a single implementation, keep the agreement inside the plugin's own API.
 - Once a second real implementation or third independent consumer exists, each participating plugin carries an identical copy of the companion contract and runs conformance tests under its own `test/`.
-- Copies for the same capability name must match byte-for-byte; `lint:generic` rejects drift and symlinks to a shared directory.
-- If the shape or semantics genuinely differ, give the new capability a distinct name and add a separately named compatibility bridge plugin. Never reuse an official plugin package name for a bridge.
+- Copies for the same contract name must match byte-for-byte; `lint:generic` rejects drift and symlinks to a shared directory.
+- If the shape or semantics genuinely differ, give the new contract a distinct name and add a separately named compatibility bridge plugin. Never reuse an official plugin package name for a bridge.
 
 ## Cancellation
 
@@ -104,10 +104,10 @@ Principle: moving the cursor onto a row lets the user type in place without jump
 
 ## Registering Settings
 
-If a plugin exposes user-editable values in `/config`, declare a `settings` dependency and register them at startup instead of hardcoding them in the terminal plugin:
+If a plugin exposes user-editable values in `/config`, declare a `settings-file` dependency and register them at startup instead of hardcoding them in the terminal plugin:
 
 ```ts
-const settings = runtime.client('settings')
+const settings = runtime.client('settings-file')
 await settings.call('register', {
   plugin: 'my-plugin',
   items: [
@@ -121,7 +121,7 @@ await settings.call('register', {
 
 ## Registering UI Components
 
-To place plugin content inside a terminal layout, declare `ui` in `optionalRequires` and carry a copy of `contracts/ui/`. Register components with `ui.call('registerComponent', ...)` and variables with `registerVariable`. Terminal themes reference component IDs, and click actions route back via `ui.invoke`. See [terminal-themes.md](terminal-themes.md) for full details.
+To place plugin content inside a terminal layout, declare `ui-hub` in `optionalRequires` and carry a copy of `contracts/ui/`. Register components with `ui.call('registerComponent', ...)` and variables with `registerVariable`. Terminal themes reference component IDs, and click actions route back via `ui.invoke`. See [terminal-themes.md](terminal-themes.md) for full details.
 
 ## Installing
 

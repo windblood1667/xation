@@ -27,7 +27,7 @@ go build -o xation ./cmd/xation
 
 `plan` 会读取 `<目录>/*/manifest.json`，校验声明，按依赖排好顺序并打印出来。
 
-`boot` 会真的拉起插件进程、握手、绑定能力，然后监督运行直到退出：
+`boot` 会真的拉起插件进程、握手、绑定插件依赖，然后监督运行直到退出：
 
 ```bash
 ./xation boot --runtime node testdata/node-plugins

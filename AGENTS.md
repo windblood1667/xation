@@ -147,7 +147,7 @@ xation/
 一条命令：`pnpm selftest`。全程**离线、无 API key、确定性、可重复**。
 25 个阶段顺序执行，任一失败即非零退出，并打印「哪个规则 / 哪个包 / 怎么修」。
 
-> 25 个阶段已接线（15 条门禁 + `check:policy` + `smoke:dist` + session/session-storage/onboarding/events/ui/tool/tool-mcp/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存 + 树形）、`tool`（文件 + 命令）、`channel`（终端管道 + JSON-lines）、`ui` 五套一致性测试；`test:plugins` 跑 TUI 与全部插件单测；`test:session-storage` 在真实线性 + 树形后端上跑会话创建、切换、列表和格式转换；`test:tool-mcp` 用真实 `tool-hub` + `tool-mcp` 和一个假 MCP 服务器跑通模型调用；`lint:generic` 覆盖能力图、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
+> 26 个阶段已接线（15 条门禁 + `check:policy` + `smoke:dist` + `test:lifecycle` + session/session-storage/onboarding/events/ui/tool/tool-mcp/channel 端到端）。`test:contracts` 已跑 `chat-model`（OpenAI 兼容 + Anthropic）、`session`（磁盘 + 内存 + 树形）、`tool`（文件 + 命令）、`channel`（终端管道 + JSON-lines）、`ui` 五套一致性测试；`test:plugins` 跑 TUI 与全部插件单测；`test:session-storage` 在真实线性 + 树形后端上跑会话创建、切换、列表和格式转换；`test:tool-mcp` 用真实 `tool-hub` + `tool-mcp` 和一个假 MCP 服务器跑通模型调用；`lint:generic` 覆盖插件依赖图（拒绝废弃的 `provides` 字段、校验默认发行集硬依赖）、未使用泛型、空成员、按插件名特判、配置项取值覆盖。
 
 ### 7.1 阶段清单
 
@@ -155,7 +155,7 @@ xation/
 |---|---|---|---|
 | 1 | `typecheck` | 类型不撒谎 | `tsc -b` 0 error；并**断言 strict 选项仍开启**（防被悄悄关掉） |
 | 2 | `test:kernel`（纯度） | 内核不变成台灯 | 领域词为零、依赖白名单、1200 行硬上限、五件事之外无新增职责 |
-| 3 | `lint:generic` | 不许伪通用 | 每个契约 ≥2 个实现；无空成员；无未用泛型；无"通用入口 + 名字特判"；配置项取值 ≥2 被测试覆盖 |
+| 3 | `lint:generic` | 不许伪通用 | 无废弃 `provides`；默认集硬依赖齐全；无空成员；无未用泛型；无"通用入口 + 名字特判"；配置项取值 ≥2 被测试覆盖 |
 | 4 | `lint:errors` | 异常不被吞 | 无空 catch；每个 catch 有记录/转换/重抛；非测试代码禁裸 `throw new Error`；导出异步入口签名含 `AbortSignal`；超时参数必填 |
 | 5 | `lint:code` | 风格与边界 | 禁 `any`、禁 `export *` 跨包、禁深路径导入、禁 `console.*`（统一走 logger）、禁 `if (isTest)` |
 | 6 | `test:plugins`（单测） | 实现自身正确 | Go：拓扑序、环检测、回滚、监督、握手、路由；TS：SSE 分帧、流式、取消、错误映射、TUI 渲染与交互 |
@@ -173,13 +173,13 @@ xation/
 
 ### 7.2 `lint:generic` 具体规则（对应 §3）
 
-1. 仓库根目录不得出现公共契约目录；每个使用契约的插件必须自带副本。同一能力在多个插件中的契约副本内容不一致 → 失败。不同形状必须改用独立能力名，并由兼容层插件桥接。
+1. 仓库根目录不得出现公共契约目录；每个使用契约的插件必须自带副本。同名契约在多个插件中的副本内容不一致 → 失败。不同形状必须改用独立契约名，并由兼容层插件桥接。
 2. AST 扫描：类型参数在其声明体内只出现一次 → 未使用泛型，失败。
 3. 接口实现里出现 `todo` / `not implemented` / `throw ...unsupported` → 空成员，失败。
 4. 通用函数体内出现字符串比较实现名、`instanceof` 具体实现类、按实现分支的 `switch` → 特判，失败。
 5. 配置 schema 的每个 key，测试里必须出现 ≥2 种取值的用例（命名约定 `config.<key>.<value>`）→ 否则视为假配置。
 6. 预留导出：导出但仓库内零调用方、且无测试引用 → 失败（`docs/deferred.md` 里记着就行，不用代码留着）。
-7. 失败输出必须给出替代方案，例如：*"`session` 在两个插件里的配套契约不一致，建议同步为同一份；若要保留不同形状，请改用独立能力名并由兼容层插件桥接。"*
+7. 失败输出必须给出替代方案，例如：*"`session` 在两个插件里的配套契约不一致，建议同步为同一份；若要保留不同形状，请改用独立契约名并由兼容层插件桥接。"*
 
 ### 7.3 `test:fault` 注入清单（对应 §4）
 

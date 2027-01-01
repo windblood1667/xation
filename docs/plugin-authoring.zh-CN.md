@@ -18,9 +18,9 @@
 
 ```
 plugins/hello/
-├── manifest.json   # 身份证
+├── manifest.json   # 身份证与依赖声明
 ├── index.ts        # 入口
-└── contracts/      # 可选：本插件配套的能力契约
+└── contracts/      # 可选：本插件配套的契约副本
 ```
 
 `manifest.json`：
@@ -30,14 +30,15 @@ plugins/hello/
   "name": "hello",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "greeting": "1.0.0" },
-  "requires": { "chat-model": "^1.0.0" }
+  "requires": { "model-router": "^0.1.0" }
 }
 ```
 
-- `provides`：我提供什么能力、什么版本；同一个能力同一时间只能有一个实现。
-- `requires`：我需要什么能力、什么版本范围；启动时版本不满足会直接拒绝。
-- `optionalRequires`：可选能力；有提供者就绑定并参与排序，没有就跳过，消费者用 `runtime.has(能力名)` 或 `available()` 判断。
+- `requires`：硬依赖的插件名（或内核唯一内置服务 `host`）与版本范围；启动时不满足会直接拒绝。
+- `optionalRequires`：可选插件名；装了就绑定并参与排序，没装就跳过，消费者用 `runtime.has(插件名)` 或 `available()` 判断。
+- `console`：接管终端标准输入输出的控制台插件设为 `true`；内核会在所有立即启动的门面注册插件就绪后拉起它。
+
+内核不再维护 `provides` / 能力名登记簿。多个实现需要共享同一份契约时（模型、工具、会话、命令），通过 `attachToHub` 主动注册到对应门面插件（`model-router`、`tool-hub`、`session-router`、`command-hub`），或编写独立翻译/适配插件桥接。
 
 ## 入口
 
@@ -47,7 +48,6 @@ import { serve } from '../../sdk/src/index.ts'
 await serve({
   name: 'hello',
   version: '0.0.1',
-  provides: { greeting: '1.0.0' },
   methods: {
     hello: (payload) => ({ text: `你好` }),
   },
@@ -69,23 +69,23 @@ async *stream(payload) {
 
 ```ts
 const runtime = await serve({ ... })
-const model = runtime.client('chat-model')
+const model = runtime.client('model-router')
 
 for await (const chunk of model.stream('stream', { messages: [...] })) {
   // ...
 }
 ```
 
-只认能力名，不认具体插件。换一个实现，你的代码不用改。
+直接声明并绑定你测试过的具体插件名（或门面插件名）。如果要接入替代后端而不改调用方，把它主动登记到门面插件（`model-router`、`tool-hub`、`session-router`、`command-hub`），或写一个小型转换/适配插件。
 
 ## 配套契约
 
-和其他插件互换能力时，把对应契约放进本插件自己的 `contracts/<能力>/`。契约包含消息形状、行为说明和一致性断言；源码只从本插件目录引用它，不寻找仓库级公共契约目录。
+和其他插件互换实现时，把对应契约放进本插件自己的 `contracts/<契约名>/`。契约包含消息形状、行为说明和一致性断言；源码只从本插件目录引用它，不寻找仓库级公共契约目录。
 
 - 只有一个实现时，可以先把约定留在插件自己的 API 里。
 - 出现第二个真实实现或第三个独立消费者时，每个相关插件各自携带同一份配套契约，并把一致性测试放在本插件的 `test/` 下。
-- 同名能力的契约副本必须一致；通用化检查会拦住内容漂移。副本也不能是指向公共目录的符号链接。
-- 形状或行为确实不同时，不要改坏同名副本。给新能力换一个独立名字，再放一个独立命名的兼容层插件：对外提供旧能力，对内调用新能力并转换差异。兼容层不得复用官方插件包名。
+- 同名契约副本必须一致；通用化检查会拦住内容漂移。副本也不能是指向公共目录的符号链接。
+- 形状或行为确实不同时，不要改坏同名副本。给新契约换一个独立名字，再放一个独立命名的兼容层插件转换差异。兼容层不得复用官方插件包名。
 
 ## 取消
 
@@ -104,10 +104,10 @@ for await (const chunk of model.stream('stream', { messages: [...] })) {
 
 ## 注册配置项
 
-插件自己需要用户在 `/config` 里改的值，不要塞进频道插件的硬编码列表。声明 `settings` 依赖，启动时注册：
+插件自己需要用户在 `/config` 里改的值，不要塞进频道插件的硬编码列表。声明 `settings-file` 依赖，启动时注册：
 
 ```ts
-const settings = runtime.client('settings')
+const settings = runtime.client('settings-file')
 await settings.call('register', {
   plugin: 'my-plugin',
   items: [
@@ -121,7 +121,7 @@ await settings.call('register', {
 
 ## 注册界面组件
 
-插件需要把自己的内容放进终端布局时，声明 `optionalRequires` 中的 `ui` 能力，并携带 `contracts/ui/` 副本。用 `ui.call('registerComponent', ...)` 注册组件、用 `registerVariable` 注册可引用变量；终端主题按组件标识引用，点击动作经 `ui.invoke` 回到所属插件。完整约定与示例见 [terminal-themes.zh-CN.md](terminal-themes.zh-CN.md)。
+插件需要把自己的内容放进终端布局时，在 `optionalRequires` 里声明 `ui-hub`，并携带 `contracts/ui/` 副本。用 `ui.call('registerComponent', ...)` 注册组件、用 `registerVariable` 注册可引用变量；终端主题按组件标识引用，点击动作经 `ui.invoke` 回到所属插件。完整约定与示例见 [terminal-themes.zh-CN.md](terminal-themes.zh-CN.md)。
 
 ## 装上
 

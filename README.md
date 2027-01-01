@@ -36,7 +36,7 @@ An everything-is-a-plugin Agent Harness powered by a minimal Go microkernel.</p>
 
 ---
 
-The kernel is a native Go binary that does only five things: **load, dependency sort, spawn & handshake, supervise, and register**. Models, terminals, the agent loop, tools, sessions, and permissions are all plugins running in isolated processes. They only know capability names—never each other—and the host stays off the data path.
+The kernel is a native Go binary that does only five things: **load, dependency sort, spawn & handshake, supervise, and register**. Models, terminals, the agent loop, tools, sessions, and permissions are all plugins running in isolated processes. Dependencies target exact plugin names (plus the kernel's `host` service) with SemVer ranges, multi-backend routing goes through hub plugins (`model-router`, `tool-hub`, `session-router`, `command-hub`), and the host stays off the data path.
 
 ## Current Status
 
@@ -112,7 +112,7 @@ All exited
 - Plugin logs — In interactive terminals, kernel and child-process logs (including crash stacks) go to `~/.xation/logs/kernel.log` so they never corrupt `/tui classic` or fullscreen rendering.
 - `/autocompact off|80%|120000` — Configure auto-compaction: off, percentage of context window, or absolute token count.
 - `/mode <mode>` — Delegated to the policy plugin; `manual` prompts for approval before file writes or commands, offering once or same-call session allowance.
-- `/plugins` — List loaded plugins and statuses (from the kernel's read-only `host` capability).
+- `/plugins` — List loaded plugins and statuses (from the kernel's read-only `host` service).
 - `/status` — Tabbed status panel (**Overview / Plugins / MCP**): `←→`/`↑↓` to switch, `Enter` to refresh, `Esc` to close.
 - `/version` — Kernel and plugin versions.
 - `/mcp` — Open the MCP tab in the status panel showing config files, server connections, and warnings.
