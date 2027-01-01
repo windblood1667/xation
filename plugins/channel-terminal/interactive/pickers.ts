@@ -842,7 +842,7 @@ export function createPickers(
       return
     }
     if (ctx.discovery) return
-    if (ctx.choosingModel && key.type === 'tab' && modelTabsVisible()) {
+    if (ctx.choosingModel && key.type === 'ctrl' && key.key === 'i' && modelTabsVisible()) {
       ctx.modelPickerTab = ctx.modelPickerTab === 0 ? 1 : 0
       ctx.providerIndex = 0
       modelModal()

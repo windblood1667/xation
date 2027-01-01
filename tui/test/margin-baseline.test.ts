@@ -27,11 +27,11 @@ test('Margin 迁移前的终端字节和鼠标命中保持一致', () => {
       hashes.push(hash.digest('hex'))
     }
   }
-  // 包含全屏模式开启/关闭括号粘贴序列（\x1b[?2004h / \x1b[?2004l）后的基线哈希。
+  // 包含全屏括号粘贴序列及默认 Margin 主题上边框内嵌语音按钮后的基线哈希。
   assert.deepEqual(hashes, [
-    '19fa15975e9903c9b66beedb7d58a7fff35a4db0af5813903542d7d1315decfe',
-    '599c8c8c6e2c3e910113e0f75ce0b4b17fb6e8eadb14c476a728302cc7bf910d',
-    '5c17e439f54ab6e0d5cc5ced201f3333ffcb24b63f1d8db1dc12d056cc631726',
-    '6713b53c545205f2c0205f02c8c17f20d215985c773f590eaa594429ea868ed6',
+    '724ee9d5357fd4035a133d27c5f57a9457c68f48864cf9a6538cb5e3327e22b1',
+    'c0b42b75f6cb2c6c251fde1d66cf6b80f9d604fc6bb1f24ee50308c4316012a3',
+    'cddff709f8e1b001feda2402fe48023626580a7e64f4b8718c027d0bc3fe0b06',
+    'aff98a33544ab7a0d1b15a66cfafe374cda4d038a0c7eff227efa6a5027cda1d',
   ])
 })

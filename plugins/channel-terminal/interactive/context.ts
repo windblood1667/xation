@@ -197,6 +197,7 @@ export interface InteractiveContext {
   modelFilter: string
   modelChoices: ModelProfile[]
   modelScope: ProviderGroup | null
+  modelPickerTab: 0 | 1
   providerChoices: ProviderChoice[]
   actionMenu: PendingActionMenu | null
   actionMenuIndex: number
