@@ -31,6 +31,7 @@
     "cell4": "48;2;64;64;102"
   },
   "style": {
+    "textOverflow": "wrap",
     "screenMargin": 2,
     "kvGap": 2,
     "kvMaxGap": 4,
@@ -46,7 +47,19 @@
     "kvTinyHeight": 9,
     "kvMarginNarrowWidth": 28,
     "kvMarginTinyWidth": 18,
-    "kvShortHint": "↑↓ · ←→ · Enter"
+    "kvShortHint": "↑↓ · ←→ · Enter",
+    "titleBar": {
+      "enabled": true,
+      "template": "{icon} {app} · {cwd}",
+      "icons": {
+        "idle": "◇",
+        "working": "◇",
+        "waiting": "◆",
+        "done": "✓",
+        "error": "×"
+      },
+      "spinnerFrames": ["◇", "◇", "◇", "◈", "◆", "◈"]
+    }
   },
   "root": {
     "type": "column",

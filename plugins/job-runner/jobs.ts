@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -66,8 +66,15 @@ function defaultIsPidAlive(pid: number): boolean {
 function defaultKillPid(pid: number): void {
   if (!Number.isInteger(pid) || pid <= 0) return
   try {
-    if (process.platform === 'win32') process.kill(pid)
-    else process.kill(-pid, 'SIGTERM')
+    if (process.platform === 'win32') {
+      const result = spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
+        stdio: 'ignore',
+        timeout: 5000,
+      })
+      if (result.status !== 0) process.kill(pid)
+    } else {
+      process.kill(-pid, 'SIGTERM')
+    }
   } catch {
     try {
       process.kill(pid, 'SIGTERM')

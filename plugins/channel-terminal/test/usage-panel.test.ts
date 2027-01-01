@@ -93,7 +93,8 @@ test('用量面板：缺失、畸形和超时均有提示，不占用输入', as
   assert.match(messages[2] ?? '', /超时/)
 })
 
-test('用量面板：英文模式传英文语言并输出英文提示', async () => {
+test('用量面板：英文模式传英文语言并输出英文提示', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 1).getTime() })
   const events: ViewEvent[] = []
   const calls: unknown[] = []
   const client = {

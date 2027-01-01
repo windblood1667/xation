@@ -259,7 +259,7 @@ export function createSessionCommands(ctx: InteractiveContext, dialogs: Dialogs)
       const visit = (node: TreeNode, depth: number) => {
         const indent = '  '.repeat(Math.min(depth, 6))
         const active = node.id === tree.activeLeaf ? (zh ? ' *' : ' *') : ''
-        const snippet = node.record.content.replace(/\s+/g, ' ').trim().slice(0, 48)
+        const snippet = node.record.content.replace(/\s+/g, ' ').trim()
         ordered.push({
           node,
           label: `${indent}${node.id} [${node.record.role}]${active}: ${snippet}`,

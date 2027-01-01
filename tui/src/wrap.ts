@@ -108,19 +108,116 @@ export function wrap(text: string, width: number): string[] {
 }
 
 export function truncate(text: string, width: number): string {
+  if (width <= 0) return ''
   if (textWidth(text) <= width) return text
 
   let result = ''
   let used = 0
 
-  for (const character of text) {
-    const characterWidth = widthOf(character.codePointAt(0) ?? 0)
+  for (const character of glyphs(text)) {
+    const characterWidth = glyphWidth(character)
     if (used + characterWidth > width - 1) break
     result += character
     used += characterWidth
   }
 
   return `${result}…`
+}
+
+export function clip(text: string, width: number): string {
+  if (width <= 0) return ''
+  if (textWidth(text) <= width) return text
+
+  let result = ''
+  let used = 0
+
+  for (const character of glyphs(text)) {
+    const characterWidth = glyphWidth(character)
+    if (used + characterWidth > width) break
+    result += character
+    used += characterWidth
+  }
+
+  return result
+}
+
+const HANGING_LIST_PREFIX = /^( *)((?:[A-Za-z0-9]{1,3}[.)]|\([A-Za-z0-9]{1,3}\)|[\p{P}\p{S}]{1,2}) +)/u
+const LEADING_SPACES = /^( +)/
+
+export function hangingPrefixOf(
+  line: string,
+  width: number,
+): { readonly prefix: string; readonly body: string; readonly indent: number } {
+  const maxIndent = Math.max(0, Math.floor(width / 2))
+  const listMatch = HANGING_LIST_PREFIX.exec(line)
+  if (listMatch !== null) {
+    const full = listMatch[0]
+    const indent = textWidth(full)
+    if (indent > 0 && indent < maxIndent && full.length < line.length) {
+      return { prefix: full, body: line.slice(full.length), indent }
+    }
+  }
+  const spaceMatch = LEADING_SPACES.exec(line)
+  if (spaceMatch !== null) {
+    const full = spaceMatch[0]
+    const indent = textWidth(full)
+    if (indent > 0 && indent < maxIndent && full.length < line.length) {
+      return { prefix: full, body: line.slice(full.length), indent }
+    }
+  }
+  return { prefix: '', body: line, indent: 0 }
+}
+
+export function wrapHanging(
+  text: string,
+  width: number,
+  explicitPrefix?: string,
+): string[] {
+  if (width <= 0) return [explicitPrefix ? `${explicitPrefix}${text}` : text]
+  const lines: string[] = []
+  for (const paragraph of text.replace(/\t/g, '    ').split('\n')) {
+    if (explicitPrefix !== undefined && explicitPrefix.length > 0) {
+      const indent = textWidth(explicitPrefix)
+      const room = Math.max(1, width - indent)
+      const pad = ' '.repeat(indent)
+      const parts = wrap(paragraph, room)
+      parts.forEach((part, index) => {
+        lines.push(`${index === 0 ? explicitPrefix : pad}${part}`)
+      })
+      continue
+    }
+    if (paragraph.length === 0) {
+      lines.push('')
+      continue
+    }
+    const { prefix, body, indent } = hangingPrefixOf(paragraph, width)
+    if (indent === 0) {
+      lines.push(...wrap(paragraph, width))
+      continue
+    }
+    const room = Math.max(1, width - indent)
+    const pad = ' '.repeat(indent)
+    const parts = wrap(body, room)
+    parts.forEach((part, index) => {
+      lines.push(`${index === 0 ? prefix : pad}${part}`)
+    })
+  }
+  return lines
+}
+
+export function fitLines(
+  text: string,
+  width: number,
+  mode: 'wrap' | 'clip' | 'ellipsis' = 'wrap',
+  explicitPrefix?: string,
+): string[] {
+  if (mode === 'wrap') return wrapHanging(text, width, explicitPrefix)
+  const formatter = mode === 'clip' ? clip : truncate
+  const prefix = explicitPrefix ?? ''
+  return text
+    .replace(/\t/g, '    ')
+    .split('\n')
+    .map((line) => formatter(`${prefix}${line}`, width))
 }
 
 export function padToWidth(text: string, width: number): string {

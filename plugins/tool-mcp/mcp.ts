@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 
 import type { ToolDescriptor } from './contracts/tool/types.ts'
+import { resolveOAuthHeader } from './oauth.ts'
+import type { McpOAuthConfig } from './oauth.ts'
 
 interface ServerConfig {
   readonly command?: string
@@ -9,6 +11,7 @@ interface ServerConfig {
   readonly env?: Readonly<Record<string, string>>
   readonly url?: string
   readonly headers?: Readonly<Record<string, string>>
+  readonly oauth?: McpOAuthConfig
 }
 
 export interface McpConfigFile {
@@ -167,12 +170,17 @@ class Server {
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
 
     try {
+      const oauthHeader =
+        this.config.oauth !== undefined
+          ? await resolveOAuthHeader(this.name, this.config.oauth, { signal: controller.signal })
+          : undefined
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
           ...(this.sessionId.length > 0 ? { 'mcp-session-id': this.sessionId } : {}),
+          ...(oauthHeader !== undefined ? { authorization: oauthHeader } : {}),
           ...(this.config.headers ?? {}),
         },
         body: JSON.stringify(payload),

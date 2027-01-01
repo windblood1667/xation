@@ -939,6 +939,34 @@ export function createCommandHub(deps: CommandDeps) {
         const service = deps.subagent
         if (rest.length === 0 || action === 'list') {
           if (!service) return { handled: true, output: copy.agentsNone }
+          const sections: string[] = []
+          try {
+            const roles = (await service.call('managedAgents', {})) as Array<{
+              name?: unknown
+              description?: unknown
+              scope?: unknown
+              model?: unknown
+              tools?: unknown
+              maxSteps?: unknown
+            }>
+            if (Array.isArray(roles) && roles.length > 0) {
+              sections.push(
+                ...roles.map((r) => {
+                  const meta = [
+                    String(r.scope ?? 'user'),
+                    typeof r.model === 'string' && r.model.length > 0 ? `model=${r.model}` : '',
+                    typeof r.maxSteps === 'number' && r.maxSteps > 0 ? `maxSteps=${r.maxSteps}` : '',
+                    Array.isArray(r.tools) && r.tools.length > 0 ? `tools=${r.tools.join(',')}` : '',
+                  ]
+                    .filter((part) => part.length > 0)
+                    .join(' · ')
+                  return `- ${String(r.name ?? '')} [${meta}]: ${String(r.description ?? '')}`
+                }),
+              )
+            }
+          } catch {
+            // Older subagent plugin without managedAgents RPC still shows active tasks
+          }
           const agents = (await service.call('agents', {})) as Array<{
             id?: unknown
             name?: unknown
@@ -946,25 +974,29 @@ export function createCommandHub(deps: CommandDeps) {
             steps?: unknown
             task?: unknown
           }>
-          if (!Array.isArray(agents) || agents.length === 0) {
+          const taskLines =
+            Array.isArray(agents) && agents.length > 0
+              ? agents.map((a, i) =>
+                  copy.agentEntry(
+                    i + 1,
+                    String(a.id ?? ''),
+                    String(a.name ?? ''),
+                    String(a.status ?? ''),
+                    Number(a.steps ?? 0),
+                    String(a.task ?? ''),
+                  ),
+                )
+              : []
+          if (sections.length === 0 && taskLines.length === 0) {
             return { handled: true, output: copy.agentsNone }
           }
-          return {
-            handled: true,
-            output: [
-              copy.agentsTitle,
-              ...agents.map((a, i) =>
-                copy.agentEntry(
-                  i + 1,
-                  String(a.id ?? ''),
-                  String(a.name ?? ''),
-                  String(a.status ?? ''),
-                  Number(a.steps ?? 0),
-                  String(a.task ?? ''),
-                ),
-              ),
-            ].join('\n'),
+          const outputLines: string[] = [copy.agentsTitle]
+          if (sections.length > 0) outputLines.push(...sections)
+          if (taskLines.length > 0) {
+            if (sections.length > 0) outputLines.push('')
+            outputLines.push(...taskLines)
           }
+          return { handled: true, output: outputLines.join('\n') }
         }
         if (action === 'cancel') {
           if (remainder.length === 0) return { handled: true, output: copy.agentCancelUsage }

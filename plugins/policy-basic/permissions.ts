@@ -256,7 +256,22 @@ export function commandHeader(args: unknown): string {
   return head
 }
 
-export function matchesTool(pattern: string, name: string, args?: unknown): boolean {
+const SHELL_CHAINING_PATTERN = /(&&|\|\||[;|\r\n`\x00]|\$\()/
+
+export function containsShellChaining(command: string): boolean {
+  return SHELL_CHAINING_PATTERN.test(command)
+}
+
+export interface MatchOptions {
+  readonly blockShellChaining?: boolean
+}
+
+export function matchesTool(
+  pattern: string,
+  name: string,
+  args?: unknown,
+  options: MatchOptions = {},
+): boolean {
   const trimmed = pattern.trim()
   if (trimmed.length === 0) return false
   const colon = trimmed.indexOf(':')
@@ -266,6 +281,9 @@ export function matchesTool(pattern: string, name: string, args?: unknown): bool
     if (!wildcardMatches(toolPart, name)) return false
     const cmd = commandTextFromArgs(args)
     if (cmd.length === 0) return false
+    if (options.blockShellChaining === true && argPart.includes('*') && containsShellChaining(cmd)) {
+      return false
+    }
     return wildcardMatches(argPart, cmd)
   }
   return wildcardMatches(trimmed, name)
@@ -283,6 +301,12 @@ export function ruleDecision(
 ): 'allow' | 'deny' | 'ask' | null {
   if (rules.deny.some((pattern) => matchesTool(pattern, name, args))) return 'deny'
   if (rules.ask.some((pattern) => matchesTool(pattern, name, args))) return 'ask'
-  if (rules.allow.some((pattern) => matchesTool(pattern, name, args))) return 'allow'
+  if (
+    rules.allow.some((pattern) =>
+      matchesTool(pattern, name, args, { blockShellChaining: true }),
+    )
+  ) {
+    return 'allow'
+  }
   return null
 }

@@ -6,6 +6,7 @@ export const DEFAULT_THEME_LAYOUT: LayoutTheme = {
   version: 1,
   name: 'default',
   style: {
+    textOverflow: 'wrap',
     screenMargin: 2,
     kvGap: 2,
     kvMaxGap: 4,
@@ -22,6 +23,18 @@ export const DEFAULT_THEME_LAYOUT: LayoutTheme = {
     kvMarginNarrowWidth: 28,
     kvMarginTinyWidth: 18,
     kvShortHint: '↑↓ · ←→ · Enter',
+    titleBar: {
+      enabled: true,
+      template: '{icon} {app} · {cwd}',
+      icons: {
+        idle: '◇',
+        working: '◇',
+        waiting: '◆',
+        done: '✓',
+        error: '×',
+      },
+      spinnerFrames: ['◇', '◇', '◇', '◈', '◆', '◈'],
+    },
   },
   root: {
     type: 'column',

@@ -14,7 +14,7 @@ export function createTurnView(
         write(event.text)
         return
       }
-      write(`\n${copy.pipe.toolPrefix} ${event.name}: ${event.output.slice(0, 200)}\n`)
+      write(`\n${copy.pipe.toolPrefix} ${event.name}: ${event.output}\n`)
     },
     end() {
       write('\n')

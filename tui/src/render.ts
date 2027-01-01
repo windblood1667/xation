@@ -3,7 +3,7 @@ import type { ViewMessage, ViewSetup, ViewState } from './store.ts'
 import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
-import type { BlockStyle, LayoutBox, LayoutLineStyle, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme } from './layout.ts'
+import type { BlockStyle, LayoutBox, LayoutLineStyle, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme, TextOverflowMode } from './layout.ts'
 import { computeLayout, layoutHasComponent, layoutNaturalHeight, renderLayoutTemplate } from './layout.ts'
 import { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 import { formatDuration, formatTokens, paintMetricText } from './format.ts'
@@ -14,7 +14,7 @@ import { animateScan } from './animation.ts'
 import { clampSelect, selectRows } from './select.ts'
 import { applyTextRole, formatKvRows, resolveKvStyle } from './kv.ts'
 import { TextSelection } from './text-selection.ts'
-import { padToWidth, stripAnsi, textWidth, truncate, wrap, wrapCells } from './wrap.ts'
+import { fitLines, padToWidth, stripAnsi, textWidth, truncate, wrap, wrapCells } from './wrap.ts'
 
 export interface Terminal {
   write(text: string): void
@@ -114,38 +114,41 @@ const MOUSE_OFF = '\x1b[?1006l\x1b[?1003l'
 const PREFIX_WIDTH = 2
 const INTERRUPTED_ICON = '■'
 
-function paintModalLine(
+function paintModalLines(
   modal: { readonly selected?: number; readonly dangerLines?: readonly number[] },
   line: string,
   index: number,
   theme: Theme,
   width: number,
+  overflow: TextOverflowMode,
   hovered = false,
   actionHovered = false,
-): string {
+): string[] {
   if (actionHovered) {
     const contentWidth = Math.max(1, width - 3)
-    const visible = truncate(stripAnsi(line).trimStart(), Math.max(1, contentWidth - 4))
-    return `  ${theme.selection(theme.bold(`▸ ${visible}`))}`
+    const visible = fitLines(stripAnsi(line).trimStart(), Math.max(1, contentWidth - 4), overflow)
+    return visible.map((part, i) => `  ${theme.selection(theme.bold(`${i === 0 ? '▸ ' : '  '}${part}`))}`)
   }
 
   // selectRows 已经补齐宽度并上好底色，这里只加两格缩进，避免双重处理。
-  if (line.includes('\x1b')) return `  ${line}`
+  if (line.includes('\x1b')) return [`  ${line}`]
 
   const chosen = modal.selected === index || hovered
   const contentWidth = Math.max(1, width - 3)
-  const truncated = truncate(line, Math.max(1, contentWidth - 2))
-  const visible = 2 + textWidth(truncated)
-  const padding = ' '.repeat(Math.max(0, contentWidth - visible))
-  const prefix = chosen ? theme.accent('> ') : '  '
-  const text = `${prefix}${truncated}${padding}`
+  const parts = fitLines(line, Math.max(1, contentWidth - 2), overflow)
   const danger = modal.dangerLines?.includes(index) === true
 
-  if (danger) {
-    return `  ${modal.selected === index ? theme.selection(theme.bold(theme.red(text))) : theme.red(text)}`
-  }
-  if (modal.selected === index) return `  ${theme.selection(theme.bold(text))}`
-  return hovered ? `  ${theme.hover(theme.bold(text))}` : `  ${text}`
+  return parts.map((part, partIndex) => {
+    const visible = 2 + textWidth(part)
+    const padding = ' '.repeat(Math.max(0, contentWidth - visible))
+    const prefix = partIndex === 0 && chosen ? theme.accent('> ') : '  '
+    const text = `${prefix}${part}${padding}`
+    if (danger) {
+      return `  ${modal.selected === index ? theme.selection(theme.bold(theme.red(text))) : theme.red(text)}`
+    }
+    if (modal.selected === index) return `  ${theme.selection(theme.bold(text))}`
+    return hovered ? `  ${theme.hover(theme.bold(text))}` : `  ${text}`
+  })
 }
 
 function paintBand(text: string, width: number, theme: Theme, focused: boolean): string {
@@ -439,14 +442,15 @@ export function createRenderer(
     const labels = copyFor(layout.language).timeline
     const message = status.text?.trim().replace(/[\r\n]+/g, ' ')
     const room = Math.max(1, width - 2)
+    const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
     switch (status.phase) {
       case 'running': {
         const frame = ['◌', '◔', '◑', '◕'][state.animationFrame % 4] ?? '◌'
-        return theme.accent(`${frame} ${truncate(labels.compacting, room)}`)
+        return fitLines(labels.compacting, room, overflow, `${frame} `).map((l) => theme.accent(l)).join('\n')
       }
-      case 'done': return theme.green(`✓ ${truncate(message || labels.compacted, room)}`)
-      case 'failed': return theme.yellow(`⚠ ${truncate(message || labels.compactionFailed, room)}`)
-      case 'interrupted': return theme.muted(`■ ${truncate(message || labels.compactionInterrupted, room)}`)
+      case 'done': return fitLines(message || labels.compacted, room, overflow, '✓ ').map((l) => theme.green(l)).join('\n')
+      case 'failed': return fitLines(message || labels.compactionFailed, room, overflow, '⚠ ').map((l) => theme.yellow(l)).join('\n')
+      case 'interrupted': return fitLines(message || labels.compactionInterrupted, room, overflow, '■ ').map((l) => theme.muted(l)).join('\n')
     }
   }
 
@@ -465,22 +469,39 @@ export function createRenderer(
       ? `${label} ${done}/${total} (${pct}%) · ▸ ${current.title}  ${hint}`
       : `${done === total ? '✓ ' : ''}${label} ${done}/${total} (${pct}%)  ${hint}`
     const room = Math.max(4, width)
-    const header = theme.muted(truncate(summaryBase, room))
-    if (!state.expandTasks) return [header]
-    const rows = state.tasks.map((task) => {
+    const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
+    const headers = fitLines(summaryBase, room, overflow).map((line) => theme.muted(line))
+    if (!state.expandTasks) return headers
+    const rows: string[] = []
+    for (const task of state.tasks) {
+      const iconChar =
+        task.status === 'done'
+          ? '✓'
+          : task.status === 'in_progress'
+            ? '▸'
+            : task.status === 'failed'
+              ? '×'
+              : task.status === 'skipped'
+                ? '–'
+                : '○'
       const icon =
         task.status === 'done'
-          ? theme.green('✓')
+          ? theme.green(iconChar)
           : task.status === 'in_progress'
-            ? theme.accent('▸')
+            ? theme.accent(iconChar)
             : task.status === 'failed'
-              ? theme.yellow('×')
-              : task.status === 'skipped'
-                ? theme.faint('–')
-                : theme.faint('○')
-      return `  ${icon} ${truncate(task.title, Math.max(4, room - 4))}`
-    })
-    return [header, ...rows]
+              ? theme.yellow(iconChar)
+              : theme.faint(iconChar)
+      const wrapped = fitLines(task.title, Math.max(4, room), overflow, `  ${iconChar} `)
+      wrapped.forEach((line, index) => {
+        if (index === 0) {
+          rows.push(`  ${icon} ${line.slice(4)}`)
+        } else {
+          rows.push(line)
+        }
+      })
+    }
+    return [...headers, ...rows]
   }
 
   function inputLine(state: ViewState, width: number, cursorVisible = true, promptOverride?: string): string {
@@ -1208,12 +1229,13 @@ export function createRenderer(
           index === modal.lines.length - 1
         const start = lines.length
         lines.push(
-          paintModalLine(
+          ...paintModalLines(
             modal,
             line,
             index,
             theme,
             width,
+            themeLayout.style?.textOverflow ?? 'wrap',
             modalHover !== undefined && mapped === modalHover,
             actionLine && hoverKey === 'action',
           ),
@@ -1722,24 +1744,27 @@ export function createRenderer(
         const title = style?.bannerTitle ?? 'xation'
         const topLabel = ` ${title} `
         const topFill = Math.max(0, cardWidth - 3 - textWidth(topLabel))
-        const row = (text: string): string =>
-          `${space}${theme.accent('│')} ${padToWidth(truncate(text, inner), inner)} ${theme.accent('│')}`
-        const kv = (label: string, value: string): string =>
-          row(`${padToWidth(label, 10)}${truncate(value, Math.max(1, inner - 10))}`)
+        const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
+        const cardRow = (text: string): string =>
+          `${space}${theme.accent('│')} ${padToWidth(text, inner)} ${theme.accent('│')}`
+        const kv = (label: string, value: string): string[] => {
+          const prefix = padToWidth(label, 10)
+          return fitLines(value, inner, overflow, prefix).map((l) => cardRow(l))
+        }
         body.push(
           '',
           `${space}${theme.accent('╭' + ruleChar)}${theme.bold(theme.accent(topLabel))}${theme.accent(ruleChar.repeat(topFill) + '╮')}`,
-          kv(copy.empty.project, state.cwd || '.'),
-          kv(copy.empty.model, state.status.model || copy.empty.notConfigured),
-          kv(copy.empty.plugins, String(state.plugins.length)),
+          ...kv(copy.empty.project, state.cwd || '.'),
+          ...kv(copy.empty.model, state.status.model || copy.empty.notConfigured),
+          ...kv(copy.empty.plugins, String(state.plugins.length)),
           `${space}${theme.accent('╰' + ruleChar.repeat(Math.max(0, cardWidth - 2)) + '╯')}`,
           '',
         )
         if (baseHeight + bodyGap >= 14) {
-          body.push(
-            `${space}${theme.faint(truncate(copy.empty.startHint, measure))}`,
-            '',
-          )
+          for (const line of fitLines(copy.empty.startHint, measure, overflow)) {
+            body.push(`${space}${theme.faint(line)}`)
+          }
+          body.push('')
         }
       } else if (bannerStyle === 'minimal') {
         const title = style?.bannerTitle ?? 'xation'
@@ -2051,8 +2076,8 @@ export function createRenderer(
         appendBody(`${gutter}${theme.faint('└ ')}${compactionLine(state, width - margin - 2)}`, Infinity)
       }
     } else if (state.busy) {
-      const frames = style?.spinnerFrames ?? (streamTimeline ? ['·', '✢', '✳', '✶', '✻', '✽'] : ['-', '\\', '|', '/'])
-      const frame = frames[Math.floor(state.status.elapsedMs / 160) % frames.length] ?? frames[0] ?? '·'
+      const frames = style?.spinnerFrames ?? (streamTimeline ? ['◇', '◇', '◇', '◈', '◆', '◈'] : ['-', '\\', '|', '/'])
+      const frame = frames[Math.floor(state.status.elapsedMs / 160) % frames.length] ?? frames[0] ?? '◇'
       const working = fillFormat(layout.workingFormat, {
         time: formatDuration(state.status.elapsedMs),
         tokens: formatTokens(state.status.tokens),
@@ -2083,11 +2108,18 @@ export function createRenderer(
       }
     }
     if (notice?.area === 'tree' && !modal && !ask && !state.scroll) {
+      const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
       if (streamTimeline) {
-        appendBody(`${space}${theme.accent(truncate(notice.text, Math.max(1, width - inset)))}`, Infinity)
+        for (const line of fitLines(notice.text, Math.max(1, width - inset), overflow)) {
+          appendBody(`${space}${theme.accent(line)}`, Infinity)
+        }
       } else {
         const margin = width >= 64 ? 9 : 0
-        appendBody(' '.repeat(margin) + theme.faint('└ ') + theme.accent(truncate(notice.text, Math.max(1, width - margin - 2))), Infinity)
+        const wrapped = fitLines(notice.text, Math.max(1, width - margin - 2), overflow)
+        wrapped.forEach((line, index) => {
+          const lead = index === 0 ? theme.faint('└ ') : '  '
+          appendBody(`${' '.repeat(margin)}${lead}${theme.accent(line)}`, Infinity)
+        })
       }
     }
     const previewMax = Math.max(0, body.length - baseHeight)
@@ -2213,10 +2245,11 @@ export function createRenderer(
           const width = componentWidth(box)
           const clean = (value: string): string =>
             stripAnsi(value).replace(/\p{Cc}/gu, ' ')
-          lines = [theme.accent(truncate(clean(contributed.title), width))]
+          const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
+          lines = fitLines(clean(contributed.title), width, overflow).map((l) => theme.accent(l))
           for (const bodyLine of contributed.body.split('\n')) {
-            for (const wrapped of wrap(clean(bodyLine), width)) {
-              lines.push(theme.muted(truncate(wrapped, width)))
+            for (const wrapped of fitLines(clean(bodyLine), width, overflow)) {
+              lines.push(theme.muted(wrapped))
             }
           }
           if (contributed.actions !== undefined && contributed.actions.length > 0) {
@@ -2288,10 +2321,11 @@ export function createRenderer(
     const width = componentWidth(box)
     const clean = (value: string): string =>
       stripAnsi(value).replace(/\p{Cc}/gu, ' ')
-    const lines = [theme.accent(truncate(clean(contributed.title), width))]
+    const overflow: TextOverflowMode = themeLayout.style?.textOverflow ?? 'wrap'
+    const lines = fitLines(clean(contributed.title), width, overflow).map((l) => theme.accent(l))
     for (const bodyLine of contributed.body.split('\n')) {
-      for (const wrapped of wrap(clean(bodyLine), width)) {
-        lines.push(theme.muted(truncate(wrapped, width)))
+      for (const wrapped of fitLines(clean(bodyLine), width, overflow)) {
+        lines.push(theme.muted(wrapped))
       }
     }
     if (contributed.actions !== undefined && contributed.actions.length > 0) {

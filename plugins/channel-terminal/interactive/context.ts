@@ -26,6 +26,7 @@ import type {
   Renderer,
   ScrollbarTarget,
   ThemeColors,
+  TitleBarState,
   ViewCompaction,
   ViewEvent,
   ViewState,
@@ -48,6 +49,7 @@ import type { PanelFocus } from '../panel-focus.ts'
 import { pluginLines, refreshEffortLevels } from '../shared.ts'
 import type { Preset, SessionRecord, SessionSummary, SetupField, SharedState } from '../shared.ts'
 import { installTerminalGuard } from '../terminal-guard.ts'
+import { createTitleController } from '../title-controller.ts'
 import { startUiContributions } from '../ui-contributions.ts'
 import { createUsagePanel } from '../usage-panel.ts'
 import { createWheelScroll } from '../wheel.ts'
@@ -130,6 +132,7 @@ export interface InteractiveContext {
   readonly set: (event: ViewEvent) => void
   readonly scrollTo: (scroll: number) => void
   readonly setError: (text: string) => void
+  readonly setTitleOutcome: (outcome: 'idle' | 'done' | 'error') => void
   readonly showCompaction: (compaction: ViewCompaction | null) => void
   readonly applyTuiConfig: (patch: Partial<TuiConfig>) => void
   readonly previewLanguage: (language: 'en' | 'zh-CN') => void
@@ -336,10 +339,27 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     },
   })
 
+  const titleController = createTitleController(
+    (text) => terminal.write(text),
+    Boolean(process.stdout.isTTY),
+    () => (themeLayout ?? DEFAULT_THEME_LAYOUT).style,
+  )
+  let titleOutcome: 'idle' | 'done' | 'error' = 'idle'
+  const syncTitle = (): void => {
+    const waiting = ctx.askData !== null || ctx.approval !== null || ctx.dangerApproval !== null
+    const state: TitleBarState = waiting ? 'waiting' : ctx.state.busy ? 'working' : titleOutcome
+    titleController.update({
+      state,
+      cwd: ctx.state.cwd,
+      model: ctx.state.status.model,
+    })
+  }
+
   let terminalRestored = false
   const restoreTerminal = (): void => {
     if (terminalRestored) return
     terminalRestored = true
+    titleController.dispose()
     if (process.stdin.isTTY) process.stdin.setRawMode(false)
     renderer.close()
   }
@@ -396,6 +416,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
       }
       ctx.state = applyEvent(ctx.state, event)
       renderer.render(ctx.state)
+      syncTitle()
     },
     scrollTo: (scroll) => {
       const modal = ctx.state.modal
@@ -409,6 +430,10 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     },
     setError: (text) => {
       ctx.set({ type: 'block.append', kind: 'system', text, tone: 'error' })
+    },
+    setTitleOutcome: (outcome) => {
+      titleOutcome = outcome
+      syncTitle()
     },
     showCompaction: (compaction) => {
       if (ctx.compactionTimer !== null) clearTimeout(ctx.compactionTimer)
@@ -440,6 +465,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
           statusLine: ctx.tuiConfig.statusLine,
         },
       })
+      titleController.refresh()
     },
     previewLanguage: (language) => {
       renderer.update({
@@ -758,6 +784,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     process.exit(1)
   }
   installTerminalGuard(process, restoreTerminal, failTerminal)
+  syncTitle()
 
   return ctx
 }
