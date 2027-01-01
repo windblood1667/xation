@@ -1,7 +1,6 @@
 package kernel
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -33,9 +32,6 @@ func TestHelperProcess(t *testing.T) {
 	name := os.Getenv("XATION_HELPER_NAME")
 	version := os.Getenv("XATION_HELPER_VERSION")
 
-	provides := map[string]string{}
-	_ = json.Unmarshal([]byte(os.Getenv("XATION_HELPER_PROVIDES")), &provides)
-
 	if mode == "bad-name" {
 		name = "impostor"
 	}
@@ -50,7 +46,6 @@ func TestHelperProcess(t *testing.T) {
 		Protocol: ProtocolVersion,
 		Name:     name,
 		Version:  version,
-		Provides: provides,
 		Listen:   listen,
 		Method:   "resolve",
 	}
@@ -96,18 +91,12 @@ func TestHelperProcess(t *testing.T) {
 
 func helperLauncher(mode string) Launcher {
 	return func(plugin *Plugin) (*exec.Cmd, error) {
-		provides, err := json.Marshal(plugin.Manifest.Provides)
-		if err != nil {
-			return nil, err
-		}
-
 		cmd := exec.Command(os.Args[0], "-test.run=TestHelperProcess")
 		cmd.Env = append(os.Environ(),
 			"XATION_HELPER=1",
 			"XATION_HELPER_MODE="+mode,
 			"XATION_HELPER_NAME="+plugin.Manifest.Name,
 			"XATION_HELPER_VERSION="+plugin.Manifest.Version,
-			"XATION_HELPER_PROVIDES="+string(provides),
 		)
 		cmd.Stderr = io.Discard
 		return cmd, nil
@@ -120,7 +109,7 @@ func testSupervisor(mode string) *Supervisor {
 
 func TestConsoleStderrUsesLogWriter(t *testing.T) {
 	log := &safeBuffer{}
-	target := plugin("console", nil, nil)
+	target := plugin("console", nil)
 	cmd, err := spawnProcess(target, helperLauncher("stderr-noise"), t.TempDir(), true, log)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
@@ -136,15 +125,15 @@ func TestConsoleStderrUsesLogWriter(t *testing.T) {
 func bootFixtures(t *testing.T, supervisor *Supervisor) {
 	t.Helper()
 
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
-	loop := plugin("loop", nil, map[string]string{"chat-model": "^1.0.0"})
+	model := plugin("model", nil)
+	loop := plugin("loop", map[string]string{"model": "^1.0.0"})
 
 	if err := supervisor.Boot([]*Plugin{loop, model}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
 }
 
-func TestBootStartsEveryPluginAndBindsCapabilities(t *testing.T) {
+func TestBootStartsEveryPluginAndBindsDependencies(t *testing.T) {
 	supervisor := testSupervisor("normal")
 	defer supervisor.Shutdown()
 
@@ -157,7 +146,7 @@ func TestBootStartsEveryPluginAndBindsCapabilities(t *testing.T) {
 		t.Fatalf("loop state = %s, want active", state)
 	}
 
-	endpoint, err := supervisor.Registry().Consume("chat-model", "^1.0.0")
+	endpoint, err := supervisor.Registry().Consume("model", "^1.0.0")
 	if err != nil {
 		t.Fatalf("consume: %v", err)
 	}
@@ -170,7 +159,7 @@ func TestFaultHandshakeMismatchFailsBoot(t *testing.T) {
 	supervisor := testSupervisor("bad-name")
 	defer supervisor.Shutdown()
 
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	model := plugin("model", nil)
 
 	err := supervisor.Boot([]*Plugin{model})
 	mustContain(t, err, "不符")
@@ -180,7 +169,7 @@ func TestFaultHandshakeTimeoutFailsBoot(t *testing.T) {
 	supervisor := NewSupervisor(helperLauncher("hang"), 200*time.Millisecond, io.Discard)
 	defer supervisor.Shutdown()
 
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	model := plugin("model", nil)
 
 	err := supervisor.Boot([]*Plugin{model})
 	mustContain(t, err, "超时")
@@ -190,7 +179,7 @@ func TestFaultEarlyExitFailsBoot(t *testing.T) {
 	supervisor := testSupervisor("exit-early")
 	defer supervisor.Shutdown()
 
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	model := plugin("model", nil)
 
 	err := supervisor.Boot([]*Plugin{model})
 	if err == nil {
@@ -202,7 +191,7 @@ func TestFaultCrashAfterBootMarksPluginFailed(t *testing.T) {
 	supervisor := testSupervisor("crash-after-welcome")
 	defer supervisor.Shutdown()
 
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	model := plugin("model", nil)
 	if err := supervisor.Boot([]*Plugin{model}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
@@ -238,7 +227,7 @@ func TestDefaultLauncherRequiresMain(t *testing.T) {
 
 func TestFaultShutdownRevokesRegistrations(t *testing.T) {
 	supervisor := testSupervisor("normal")
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	model := plugin("model", nil)
 
 	if err := supervisor.Boot([]*Plugin{model}); err != nil {
 		t.Fatalf("boot: %v", err)
@@ -246,8 +235,8 @@ func TestFaultShutdownRevokesRegistrations(t *testing.T) {
 
 	supervisor.Shutdown()
 
-	if _, err := supervisor.Registry().Consume("chat-model", ""); err == nil {
-		t.Fatal("停机后能力仍然可用：登记没有回收")
+	if _, err := supervisor.Registry().Consume("model", ""); err == nil {
+		t.Fatal("停机后登记没有回收")
 	}
 }
 
@@ -255,8 +244,8 @@ func TestStatusListsRunningPlugins(t *testing.T) {
 	supervisor := testSupervisor("normal")
 	defer supervisor.Shutdown()
 
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
-	channel := plugin("channel", map[string]string{"channel": "1.0.0"}, map[string]string{"host": "^1.0.0"})
+	model := plugin("model", nil)
+	channel := plugin("channel", map[string]string{"host": "^1.0.0"})
 
 	if err := supervisor.Boot([]*Plugin{model, channel}); err != nil {
 		t.Fatalf("boot: %v", err)
@@ -288,7 +277,6 @@ func TestBindingsIncludePresentOptionalProviders(t *testing.T) {
 
 	consumer := pluginWithOptional(
 		"consumer",
-		nil,
 		nil,
 		map[string]string{"a": "^1.0.0", "b": "^1.0.0"},
 	)
@@ -323,8 +311,8 @@ func TestBootStartsIndependentPluginsConcurrently(t *testing.T) {
 	defer supervisor.Shutdown()
 
 	plugins := []*Plugin{
-		plugin("first", nil, nil),
-		plugin("second", nil, nil),
+		plugin("first", nil),
+		plugin("second", nil),
 	}
 	go func() {
 		<-arrivals

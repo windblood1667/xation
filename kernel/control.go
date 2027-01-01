@@ -48,7 +48,7 @@ func (s *Supervisor) launch(ctx context.Context, plugin *Plugin, old *runningPro
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
 		idleMs := s.lc.IdleRetireMs(&s.mu, manifest)
 		err = proc.Handshake(process, func() (map[string]Binding, error) { return s.bindingsFor(plugin) }, idleMs, func(name string) (Binding, bool) {
-			return s.resolveCapability(process, name, true)
+			return s.resolvePlugin(process, name, true)
 		})
 		if stop() && err == nil {
 			conn.SetDeadline(time.Time{})
@@ -75,8 +75,8 @@ func (s *Supervisor) watchExit(process *runningProcess, cancel context.CancelFun
 	manifest := process.Manifest
 	process.State = StateFailed
 	if s.byName[manifest.Name] == process {
-		_ = s.registry.Replace(process, manifest.Provides, nil, nil)
-		process.Reason = fmt.Sprintf("插件 %s 退出：%v。下一步：检查日志后手动重载", manifest.Name, err)
+		_ = s.registry.Replace(manifest.Name, process, nil, "")
+		process.Reason = fmt.Sprintf("插件 %s 退出：%v", manifest.Name, err)
 		if process.Conn != nil {
 			_ = process.Conn.Close()
 		}
@@ -86,13 +86,13 @@ func (s *Supervisor) watchExit(process *runningProcess, cancel context.CancelFun
 
 func (s *Supervisor) resolve(process *runningProcess) {
 	process.ServeControl(func(name string) (Binding, bool) {
-		return s.resolveCapability(process, name, false)
+		return s.resolvePlugin(process, name, false)
 	}, func() {
 		s.lc.Retire(&s.mu, s.registry, s.byName, s.busy, &s.ops, s.ctx, &s.booting, process)
 	})
 }
 
-func (s *Supervisor) resolveCapability(process *runningProcess, name string, allowPending bool) (Binding, bool) {
+func (s *Supervisor) resolvePlugin(process *runningProcess, name string, allowPending bool) (Binding, bool) {
 	return s.lc.Resolve(&s.mu, s.registry, s.byName, process, name, allowPending, s.wake)
 }
 

@@ -15,7 +15,7 @@ type (
 	Plugin          = wire.Plugin
 	ManifestError   = wire.ManifestError
 	DependencyError = wire.DependencyError
-	ContractError   = wire.ContractError
+	RegistryError   = wire.RegistryError
 	Binding         = wire.Binding
 	Message         = wire.Message
 	PluginState     = wire.PluginState
@@ -41,6 +41,9 @@ func ReadMessage(r io.Reader) (Message, error)        { return wire.ReadMessage(
 func NewRegistry() *Registry                          { return graph.NewRegistry() }
 func DefaultLauncher(runtime string) Launcher         { return proc.DefaultLauncher(runtime) }
 func bootWaves(order []*Plugin) [][]*Plugin           { return graph.BootWaves(order) }
+func planBootWaves(order []*Plugin, console string) [][]*Plugin {
+	return graph.BootWavesForConsole(order, console)
+}
 func PlanOrder(plugins []*Plugin, builtins map[string]string) ([]*Plugin, error) {
 	return graph.PlanOrder(plugins, builtins)
 }

@@ -1,1 +1,1 @@
-{ "name": "loop-basic", "version": "0.0.1", "provides": { "chat-loop": "1.0.0" }, "requires": { "chat-model": "^1.0.0", "channel": "^1.0.0" } }
+{ "name": "loop-basic", "version": "0.0.1", "requires": { "model-fake": "^0.0.1", "channel-terminal": "^0.0.1" } }

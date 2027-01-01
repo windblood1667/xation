@@ -9,7 +9,7 @@ import (
 func TestMessageRoundTrip(t *testing.T) {
 	var buffer bytes.Buffer
 
-	want := Message{Type: "hello", Protocol: 1, Name: "a", Version: "1.0.0", Provides: map[string]string{"x": "1.0.0"}}
+	want := Message{Type: "hello", Protocol: 1, Name: "a", Version: "1.0.0"}
 	if err := WriteMessage(&buffer, want); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -18,7 +18,7 @@ func TestMessageRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if got.Type != want.Type || got.Name != want.Name || got.Provides["x"] != "1.0.0" {
+	if got.Type != want.Type || got.Name != want.Name || got.Version != want.Version {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
@@ -51,12 +51,12 @@ func TestOversizedFrameIsRejected(t *testing.T) {
 	}
 }
 
-func TestBadJSONIsRejectedWithGuidance(t *testing.T) {
+func TestBadJSONIsRejected(t *testing.T) {
 	frame := append([]byte{0x00, 0x00, 0x00, 0x02}, 'n', 'o')
 
 	_, err := ReadMessage(bytes.NewReader(frame))
 	mustContain(t, err, "JSON")
-	if !strings.Contains(err.Error(), "下一步") {
-		t.Fatalf("error should tell the user what to do next: %v", err)
+	if strings.Contains(err.Error(), "下一步") {
+		t.Fatalf("error should not append next-step suffix: %v", err)
 	}
 }

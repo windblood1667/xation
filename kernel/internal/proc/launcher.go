@@ -3,7 +3,6 @@ package proc
 import (
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,13 +50,13 @@ func Spawn(plugin *wire.Plugin, launcher Launcher, controlPath string, console b
 	cmd.Stderr = log
 	cmd.WaitDelay = 250 * time.Millisecond
 	if err := cmd.Start(); err != nil {
-		return nil, &wire.DependencyError{Plugin: plugin.Manifest.Name, Capability: "进程", Reason: "无法启动：" + err.Error()}
+		return nil, &wire.DependencyError{Plugin: plugin.Manifest.Name, Target: "进程", Reason: "无法启动：" + err.Error()}
 	}
 	return cmd, nil
 }
 
 func HandshakeError(manifest *wire.Manifest, reason string) error {
-	return &wire.DependencyError{Plugin: manifest.Name, Capability: "握手", Reason: reason}
+	return &wire.DependencyError{Plugin: manifest.Name, Target: "握手", Reason: reason}
 }
 
 func VerifyHello(manifest *wire.Manifest, hello wire.Message) error {
@@ -69,9 +68,6 @@ func VerifyHello(manifest *wire.Manifest, hello wire.Message) error {
 	}
 	if hello.Name != manifest.Name || hello.Version != manifest.Version {
 		return HandshakeError(manifest, fmt.Sprintf("自报 %s@%s，与清单 %s@%s 不符", hello.Name, hello.Version, manifest.Name, manifest.Version))
-	}
-	if !maps.Equal(hello.Provides, manifest.Provides) {
-		return HandshakeError(manifest, "自报的能力与清单声明不一致")
 	}
 	return nil
 }

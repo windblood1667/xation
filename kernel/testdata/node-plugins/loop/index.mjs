@@ -7,13 +7,12 @@ control.send({
   protocol: 1,
   name: 'loop-basic',
   version: '0.0.1',
-  provides: { 'chat-loop': '1.0.0' },
-  requires: { 'chat-model': '^1.0.0' },
+  requires: { 'model-fake': '^0.0.1' },
   listen: '',
 })
 
 const welcome = await control.next()
-const binding = welcome.bindings['chat-model']
+const binding = welcome.bindings['model-fake']
 
 const peer = await dial(binding.address)
 peer.send({ type: 'connect', token: binding.token, from: 'loop-basic' })

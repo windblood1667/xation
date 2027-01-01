@@ -22,7 +22,6 @@ type Message struct {
 	Protocol     int                `json:"protocol,omitempty"`
 	Name         string             `json:"name,omitempty"`
 	Version      string             `json:"version,omitempty"`
-	Provides     map[string]string  `json:"provides,omitempty"`
 	Requires     map[string]string  `json:"requires,omitempty"`
 	Listen       string             `json:"listen,omitempty"`
 	Token        string             `json:"token,omitempty"`
@@ -37,10 +36,10 @@ type Message struct {
 func WriteMessage(w io.Writer, message Message) error {
 	payload, err := json.Marshal(message)
 	if err != nil {
-		return fmt.Errorf("消息无法编码：%v。下一步：检查字段类型", err)
+		return fmt.Errorf("消息无法编码：%v", err)
 	}
 	if len(payload) > maxFrameSize {
-		return fmt.Errorf("消息太大（%d 字节）。下一步：把它拆成多条消息", len(payload))
+		return fmt.Errorf("消息太大（%d 字节）", len(payload))
 	}
 
 	var header [4]byte
@@ -61,7 +60,7 @@ func ReadMessage(r io.Reader) (Message, error) {
 
 	size := binary.BigEndian.Uint32(header[:])
 	if size > maxFrameSize {
-		return Message{}, fmt.Errorf("帧太大（%d 字节）。下一步：检查对端是否说同一种分帧格式", size)
+		return Message{}, fmt.Errorf("帧太大（%d 字节）", size)
 	}
 
 	payload := make([]byte, size)
@@ -71,7 +70,7 @@ func ReadMessage(r io.Reader) (Message, error) {
 
 	var message Message
 	if err := json.Unmarshal(payload, &message); err != nil {
-		return Message{}, fmt.Errorf("消息不是合法 JSON：%v。下一步：检查对端的编码", err)
+		return Message{}, fmt.Errorf("消息不是合法 JSON：%v", err)
 	}
 
 	return message, nil

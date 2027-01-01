@@ -1,7 +1,6 @@
 package kernel
 
 import (
-	"encoding/json"
 	"io"
 	"net"
 	"os"
@@ -20,8 +19,6 @@ func TestLifecycleHelperProcess(t *testing.T) {
 		return
 	}
 	name := os.Getenv("XATION_LC_NAME")
-	provides := map[string]string{}
-	_ = json.Unmarshal([]byte(os.Getenv("XATION_LC_PROVIDES")), &provides)
 	resolveOnReady := os.Getenv("XATION_LC_RESOLVE_ON_READY")
 	sendIdle := os.Getenv("XATION_LC_SEND_IDLE") == "1"
 	crashAfter := os.Getenv("XATION_LC_CRASH") == "1"
@@ -39,7 +36,7 @@ func TestLifecycleHelperProcess(t *testing.T) {
 
 	hello := Message{
 		Type: "hello", Protocol: ProtocolVersion, Name: name, Version: "1.0.0",
-		Provides: provides, Listen: "127.0.0.1:9", Method: "resolve",
+		Listen: "127.0.0.1:9", Method: "resolve",
 	}
 	if err := WriteMessage(conn, hello); err != nil {
 		os.Exit(1)
@@ -86,11 +83,9 @@ func lcLauncher(counts *sync.Map, opts map[string]map[string]string) Launcher {
 			val, _ := counts.LoadOrStore(p.Manifest.Name, new(atomic.Int64))
 			val.(*atomic.Int64).Add(1)
 		}
-		provides, _ := json.Marshal(p.Manifest.Provides)
 		env := append(os.Environ(),
 			"XATION_LC_HELPER=1",
 			"XATION_LC_NAME="+p.Manifest.Name,
-			"XATION_LC_PROVIDES="+string(provides),
 		)
 		for k, v := range opts[p.Manifest.Name] {
 			env = append(env, k+"="+v)
@@ -123,11 +118,11 @@ func waitForState(t *testing.T, s *Supervisor, name string, want PluginState) {
 }
 
 func TestClassifyAutoLazyAndEagerExceptions(t *testing.T) {
-	base := plugin("base", map[string]string{"base": "1.0.0"}, nil)
-	eagerOpt := plugin("eager-opt", map[string]string{"opt": "1.0.0"}, map[string]string{"base": "^1.0.0"})
+	base := plugin("base", nil)
+	eagerOpt := plugin("eager-opt", map[string]string{"base": "^1.0.0"})
 	eagerOpt.Manifest.Startup = "eager"
-	leaf := plugin("leaf", map[string]string{"leaf": "1.0.0"}, nil)
-	console := plugin("console", map[string]string{"ui": "1.0.0"}, map[string]string{"opt": "^1.0.0"})
+	leaf := plugin("leaf", nil)
+	console := plugin("console", map[string]string{"eager-opt": "^1.0.0"})
 
 	eager, standby := lifecycle.Classify([]*Plugin{base, eagerOpt, leaf, console}, "console")
 	eagerNames := make(map[string]bool)
@@ -152,8 +147,8 @@ func TestLazyBootLeavesPassivePluginsStandbyAndWakesOnResolve(t *testing.T) {
 	s.SetConsole("console")
 	defer s.Shutdown()
 
-	svc := plugin("svc", map[string]string{"svc": "1.0.0"}, nil)
-	console := plugin("console", map[string]string{"console": "1.0.0"}, map[string]string{"svc": "^1.0.0"})
+	svc := plugin("svc", nil)
+	console := plugin("console", map[string]string{"svc": "^1.0.0"})
 	if err := s.Boot([]*Plugin{svc, console}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
@@ -166,7 +161,7 @@ func TestLazyBootLeavesPassivePluginsStandbyAndWakesOnResolve(t *testing.T) {
 	if got := countFor(&counts, "svc"); got != 0 {
 		t.Fatalf("svc launched %d times on boot, want 0", got)
 	}
-	binding, ok := s.resolveCapability(s.byName["console"], "svc", false)
+	binding, ok := s.resolvePlugin(s.byName["console"], "svc", false)
 	if !ok || binding.Address == "" {
 		t.Fatalf("resolve failed: ok=%v binding=%+v", ok, binding)
 	}
@@ -181,8 +176,8 @@ func TestConcurrentResolveCoalescesSingleWake(t *testing.T) {
 	s.SetLazy(true)
 	defer s.Shutdown()
 
-	svc := plugin("svc", map[string]string{"svc": "1.0.0"}, nil)
-	caller := plugin("caller", map[string]string{"caller": "1.0.0"}, map[string]string{"svc": "^1.0.0"})
+	svc := plugin("svc", nil)
+	caller := plugin("caller", map[string]string{"svc": "^1.0.0"})
 	if err := s.Boot([]*Plugin{svc, caller}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
@@ -194,7 +189,7 @@ func TestConcurrentResolveCoalescesSingleWake(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i], oks[i] = s.resolveCapability(s.byName["caller"], "svc", false)
+			results[i], oks[i] = s.resolvePlugin(s.byName["caller"], "svc", false)
 		}(i)
 	}
 	wg.Wait()
@@ -218,9 +213,9 @@ func TestTransitiveStandbyWakeDuringHandshake(t *testing.T) {
 	s.SetConsole("console")
 	defer s.Shutdown()
 
-	leaf := plugin("leaf", map[string]string{"leaf": "1.0.0"}, nil)
-	mid := plugin("mid", map[string]string{"mid": "1.0.0"}, map[string]string{"leaf": "^1.0.0"})
-	console := plugin("console", map[string]string{"console": "1.0.0"}, map[string]string{"mid": "^1.0.0"})
+	leaf := plugin("leaf", nil)
+	mid := plugin("mid", map[string]string{"leaf": "^1.0.0"})
+	console := plugin("console", map[string]string{"mid": "^1.0.0"})
 	if err := s.Boot([]*Plugin{leaf, mid, console}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
@@ -241,19 +236,19 @@ func TestIdleRetireTransitionsToStandbyAndRewakes(t *testing.T) {
 	s.SetIdleTimeout(120 * time.Millisecond)
 	defer s.Shutdown()
 
-	svc := plugin("svc", map[string]string{"svc": "1.0.0"}, nil)
+	svc := plugin("svc", nil)
 	svc.Manifest.IdleRetire = true
-	caller := plugin("caller", map[string]string{"caller": "1.0.0"}, map[string]string{"svc": "^1.0.0"})
+	caller := plugin("caller", map[string]string{"svc": "^1.0.0"})
 	if err := s.Boot([]*Plugin{svc, caller}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
 
-	if _, ok := s.resolveCapability(s.byName["caller"], "svc", false); !ok {
+	if _, ok := s.resolvePlugin(s.byName["caller"], "svc", false); !ok {
 		t.Fatal("initial wake failed")
 	}
 	waitForState(t, s, "svc", StateStandby)
 
-	if _, ok := s.resolveCapability(s.byName["caller"], "svc", false); !ok {
+	if _, ok := s.resolvePlugin(s.byName["caller"], "svc", false); !ok {
 		t.Fatal("rewake failed")
 	}
 	if s.StateOf("svc") != StateActive || countFor(&counts, "svc") != 2 {
@@ -271,12 +266,12 @@ func TestConservativePluginNeverRetiresOnIdle(t *testing.T) {
 	s.SetIdleTimeout(80 * time.Millisecond)
 	defer s.Shutdown()
 
-	svc := plugin("svc", map[string]string{"svc": "1.0.0"}, nil)
-	caller := plugin("caller", map[string]string{"caller": "1.0.0"}, map[string]string{"svc": "^1.0.0"})
+	svc := plugin("svc", nil)
+	caller := plugin("caller", map[string]string{"svc": "^1.0.0"})
 	if err := s.Boot([]*Plugin{svc, caller}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
-	if _, ok := s.resolveCapability(s.byName["caller"], "svc", false); !ok {
+	if _, ok := s.resolvePlugin(s.byName["caller"], "svc", false); !ok {
 		t.Fatal("wake failed")
 	}
 	time.Sleep(220 * time.Millisecond)
@@ -294,13 +289,13 @@ func TestCrashDuringActiveMarksFailedNotStandby(t *testing.T) {
 	s.SetLazy(true)
 	defer s.Shutdown()
 
-	svc := plugin("svc", map[string]string{"svc": "1.0.0"}, nil)
+	svc := plugin("svc", nil)
 	svc.Manifest.IdleRetire = true
-	caller := plugin("caller", map[string]string{"caller": "1.0.0"}, map[string]string{"svc": "^1.0.0"})
+	caller := plugin("caller", map[string]string{"svc": "^1.0.0"})
 	if err := s.Boot([]*Plugin{svc, caller}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
-	if _, ok := s.resolveCapability(s.byName["caller"], "svc", false); !ok {
+	if _, ok := s.resolvePlugin(s.byName["caller"], "svc", false); !ok {
 		t.Fatal("wake failed")
 	}
 	waitForState(t, s, "svc", StateFailed)
@@ -311,15 +306,15 @@ func TestStandbyReloadUnloadAndShutdown(t *testing.T) {
 	s := NewSupervisor(lcLauncher(&counts, nil), 3*time.Second, io.Discard)
 	s.SetLazy(true)
 	s.SetLoader(func(dir string) (*Plugin, error) {
-		p := plugin("svc", map[string]string{"svc": "1.0.0"}, nil)
+		p := plugin("svc", nil)
 		p.Dir = dir
 		p.Manifest.Version = "1.1.0"
 		return p, nil
 	})
 	defer s.Shutdown()
 
-	svc := plugin("svc", map[string]string{"svc": "1.0.0"}, nil)
-	caller := plugin("caller", map[string]string{"caller": "1.0.0"}, map[string]string{"svc": "^1.0.0"})
+	svc := plugin("svc", nil)
+	caller := plugin("caller", map[string]string{"svc": "^1.0.0"})
 	if err := s.Boot([]*Plugin{svc, caller}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}

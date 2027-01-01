@@ -20,7 +20,7 @@ func (s *Supervisor) Dependents(name string) []Dependent {
 }
 
 func (s *Supervisor) validate(plugin *Plugin, old *runningProcess) error {
-	_, err := PlanOrder(s.lc.ActivePlugins(s.byName, plugin, old), builtinCapabilities())
+	_, err := PlanOrder(s.lc.ActivePlugins(s.byName, plugin, old), builtinServices())
 	return err
 }
 
@@ -41,11 +41,11 @@ func (s *Supervisor) change(name string, reload bool) (status PluginStatus, deps
 	validName := filepath.IsLocal(name) && name != "." && !strings.ContainsAny(name, `/\`)
 	if s.host == nil || s.booting || s.ctx.Err() != nil || s.busy[name] || loader == nil || !validName {
 		s.mu.Unlock()
-		return status, nil, fmt.Errorf("无法装载 %q。下一步：检查名称和宿主状态", name)
+		return status, nil, fmt.Errorf("无法装载 %q", name)
 	}
 	if (exists && !reload) || (!exists && root == "") {
 		s.mu.Unlock()
-		return status, nil, fmt.Errorf("插件 %s 状态不符。下一步：检查安装目录或使用 reload", name)
+		return status, nil, fmt.Errorf("插件 %s 状态不符", name)
 	}
 	dir := filepath.Join(root, name)
 	if old != nil {
@@ -82,7 +82,7 @@ func (s *Supervisor) change(name string, reload bool) (status PluginStatus, deps
 		return status, deps, nil
 	}
 	if old != nil && old.State == StateActive && (name == s.console || !old.Manifest.ParallelStart || !plugin.Manifest.ParallelStart) {
-		err = fmt.Errorf("插件 %s 不能并行试启。下一步：重启应用", name)
+		err = fmt.Errorf("插件 %s 不能并行试启，需要重启应用", name)
 	}
 	s.mu.Unlock()
 	if err == nil {
@@ -92,7 +92,7 @@ func (s *Supervisor) change(name string, reload bool) (status PluginStatus, deps
 }
 
 func (s *Supervisor) detach(process *runningProcess) {
-	_ = s.registry.Replace(process, process.Manifest.Provides, nil, nil)
+	_ = s.registry.Replace(process.Manifest.Name, process, nil, "")
 	delete(s.byName, process.Manifest.Name)
 	s.lc.Forget(process.Manifest.Name)
 	s.history[process.Manifest.Name] = PluginStatus{Name: process.Manifest.Name, State: StateStopped}
@@ -104,11 +104,11 @@ func (s *Supervisor) Unload(name string, force bool) ([]Dependent, error) {
 	deps := s.dependentsLocked(name)
 	if (process == nil && st == nil) || s.busy[name] || s.booting || s.ctx.Err() != nil {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("无法卸载 %s。下一步：检查运行状态", name)
+		return nil, fmt.Errorf("无法卸载 %s", name)
 	}
 	if len(deps) > 0 && !force {
 		s.mu.Unlock()
-		return deps, &DependencyError{Plugin: name, Capability: "卸载", Reason: "还有插件在用它"}
+		return deps, &DependencyError{Plugin: name, Target: "卸载", Reason: "还有插件在用它"}
 	}
 	if process == nil {
 		s.lc.RemoveStandby(s.registry, st)

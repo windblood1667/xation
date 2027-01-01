@@ -60,7 +60,7 @@ func TestKernelHasNoDomainWords(t *testing.T) {
 		lower := strings.ToLower(string(data))
 		for _, word := range bannedWords {
 			if strings.Contains(lower, word) {
-				t.Errorf("%s 出现领域词 %q。下一步：把这段逻辑移到插件，内核只认名字和消息", file, word)
+				t.Errorf("%s 出现领域词 %q", file, word)
 			}
 		}
 	}
@@ -80,7 +80,7 @@ func TestKernelDependsOnStdlibPlusOneVersionLibrary(t *testing.T) {
 		if strings.Contains(trimmed, "Masterminds/semver") {
 			continue
 		}
-		t.Errorf("内核引入了额外依赖：%s。下一步：去掉它，或者先在 AGENTS.md 登记理由", trimmed)
+		t.Errorf("内核引入了额外依赖：%s", trimmed)
 	}
 }
 
@@ -109,13 +109,13 @@ func TestKernelStaysSmallEnough(t *testing.T) {
 		count := perPackage[pkg]
 		t.Logf("内核模块 %s：%d 行（上限 %d）", pkg, count, maxPackageLines)
 		if count > maxPackageLines {
-			t.Errorf("内核模块 %s 膨胀到 %d 行（上限 %d）。下一步：继续按职责拆分或做减法", pkg, count, maxPackageLines)
+			t.Errorf("内核模块 %s 膨胀到 %d 行（上限 %d）", pkg, count, maxPackageLines)
 		}
 	}
 
 	t.Logf("内核合计 %d 行（总上限 %d）", total, maxTotalLines)
 	if total > maxTotalLines {
-		t.Fatalf("内核合计膨胀到 %d 行（总上限 %d）。下一步：先做减法，能变成插件的移出去", total, maxTotalLines)
+		t.Fatalf("内核合计膨胀到 %d 行（总上限 %d）", total, maxTotalLines)
 	}
 }
 

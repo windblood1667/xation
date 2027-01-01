@@ -35,17 +35,12 @@ func TestParseManifestRejectsBadRange(t *testing.T) {
 	mustContain(t, err, "requires.x")
 }
 
-func TestParseManifestRejectsBadProvidedVersion(t *testing.T) {
-	_, err := ParseManifest([]byte(`{"name":"a","version":"1.0.0","provides":{"chat-model":"latest"}}`))
-	mustContain(t, err, "provides.chat-model")
-}
-
 func TestParseManifestRejectsBadOptionalRange(t *testing.T) {
 	_, err := ParseManifest([]byte(`{"name":"a","version":"1.0.0","optionalRequires":{"x":"not a range"}}`))
 	mustContain(t, err, "optionalRequires.x")
 }
 
-func TestParseManifestRejectsCapabilityInBothRequiresAndOptional(t *testing.T) {
+func TestParseManifestRejectsPluginInBothRequiresAndOptional(t *testing.T) {
 	_, err := ParseManifest([]byte(`{
 		"name":"a",
 		"version":"1.0.0",
@@ -59,14 +54,14 @@ func TestParseManifestAcceptsValidManifest(t *testing.T) {
 	manifest, err := ParseManifest([]byte(`{
 		"name": "plugin-a",
 		"version": "1.0.0",
-		"provides": {"chat-model": "1.0.0"},
+		"console": true,
 		"requires": {"channel": "^1.0.0"},
 		"optionalRequires": {"session-tree": "^1.0.0"}
 	}`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if manifest.Name != "plugin-a" || manifest.Provides["chat-model"] != "1.0.0" {
+	if manifest.Name != "plugin-a" || !manifest.Console {
 		t.Fatalf("unexpected manifest: %+v", manifest)
 	}
 	if manifest.OptionalRequires["session-tree"] != "^1.0.0" {

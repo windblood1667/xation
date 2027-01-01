@@ -16,7 +16,14 @@ const DefaultIdleTimeout = 3 * time.Minute
 type Standby struct{ Plugin *wire.Plugin }
 
 func statusFrom(m *wire.Manifest, state wire.PluginState, reason string) wire.PluginStatus {
-	return wire.PluginStatus{Name: m.Name, Version: m.Version, State: state, Provides: m.Provides, Requires: m.Requires, Reason: reason}
+	return wire.PluginStatus{
+		Name:             m.Name,
+		Version:          m.Version,
+		State:            state,
+		Requires:         m.Requires,
+		OptionalRequires: m.OptionalRequires,
+		Reason:           reason,
+	}
 }
 
 func (s *Standby) Status() wire.PluginStatus {
@@ -25,18 +32,16 @@ func (s *Standby) Status() wire.PluginStatus {
 func StatusOf(p *proc.Process) wire.PluginStatus { return statusFrom(p.Manifest, p.State, p.Reason) }
 
 func Classify(order []*wire.Plugin, console string) (eager, standby []*wire.Plugin) {
-	providers := make(map[string]string, len(order))
+	present := make(map[string]bool, len(order))
 	consumers := make(map[string]int, len(order))
 	for _, p := range order {
-		for c := range p.Manifest.Provides {
-			providers[c] = p.Manifest.Name
-		}
+		present[p.Manifest.Name] = true
 	}
 	for _, p := range order {
 		for _, deps := range []map[string]string{p.Manifest.Requires, p.Manifest.OptionalRequires} {
-			for c := range deps {
-				if owner, ok := providers[c]; ok && owner != p.Manifest.Name {
-					consumers[owner]++
+			for target := range deps {
+				if present[target] && target != p.Manifest.Name {
+					consumers[target]++
 				}
 			}
 		}
@@ -91,7 +96,7 @@ func (st *State) PrepareBoot(mu *sync.Mutex, reg *graph.Registry, order []*wire.
 	defer mu.Unlock()
 	for _, p := range standby {
 		entry := &Standby{Plugin: p}
-		if err := reg.Replace(nil, nil, entry, p.Manifest.Provides); err != nil {
+		if err := reg.Replace(p.Manifest.Name, nil, entry, p.Manifest.Version); err != nil {
 			return nil, err
 		}
 		st.Standby[p.Manifest.Name] = entry
@@ -160,15 +165,16 @@ func (st *State) ClearStandby(reg *graph.Registry) {
 
 func (st *State) ReplaceStandby(reg *graph.Registry, old *Standby, next *wire.Plugin) wire.PluginStatus {
 	entry := &Standby{Plugin: next}
-	_ = reg.Replace(old, old.Plugin.Manifest.Provides, entry, next.Manifest.Provides)
+	_ = reg.Replace(next.Manifest.Name, old, entry, next.Manifest.Version)
 	st.Standby[next.Manifest.Name] = entry
 	return entry.Status()
 }
 
 func (st *State) RemoveStandby(reg *graph.Registry, entry *Standby) {
-	_ = reg.Replace(entry, entry.Plugin.Manifest.Provides, nil, nil)
-	delete(st.Standby, entry.Plugin.Manifest.Name)
-	st.Forget(entry.Plugin.Manifest.Name)
+	name := entry.Plugin.Manifest.Name
+	_ = reg.Replace(name, entry, nil, "")
+	delete(st.Standby, name)
+	st.Forget(name)
 }
 
 func (st *State) Resolve(mu *sync.Mutex, reg *graph.Registry, active map[string]*proc.Process, caller *proc.Process, name string, allowPending bool, wake func(*wire.Plugin) (*proc.Process, error)) (wire.Binding, bool) {
@@ -218,7 +224,7 @@ func (st *State) Retire(mu *sync.Mutex, reg *graph.Registry, active map[string]*
 	ops.Add(1)
 	entry := &Standby{Plugin: &wire.Plugin{Dir: p.Dir, Manifest: p.Manifest}}
 	p.Retiring = true
-	_ = reg.Replace(p, p.Manifest.Provides, entry, p.Manifest.Provides)
+	_ = reg.Replace(name, p, entry, p.Manifest.Version)
 	st.Standby[name] = entry
 	delete(active, name)
 	st.Forget(name)

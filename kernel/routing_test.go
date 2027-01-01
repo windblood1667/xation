@@ -84,8 +84,8 @@ func TestBindingRequiresProviderAddress(t *testing.T) {
 	supervisor := testSupervisor("no-listen")
 	defer supervisor.Shutdown()
 
-	mailbox := plugin("mailbox", map[string]string{"mail": "1.0.0"}, nil)
-	consumer := plugin("consumer", nil, map[string]string{"mail": "^1.0.0"})
+	mailbox := plugin("mailbox", nil)
+	consumer := plugin("consumer", map[string]string{"mailbox": "^1.0.0"})
 
 	err := supervisor.Boot([]*Plugin{consumer, mailbox})
 	if err == nil || !strings.Contains(err.Error(), "监听地址") {

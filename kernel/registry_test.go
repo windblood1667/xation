@@ -5,11 +5,11 @@ import "testing"
 func TestRegistryProvideAndConsume(t *testing.T) {
 	registry := NewRegistry()
 
-	if _, err := registry.Provide("chat-model", "1.0.0", "the-model"); err != nil {
+	if _, err := registry.Provide("model", "1.0.0", "the-model"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	got, err := registry.Consume("chat-model", "^1.0.0")
+	got, err := registry.Consume("model", "^1.0.0")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestRegistryRejectsDuplicateProvide(t *testing.T) {
 	mustContain(t, err, "a")
 }
 
-func TestRegistryRejectsUnsatisifedRange(t *testing.T) {
+func TestRegistryRejectsUnsatisfiedRange(t *testing.T) {
 	registry := NewRegistry()
 	if _, err := registry.Provide("a", "1.0.0", 1); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -38,7 +38,7 @@ func TestRegistryRejectsUnsatisifedRange(t *testing.T) {
 	mustContain(t, err, "^2.0.0")
 }
 
-func TestRegistryRevokeRemovesCapability(t *testing.T) {
+func TestRegistryRevokeRemovesPlugin(t *testing.T) {
 	registry := NewRegistry()
 	revoke, err := registry.Provide("a", "1.0.0", 1)
 	if err != nil {
@@ -51,9 +51,9 @@ func TestRegistryRevokeRemovesCapability(t *testing.T) {
 	mustContain(t, err, "a")
 }
 
-func TestRegistryMissingCapabilityNamesIt(t *testing.T) {
+func TestRegistryMissingPluginNamesIt(t *testing.T) {
 	registry := NewRegistry()
 
-	_, err := registry.Consume("chat-model", "")
-	mustContain(t, err, "chat-model")
+	_, err := registry.Consume("model", "")
+	mustContain(t, err, "model")
 }

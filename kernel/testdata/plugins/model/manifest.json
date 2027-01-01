@@ -1,1 +1,1 @@
-{ "name": "model-fake", "version": "0.0.1", "provides": { "chat-model": "1.0.0" } }
+{ "name": "model-fake", "version": "0.0.1" }

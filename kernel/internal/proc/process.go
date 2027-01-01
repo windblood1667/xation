@@ -54,7 +54,7 @@ func (p *Process) Stop(deadline time.Time) {
 	select {
 	case <-p.Exited:
 	case <-time.After(250 * time.Millisecond):
-		fmt.Fprintf(p.Log, "插件 %s 未确认退出。下一步：检查进程状态\n", p.Manifest.Name)
+		fmt.Fprintf(p.Log, "插件 %s 未确认退出\n", p.Manifest.Name)
 	}
 }
 

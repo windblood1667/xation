@@ -31,31 +31,22 @@ func ParseManifest(data []byte) (*kernel.Manifest, error) {
 		return nil, &kernel.ManifestError{Field: "version", Reason: "必须是完整的语义化版本，例如 1.0.0"}
 	}
 
-	for capability, version := range manifest.Provides {
-		if _, err := semver.StrictNewVersion(version); err != nil {
-			return nil, &kernel.ManifestError{
-				Field:  "provides." + capability,
-				Reason: "必须是完整的语义化版本，例如 1.0.0",
-			}
-		}
-	}
-
 	for field, constraints := range map[string]map[string]string{
 		"requires":         manifest.Requires,
 		"optionalRequires": manifest.OptionalRequires,
 	} {
-		for capability, constraint := range constraints {
+		for target, constraint := range constraints {
 			if _, err := semver.NewConstraint(constraint); err != nil {
 				return nil, &kernel.ManifestError{
-					Field:  field + "." + capability,
+					Field:  field + "." + target,
 					Reason: "必须是合法的版本范围，例如 ^1.0.0",
 				}
 			}
 			if field == "optionalRequires" {
-				if _, both := manifest.Requires[capability]; both {
+				if _, both := manifest.Requires[target]; both {
 					return nil, &kernel.ManifestError{
-						Field:  field + "." + capability,
-						Reason: "同一个能力不能同时出现在 requires 和 optionalRequires",
+						Field:  field + "." + target,
+						Reason: "同一个插件不能同时出现在 requires 和 optionalRequires",
 					}
 				}
 			}
@@ -73,7 +64,7 @@ func loadPluginDirectory(dir string) (*kernel.Plugin, error) {
 	target := filepath.Join(dir, "manifest.json")
 	data, err := os.ReadFile(target)
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s 失败：%v。下一步：检查文件权限", target, err)
+		return nil, fmt.Errorf("读取 %s 失败：%v", target, err)
 	}
 
 	manifest, err := ParseManifest(data)
@@ -90,7 +81,7 @@ func loadPlugins(root string) ([]*kernel.Plugin, error) {
 		return nil, err
 	}
 	if len(manifests) == 0 {
-		return nil, fmt.Errorf("插件目录里没有找到任何 manifest.json。下一步：确认路径 %s 下有插件子目录", root)
+		return nil, fmt.Errorf("插件目录 %s 里没有找到任何 manifest.json", root)
 	}
 
 	plugins := make([]*kernel.Plugin, 0, len(manifests))

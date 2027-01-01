@@ -71,18 +71,18 @@ func runList(root string) {
 
 	for _, plugin := range order {
 		fmt.Printf("%s@%s  %s\n", plugin.Manifest.Name, plugin.Manifest.Version, plugin.Manifest.Main)
-		if len(plugin.Manifest.Provides) > 0 {
-			fmt.Printf("  提供: %s\n", formatCapabilities(plugin.Manifest.Provides))
-		}
 		if len(plugin.Manifest.Requires) > 0 {
-			fmt.Printf("  需要: %s\n", formatCapabilities(plugin.Manifest.Requires))
+			fmt.Printf("  requires: %s\n", formatDependencies(plugin.Manifest.Requires))
+		}
+		if len(plugin.Manifest.OptionalRequires) > 0 {
+			fmt.Printf("  optional: %s\n", formatDependencies(plugin.Manifest.OptionalRequires))
 		}
 	}
 }
 
-func formatCapabilities(capabilities map[string]string) string {
-	parts := make([]string, 0, len(capabilities))
-	for name, version := range capabilities {
+func formatDependencies(deps map[string]string) string {
+	parts := make([]string, 0, len(deps))
+	for name, version := range deps {
 		parts = append(parts, name+"@"+version)
 	}
 	sort.Strings(parts)
@@ -105,7 +105,7 @@ func loadOrder(root string) ([]*kernel.Plugin, []*kernel.Plugin, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	order, err := kernel.PlanOrder(plugins, kernel.BuiltinCapabilities())
+	order, err := kernel.PlanOrder(plugins, kernel.BuiltinServices())
 	return plugins, order, err
 }
 
@@ -140,7 +140,7 @@ func runBoot(runtime, console, root string) {
 			defer file.Close()
 			logWriter = file
 		} else {
-			fmt.Fprintf(os.Stderr, "无法打开插件日志：%v；下一步：检查数据目录是否可写\n", err)
+			fmt.Fprintf(os.Stderr, "无法打开插件日志：%v\n", err)
 		}
 	}
 
@@ -278,7 +278,7 @@ func defaultPluginsDir() string {
 func defaultConsole(plugins []*kernel.Plugin) string {
 	found := ""
 	for _, plugin := range plugins {
-		if _, ok := plugin.Manifest.Provides["channel"]; ok {
+		if plugin.Manifest.Console {
 			if found != "" {
 				return ""
 			}

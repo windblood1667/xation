@@ -44,7 +44,7 @@ func ListenLocal(prefix string) (net.Listener, string, error) {
 		// Windows 上 Go 标准库不支持命名管道，控制通道临时走本机回环。
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
-			return nil, "", fmt.Errorf("无法打开本机端点：%v。下一步：检查回环是否被禁用", err)
+			return nil, "", fmt.Errorf("无法打开本机端点：%v", err)
 		}
 		return listener, "tcp:" + listener.Addr().String(), nil
 	}
@@ -57,7 +57,7 @@ func ListenLocal(prefix string) (net.Listener, string, error) {
 	socket := filepath.Join(dir, fmt.Sprintf("%s-%d-%s.sock", prefix, os.Getpid(), rand.Text()[:12]))
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
-		return nil, "", fmt.Errorf("无法监听 %s：%v。下一步：检查该目录是否可写", socket, err)
+		return nil, "", fmt.Errorf("无法监听 %s：%v", socket, err)
 	}
 
 	return listener, socket, nil

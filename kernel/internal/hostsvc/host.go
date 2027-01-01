@@ -100,7 +100,7 @@ func (s *Service) dispatch(conn net.Conn, message wire.Message) {
 		dependents, callErr := s.backend.Unload(input.Name, input.Force)
 		result, err = map[string]any{"dependents": dependents}, callErr
 	default:
-		writeErr(conn, message.ID, "没有这个方法。下一步：用 status")
+		writeErr(conn, message.ID, "没有这个方法")
 		return
 	}
 

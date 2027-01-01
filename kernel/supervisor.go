@@ -52,8 +52,8 @@ func (s *Supervisor) SetIdleTimeout(d time.Duration) {
 	s.mu.Unlock()
 }
 func (s *Supervisor) Registry() *Registry        { return s.registry }
-func builtinCapabilities() map[string]string     { return map[string]string{"host": "1.0.0"} }
-func BuiltinCapabilities() map[string]string     { return builtinCapabilities() }
+func builtinServices() map[string]string         { return map[string]string{"host": "1.0.0"} }
+func BuiltinServices() map[string]string         { return builtinServices() }
 func newToken() string                           { return rand.Text() }
 func (s *Supervisor) SetPluginsRoot(root string) { s.mu.Lock(); s.pluginsRoot = root; s.mu.Unlock() }
 func (s *Supervisor) SetLoader(fn func(string) (*Plugin, error)) {
@@ -63,14 +63,14 @@ func (s *Supervisor) SetLoader(fn func(string) (*Plugin, error)) {
 }
 
 func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
-	order, err := PlanOrder(plugins, builtinCapabilities())
+	order, err := PlanOrder(plugins, builtinServices())
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	if s.booting || s.host != nil || s.ctx.Err() != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("宿主不可重复启动。下一步：重新创建宿主")
+		return fmt.Errorf("宿主不可重复启动")
 	}
 	s.booting = true
 	s.ops.Add(1)
@@ -100,7 +100,7 @@ func (s *Supervisor) Boot(plugins []*Plugin) (err error) {
 	if err != nil {
 		return err
 	}
-	for _, wave := range graph.BootWaves(bootOrder) {
+	for _, wave := range graph.BootWavesForConsole(bootOrder, s.console) {
 		waveErrors := make([]error, len(wave))
 		var started sync.WaitGroup
 		started.Add(len(wave))
@@ -169,13 +169,12 @@ func (s *Supervisor) commit(process, old *runningProcess) (PluginStatus, error) 
 		return PluginStatus{}, err
 	}
 	var oldEndpoint any
-	var oldProvides map[string]string
 	if old != nil {
-		oldEndpoint, oldProvides = old, old.Manifest.Provides
+		oldEndpoint = old
 	} else if st := s.lc.Standby[manifest.Name]; st != nil {
-		oldEndpoint, oldProvides = st, manifest.Provides
+		oldEndpoint = st
 	}
-	if err := s.registry.Replace(oldEndpoint, oldProvides, process, manifest.Provides); err != nil {
+	if err := s.registry.Replace(manifest.Name, oldEndpoint, process, manifest.Version); err != nil {
 		return PluginStatus{}, err
 	}
 	process.State = StateActive
@@ -188,22 +187,22 @@ func (s *Supervisor) commit(process, old *runningProcess) (PluginStatus, error) 
 func (s *Supervisor) bindingsFor(plugin *Plugin) (map[string]Binding, error) {
 	out := make(map[string]Binding)
 	for i, deps := range []map[string]string{plugin.Manifest.Requires, plugin.Manifest.OptionalRequires} {
-		for capability, constraint := range deps {
-			if i == 1 && !s.registry.Has(capability) {
+		for target, constraint := range deps {
+			if i == 1 && !s.registry.Has(target) {
 				continue
 			}
-			binding, err := s.bindingFor(plugin, capability, constraint)
+			binding, err := s.bindingFor(plugin, target, constraint)
 			if err != nil {
 				return nil, err
 			}
-			out[capability] = binding
+			out[target] = binding
 		}
 	}
 	return out, nil
 }
 
-func (s *Supervisor) bindingFor(plugin *Plugin, capability, constraint string) (Binding, error) {
-	raw, err := s.registry.Consume(capability, constraint)
+func (s *Supervisor) bindingFor(plugin *Plugin, target, constraint string) (Binding, error) {
+	raw, err := s.registry.Consume(target, constraint)
 	if err != nil {
 		return Binding{}, err
 	}
@@ -215,7 +214,7 @@ func (s *Supervisor) bindingFor(plugin *Plugin, capability, constraint string) (
 			return Binding{Address: address, Token: token}, nil
 		}
 	}
-	return Binding{}, &DependencyError{Plugin: plugin.Manifest.Name, Capability: capability, Reason: "提供者没有报告监听地址"}
+	return Binding{}, &DependencyError{Plugin: plugin.Manifest.Name, Target: target, Reason: "提供者没有报告监听地址"}
 }
 
 func (s *Supervisor) Shutdown() {
@@ -251,7 +250,7 @@ func (s *Supervisor) Shutdown() {
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		fmt.Fprintln(s.logWriter(), "插件操作未完成。下一步：检查启动日志")
+		fmt.Fprintln(s.logWriter(), "插件操作未完成")
 	}
 	s.mu.Lock()
 	host, revoke := s.host, s.revoke

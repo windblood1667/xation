@@ -7,10 +7,11 @@ import (
 )
 
 func parallelModel() *Plugin {
-	p := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
+	p := plugin("model", nil)
 	p.Manifest.ParallelStart = true
 	return p
 }
+
 func TestReloadKeepsPluginsActiveAndConsumersBound(t *testing.T) {
 	supervisor := testSupervisor("normal")
 	defer supervisor.Shutdown()
@@ -20,12 +21,12 @@ func TestReloadKeepsPluginsActiveAndConsumersBound(t *testing.T) {
 	})
 
 	model := parallelModel()
-	loop := plugin("loop", nil, map[string]string{"chat-model": "^1.0.0"})
+	loop := plugin("loop", map[string]string{"model": "^1.0.0"})
 	if err := supervisor.Boot([]*Plugin{model, loop}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
 
-	before, err := supervisor.Registry().Consume("chat-model", "^1.0.0")
+	before, err := supervisor.Registry().Consume("model", "^1.0.0")
 	if err != nil {
 		t.Fatalf("consume: %v", err)
 	}
@@ -41,7 +42,7 @@ func TestReloadKeepsPluginsActiveAndConsumersBound(t *testing.T) {
 		t.Fatalf("model state = %s, want active", state)
 	}
 
-	after, err := supervisor.Registry().Consume("chat-model", "^1.0.0")
+	after, err := supervisor.Registry().Consume("model", "^1.0.0")
 	if err != nil {
 		t.Fatalf("consume after reload: %v", err)
 	}
@@ -85,8 +86,8 @@ func TestUnloadRefusesDependentsUnlessForced(t *testing.T) {
 	supervisor := testSupervisor("normal")
 	defer supervisor.Shutdown()
 
-	model := plugin("model", map[string]string{"chat-model": "1.0.0"}, nil)
-	loop := plugin("loop", nil, map[string]string{"chat-model": "^1.0.0"})
+	model := plugin("model", nil)
+	loop := plugin("loop", map[string]string{"model": "^1.0.0"})
 	if err := supervisor.Boot([]*Plugin{model, loop}); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
@@ -101,8 +102,8 @@ func TestUnloadRefusesDependentsUnlessForced(t *testing.T) {
 	if _, err := supervisor.Unload("model", true); err != nil {
 		t.Fatalf("forced unload: %v", err)
 	}
-	if _, err := supervisor.Registry().Consume("chat-model", ""); err == nil {
-		t.Fatal("capability is still registered after unload")
+	if _, err := supervisor.Registry().Consume("model", ""); err == nil {
+		t.Fatal("plugin is still registered after unload")
 	}
 }
 
@@ -118,7 +119,7 @@ func TestLoadStartsAnInstalledPlugin(t *testing.T) {
 	supervisor.SetLoader(func(dir string) (*Plugin, error) {
 		return &Plugin{
 			Dir:      dir,
-			Manifest: &Manifest{Name: "extra", Version: "1.0.0", Provides: map[string]string{"extra": "1.0.0"}},
+			Manifest: &Manifest{Name: "extra", Version: "1.0.0"},
 		}, nil
 	})
 
@@ -149,7 +150,7 @@ func TestFaultCandidateFailureLeavesOriginalProcessRunning(t *testing.T) {
 	s.launcher = helperLauncher("bad-name")
 	_, err := s.Reload("model")
 	mustContain(t, err, "不符")
-	if endpoint, err := s.Registry().Consume("chat-model", "^1.0.0"); err != nil || endpoint != before || s.StateOf("model") != StateActive {
+	if endpoint, err := s.Registry().Consume("model", "^1.0.0"); err != nil || endpoint != before || s.StateOf("model") != StateActive {
 		t.Fatal("旧实例未保留")
 	}
 	select {
@@ -164,6 +165,7 @@ func TestFaultCandidateFailureLeavesOriginalProcessRunning(t *testing.T) {
 		t.Fatal("拒绝重载时替换了原进程")
 	}
 }
+
 func TestFaultCrashRevokesAndManualRecovery(t *testing.T) {
 	s := testSupervisor("normal")
 	defer s.Shutdown()
@@ -178,7 +180,7 @@ func TestFaultCrashRevokesAndManualRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-before.Exited
-	if s.Registry().Has("chat-model") || s.StateOf("model") != StateFailed {
+	if s.Registry().Has("model") || s.StateOf("model") != StateFailed {
 		t.Fatal("崩溃后未撤销登记")
 	}
 	s.SetLoader(func(string) (*Plugin, error) { return parallelModel(), nil })
