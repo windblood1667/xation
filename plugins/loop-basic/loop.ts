@@ -383,6 +383,7 @@ export function createTurn(
     systemPrompt: string,
     messages: readonly ChatMessage[],
     parent?: AbortSignal,
+    modelName?: string,
   ): Promise<string | null> {
     if (messages.length === 0) return null
     if (parent?.aborted === true) return null
@@ -397,6 +398,7 @@ export function createTurn(
       const stream = model.stream(
         'stream',
         {
+          ...(modelName !== undefined && modelName.length > 0 ? { model: modelName } : {}),
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: transcriptText(messages) },
@@ -429,11 +431,13 @@ export function createTurn(
     )
   }
 
-  async function recap(): Promise<string | null> {
+  async function recap(modelName?: string): Promise<string | null> {
     if (transcript.length === 0) return null
     return callModelText(
       '用一段话回顾当前会话：用户想做什么、已经完成了什么、还有什么没完成。不要编造，不超过 120 字。',
       transcript,
+      undefined,
+      modelName,
     )
   }
 

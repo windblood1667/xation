@@ -15,6 +15,34 @@ import { messageOf } from '../message.ts'
 import { pluginStatus } from '../shared.ts'
 import type { InteractiveContext, SettingItem } from './context.ts'
 
+const RESERVED_PROVIDER_CHOICES = new Set(['current', 'endpoint', 'allow-all', 'ask'])
+
+export function savedModelProfiles(raw: string | undefined): string[] {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    // 设置文件里的模型档案损坏时按空列表处理，避免阻塞设置面板
+    return []
+  }
+  if (!Array.isArray(parsed)) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const entry of parsed) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    const provider = typeof record['provider'] === 'string' ? record['provider'].trim() : ''
+    const model = typeof record['model'] === 'string' ? record['model'].trim() : ''
+    if (provider.length === 0 || model.length === 0) continue
+    const key = `${provider}/${model}`
+    if (RESERVED_PROVIDER_CHOICES.has(key) || seen.has(key)) continue
+    seen.add(key)
+    result.push(key)
+  }
+  return result
+}
+
 export function createSettingsPanel(ctx: InteractiveContext) {
   const { clients } = ctx.shared
 
@@ -22,6 +50,15 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     const c = ctx.copy().settings
     const recapProvider = ctx.settingsValues['recap.provider'] ?? 'current'
     const provider = ctx.settingsValues['approver.provider'] ?? 'current'
+    const profiles = savedModelProfiles(ctx.settingsValues['model.profiles'])
+    const recapChoices = ['current', ...profiles, 'endpoint']
+    if (recapProvider.length > 0 && !recapChoices.includes(recapProvider)) {
+      recapChoices.splice(recapChoices.length - 1, 0, recapProvider)
+    }
+    const approverChoices = ['current', ...profiles, 'endpoint', 'allow-all', 'ask']
+    if (provider.length > 0 && !approverChoices.includes(provider)) {
+      approverChoices.splice(approverChoices.length - 3, 0, provider)
+    }
     return [
       {
         key: 'theme',
@@ -62,7 +99,7 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         key: 'recap.provider',
         label: c.recapModel,
         kind: 'choice',
-        values: ['current', 'endpoint'],
+        values: recapChoices,
       },
       ...(recapProvider === 'endpoint'
         ? [
@@ -75,7 +112,7 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         key: 'approver.provider',
         label: c.approver,
         kind: 'choice',
-        values: ['current', 'endpoint', 'allow-all', 'ask'],
+        values: approverChoices,
       },
       ...(provider === 'endpoint'
         ? [

@@ -51,7 +51,7 @@ ensure_runtime() {
       fi
       ;;
     *)
-      printf '未知目标平台：%s。下一步：使用 linux-x64、windows-x64、darwin-arm64 或 darwin-x64\n' "$target" >&2
+      printf '未知目标平台：%s（可选：linux-x64、windows-x64、darwin-arm64 或 darwin-x64）\n' "$target" >&2
       exit 2
       ;;
   esac

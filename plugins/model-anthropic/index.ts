@@ -14,7 +14,7 @@ async function currentOptions() {
   if (rt === undefined) {
     throw new Error('模型还没装配完成')
   }
-  const settings = await rt.available('settings') ? rt.client('settings') : undefined
+  const settings = await rt.available('settings-file') ? rt.client('settings-file') : undefined
   const stored =
     settings === undefined
       ? {}
@@ -41,8 +41,7 @@ async function currentModel(): Promise<ReturnType<typeof createModel>> {
 await serve({
   name: 'model-anthropic',
   version: '0.0.1',
-  provides: { 'model-anthropic': '1.0.0' },
-  optionalRequires: { settings: '^1.0.0', 'chat-model': '^1.0.0' },
+  optionalRequires: { 'settings-file': '^0.0.1', 'model-router': '^0.1.0' },
   methods: {
     stream: async function* (payload, context) {
       const request = payload as ModelRequest
@@ -78,9 +77,9 @@ await serve({
   },
   async onReady(runtime) {
     activeRuntime = runtime
-    if (!runtime.has('chat-model')) return
+    if (!runtime.has('model-router')) return
     await attachToHub(
-      runtime.client('chat-model'),
+      runtime.client('model-router'),
       {
         name: 'anthropic',
         owner: 'model-anthropic',

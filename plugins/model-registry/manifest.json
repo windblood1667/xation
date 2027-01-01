@@ -2,6 +2,8 @@
   "name": "model-registry",
   "version": "0.1.0",
   "main": "index.ts",
-  "provides": { "model-profiles": "1.0.0" },
-  "requires": { "settings": "^1.0.0", "chat-model": "^1.0.0" }
+  "requires": {
+    "settings-file": "^0.0.1",
+    "model-router": "^0.1.0"
+  }
 }

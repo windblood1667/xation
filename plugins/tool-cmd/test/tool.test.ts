@@ -64,7 +64,7 @@ test('非零退出码带回输出和退出码', async () => {
   assert.match(output, /退出码 3/)
 })
 
-test('超时会失败并说明下一步', async () => {
+test('超时会失败', async () => {
   const tool = createCommandTool(workspace(), { timeoutMs: 120 })
   await assert.rejects(
     () =>
@@ -79,7 +79,7 @@ test('超时会失败并说明下一步', async () => {
   )
 })
 
-test('输出超过 maxBuffer 会终止并说明下一步', async () => {
+test('输出超过 maxBuffer 会终止', async () => {
   const tool = createCommandTool(workspace(), { maxBuffer: 256 })
   await assert.rejects(
     () =>

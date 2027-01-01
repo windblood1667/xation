@@ -41,7 +41,7 @@ printf '会话存储多后端与格式转换通过\n'
 
 mkdir -p "$ASSEMBLY/session-custom"
 cat > "$ASSEMBLY/session-custom/manifest.json" <<'EOF'
-{"name":"session-custom","version":"0.0.1","main":"index.ts","provides":{"session-custom":"1.0.0"},"optionalRequires":{"session":"^1.0.0"}}
+{"name":"session-custom","version":"0.0.1","main":"index.ts","optionalRequires":{"session-router":"^0.1.0"}}
 EOF
 cat > "$ASSEMBLY/session-custom/index.ts" <<'EOF'
 import { attachToHub, serve } from '../../sdk/src/index.ts'
@@ -51,8 +51,7 @@ const sessions = new Map<string, Array<{ role: string; content: string; at: numb
 await serve({
   name: 'session-custom',
   version: '0.0.1',
-  provides: { 'session-custom': '1.0.0' },
-  optionalRequires: { session: '^1.0.0' },
+  optionalRequires: { 'session-router': '^0.1.0' },
   methods: {
     append: (payload) => {
       const input = payload as { sessionId: string; record: { role: string; content: string; at: number } }
@@ -79,12 +78,12 @@ await serve({
       const id = String((payload as { sessionId?: unknown }).sessionId ?? '')
       return { removed: sessions.delete(id) }
     },
-    describe: () => ({ capability: 'session-custom', version: '1.0.0' }),
+    describe: () => ({ name: 'session-custom', version: '1.0.0' }),
   },
   async onReady(runtime) {
-    if (!runtime.has('session')) return
+    if (!runtime.has('session-router')) return
     await attachToHub(
-      runtime.client('session'),
+      runtime.client('session-router'),
       { name: 'custom', owner: 'session-custom', binding: runtime.binding() },
       'session-custom',
     )

@@ -6,7 +6,6 @@ import type { InstalledPlugin } from './marketplace.ts'
 
 export interface DependentInfo {
   readonly plugin: string
-  readonly capability: string
   readonly optional?: boolean
 }
 
@@ -55,12 +54,11 @@ function normalizeDependents(value: unknown): DependentInfo[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
     if (entry === null || typeof entry !== 'object') return []
-    const item = entry as { plugin?: unknown; capability?: unknown; optional?: unknown }
-    if (typeof item.plugin !== 'string' || typeof item.capability !== 'string') return []
+    const item = entry as { plugin?: unknown; optional?: unknown }
+    if (typeof item.plugin !== 'string') return []
     return [
       {
         plugin: item.plugin,
-        capability: item.capability,
         ...(item.optional === true ? { optional: true } : {}),
       },
     ]

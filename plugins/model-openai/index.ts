@@ -10,12 +10,7 @@ let cachedKey = ''
 let cachedModel: ReturnType<typeof createModel> | undefined
 
 async function currentOptions() {
-  const client = settings
-  if (client === undefined) {
-    throw new Error('设置还没接好')
-  }
-
-  const stored = (await client.call('all', {})) as Record<string, string>
+  const stored = settings === undefined ? {} : ((await settings.call('all', {})) as Record<string, string>)
   return resolveOpenAiModelOptions(stored, process.env)
 }
 
@@ -39,9 +34,7 @@ async function currentModel(): Promise<ReturnType<typeof createModel>> {
 await serve({
   name: 'model-openai',
   version: '0.0.1',
-  provides: { 'model-openai': '1.0.0' },
-  requires: { settings: '^1.0.0' },
-  optionalRequires: { 'chat-model': '^1.0.0' },
+  optionalRequires: { 'settings-file': '^0.0.1', 'model-router': '^0.1.0' },
   methods: {
     stream: async function* (payload, context) {
       const request = payload as ModelRequest
@@ -79,10 +72,10 @@ await serve({
     },
   },
   async onReady(runtime) {
-    settings = runtime.client('settings')
-    if (!runtime.has('chat-model')) return
+    settings = runtime.has('settings-file') ? runtime.client('settings-file') : undefined
+    if (!runtime.has('model-router')) return
     await attachToHub(
-      runtime.client('chat-model'),
+      runtime.client('model-router'),
       {
         name: 'openai',
         owner: 'model-openai',

@@ -10,8 +10,7 @@ const tools = createWebTools()
 await serve({
   name: 'tool-web',
   version: '0.1.0',
-  provides: { 'tool-web': '1.0.0' },
-  optionalRequires: { tool: '^1.0.0' },
+  optionalRequires: { 'tool-hub': '^0.1.0' },
   methods: {
     list: () => tools.list(),
     call: (payload) => tools.call(payload as ToolCall),
@@ -31,9 +30,9 @@ await serve({
     }),
   },
   async onReady(runtime) {
-    if (!runtime.has('tool')) return
+    if (!runtime.has('tool-hub')) return
     await attachToHub(
-      runtime.client('tool'),
+      runtime.client('tool-hub'),
       { name: 'tool-web', owner: 'tool-web', binding: runtime.binding() },
       'tool-web',
     )

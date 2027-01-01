@@ -10,8 +10,7 @@ const tools = createMemoryTools()
 await serve({
   name: 'tool-memory',
   version: '0.1.0',
-  provides: { 'tool-memory': '1.0.0' },
-  optionalRequires: { tool: '^1.0.0' },
+  optionalRequires: { 'tool-hub': '^0.1.0' },
   methods: {
     list: () => tools.list(),
     call: (payload) => tools.call(payload as ToolCall),
@@ -31,9 +30,9 @@ await serve({
     }),
   },
   async onReady(runtime) {
-    if (!runtime.has('tool')) return
+    if (!runtime.has('tool-hub')) return
     await attachToHub(
-      runtime.client('tool'),
+      runtime.client('tool-hub'),
       { name: 'tool-memory', owner: 'tool-memory', binding: runtime.binding() },
       'tool-memory',
     )

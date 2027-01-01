@@ -160,7 +160,7 @@ test('model-router: 单后端在未指定或 auto 协议下自动回退该后端
   await handle.close()
 })
 
-test('model-router: 无后端或未知协议报可读错误（含下一步与可用协议）', async () => {
+test('model-router: 无后端或未知协议报可读错误（含可用协议）', async () => {
   const registry = createModelBackendRegistry((name, owner, protocols) => ({
     backend: makeBackend(name, owner, protocols, `ok:${name}`),
     close() {},

@@ -27,7 +27,7 @@ CGO_ENABLED=0 "$ROOT/tools/go.sh" -C "$ROOT/kernel" build -o "$OUT/$BINARY" ./cm
 
 NODE=$(command -v node || true)
 if [ -z "$NODE" ]; then
-  echo "找不到 node。下一步：安装 Node 24 以上" >&2
+  echo "找不到 node（需要 Node 24 以上）" >&2
   exit 1
 fi
 

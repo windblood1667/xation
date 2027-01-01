@@ -29,7 +29,7 @@ test('web_fetch: 把 HTML 转成可读文本并去掉脚本样式', async () => 
   assert.doesNotMatch(text, /alert|color:red/)
 })
 
-test('web_fetch: 拒绝非网页协议并说明下一步', async () => {
+test('web_fetch: 拒绝非网页协议', async () => {
   const tools = createWebTools()
   await assert.rejects(
     async () => tools.call({ name: 'web_fetch', args: { url: 'file:///etc/passwd' } }),

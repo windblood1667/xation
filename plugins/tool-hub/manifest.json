@@ -1,6 +1,5 @@
 {
   "name": "tool-hub",
   "version": "0.1.0",
-  "main": "index.ts",
-  "provides": { "tool": "1.0.0" }
+  "main": "index.ts"
 }

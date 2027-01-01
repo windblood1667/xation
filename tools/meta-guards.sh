@@ -40,16 +40,25 @@ fi
 rm -f "$TMP/kernel/internal/wire/bloat.go"
 printf '注入子模块超限：被抓住\n'
 
-# 2. 默认发行集里重复提供能力，能力图检查必须失败
-mkdir -p "$TMP/bad-generic/plugins/a" "$TMP/bad-generic/plugins/b" "$TMP/bad-generic/tools"
-printf '{"name":"a","version":"1.0.0","main":"x.ts","provides":{"cap":"1.0.0"}}' > "$TMP/bad-generic/plugins/a/manifest.json"
-printf '{"name":"b","version":"1.0.0","main":"x.ts","provides":{"cap":"1.0.0"}}' > "$TMP/bad-generic/plugins/b/manifest.json"
-printf '["a","b"]\n' > "$TMP/bad-generic/tools/default-plugins.json"
-if node "$ROOT/tools/lint-generic.ts" "$TMP/bad-generic" >/dev/null 2>&1; then
-  printf '守卫失效：重复提供能力没有被抓住\n' >&2
+# 2a. 声明已废弃的 provides 字段，依赖图检查必须失败
+mkdir -p "$TMP/bad-provides/plugins/a"
+printf '{"name":"a","version":"1.0.0","main":"x.ts","provides":{"cap":"1.0.0"}}' > "$TMP/bad-provides/plugins/a/manifest.json"
+if node "$ROOT/tools/lint-generic.ts" "$TMP/bad-provides" >/dev/null 2>&1; then
+  printf '守卫失效：废弃的 provides 没有被抓住\n' >&2
   exit 1
 fi
-printf '注入重复能力：被抓住\n'
+printf '注入废弃 provides：被抓住\n'
+
+# 2b. 默认发行集缺少硬依赖，依赖图检查必须失败
+mkdir -p "$TMP/bad-generic/plugins/a" "$TMP/bad-generic/plugins/b" "$TMP/bad-generic/tools"
+printf '{"name":"a","version":"1.0.0","main":"x.ts","requires":{"b":"^1.0.0"}}' > "$TMP/bad-generic/plugins/a/manifest.json"
+printf '{"name":"b","version":"1.0.0","main":"x.ts"}' > "$TMP/bad-generic/plugins/b/manifest.json"
+printf '["a"]\n' > "$TMP/bad-generic/tools/default-plugins.json"
+if node "$ROOT/tools/lint-generic.ts" "$TMP/bad-generic" >/dev/null 2>&1; then
+  printf '守卫失效：默认发行集缺少硬依赖没有被抓住\n' >&2
+  exit 1
+fi
+printf '注入缺失硬依赖：被抓住\n'
 
 # 3. 终端插件里塞一个模式名，策略归属检查必须失败
 mkdir -p "$TMP/bad-policy/plugins/channel-terminal"

@@ -11,7 +11,6 @@ const settings = createSettings(file, schemaFile)
 await serve({
   name: 'settings-file',
   version: '0.0.1',
-  provides: { settings: '1.1.0' },
   methods: {
     all: () => settings.all(),
     get: (payload) => settings.get(payload as { key: string }),

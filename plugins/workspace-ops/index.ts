@@ -33,15 +33,14 @@ function currentSwitcher(): ReturnType<typeof createWorkspaceSwitch> {
 await serve({
   name: 'workspace-ops',
   version: '0.1.0',
-  provides: { workspace: '1.0.0' },
   requires: {
-    'chat-loop': '^1.0.0',
-    tool: '^1.0.0',
-    policy: '^1.0.0',
+    'loop-basic': '^0.0.1',
+    'tool-hub': '^0.1.0',
+    'policy-basic': '^0.0.1',
   },
   optionalRequires: {
-    jobs: '^1.0.0',
-    mode: '^1.0.0',
+    'job-runner': '^0.0.1',
+    'mode-file': '^0.0.1',
   },
   methods: {
     current: () => {
@@ -125,11 +124,11 @@ await serve({
   },
   onReady(runtime) {
     switchWorkspace = createWorkspaceSwitch(
-      runtime.client('chat-loop'),
-      runtime.client('tool'),
-      runtime.client('policy'),
-      runtime.has('jobs') ? runtime.client('jobs') : undefined,
-      runtime.has('mode') ? runtime.client('mode') : undefined,
+      runtime.client('loop-basic'),
+      runtime.client('tool-hub'),
+      runtime.client('policy-basic'),
+      runtime.has('job-runner') ? runtime.client('job-runner') : undefined,
+      runtime.has('mode-file') ? runtime.client('mode-file') : undefined,
     )
   },
 })

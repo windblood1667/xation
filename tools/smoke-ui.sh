@@ -22,8 +22,8 @@ cat > "$WORK/plugins/probe/manifest.json" <<'JSON'
   "name": "probe",
   "version": "0.0.1",
   "main": "index.mjs",
-  "provides": { "channel": "1.0.0" },
-  "requires": { "ui": "^1.0.0", "jobs": "^1.0.0" }
+  "console": true,
+  "requires": { "ui-hub": "^0.0.1", "job-runner": "^0.0.1" }
 }
 JSON
 
@@ -34,12 +34,12 @@ const { serve } = await import(pathToFileURL(`${process.env.PROBE_SDK}/src/index
 const runtime = await serve({
   name: 'probe',
   version: '0.0.1',
-  provides: { channel: '1.0.0' },
-  requires: { ui: '^1.0.0', jobs: '^1.0.0' },
+  console: true,
+  requires: { 'ui-hub': '^0.0.1', 'job-runner': '^0.0.1' },
   methods: {},
 })
-const ui = runtime.client('ui')
-const jobs = runtime.client('jobs')
+const ui = runtime.client('ui-hub')
+const jobs = runtime.client('job-runner')
 
 async function waitFor(check, label) {
   const deadline = Date.now() + 5000

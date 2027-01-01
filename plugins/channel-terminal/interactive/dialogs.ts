@@ -461,6 +461,11 @@ export function createDialogs(ctx: InteractiveContext) {
   }
 
   async function showPreferences(): Promise<void> {
+    if (clients.setup === undefined) {
+      ctx.prefIndex = 0
+      publishPreferences()
+      return
+    }
     try {
       const saved = (await clients.setup.call('preferences', {})) as {
         updateCheck?: boolean
@@ -490,30 +495,34 @@ export function createDialogs(ctx: InteractiveContext) {
   }
 
   async function savePreferences(): Promise<void> {
-    try {
-      await clients.setup.call('savePreferences', {
-        language: ctx.tuiConfig.language,
-        updateCheck: ctx.prefDraft.updateCheck,
-        sessionStorage: ctx.prefDraft.sessionStorage,
-        jobsOnClose: ctx.prefDraft.jobsOnClose,
-      })
-    } catch (error) {
-      ctx.setError(messageOf(error))
+    if (clients.setup !== undefined) {
+      try {
+        await clients.setup.call('savePreferences', {
+          language: ctx.tuiConfig.language,
+          updateCheck: ctx.prefDraft.updateCheck,
+          sessionStorage: ctx.prefDraft.sessionStorage,
+          jobsOnClose: ctx.prefDraft.jobsOnClose,
+        })
+      } catch (error) {
+        ctx.setError(messageOf(error))
+      }
     }
     ctx.set({ type: 'setup', setup: null })
   }
 
   function skipPreferences(): void {
-    void clients.setup
-      .call('savePreferences', {
-        language: ctx.tuiConfig.language,
-        updateCheck: true,
-        sessionStorage: 'jsonl',
-        jobsOnClose: 'stop',
-      })
-      .catch(() => {
-        // 跳过引导时保存默认偏好失败不阻塞进入界面
-      })
+    if (clients.setup !== undefined) {
+      void clients.setup
+        .call('savePreferences', {
+          language: ctx.tuiConfig.language,
+          updateCheck: true,
+          sessionStorage: 'jsonl',
+          jobsOnClose: 'stop',
+        })
+        .catch(() => {
+          // 跳过引导时保存默认偏好失败不阻塞进入界面
+        })
+    }
     ctx.set({ type: 'setup', setup: null })
   }
 
@@ -534,6 +543,11 @@ export function createDialogs(ctx: InteractiveContext) {
   function confirmTrust(): void {
     if (ctx.trustIndex !== 0) {
       ctx.shutdown()
+      return
+    }
+    if (clients.workspace === undefined) {
+      ctx.set({ type: 'setup', setup: null })
+      void ctx.hooks.continueStartup()
       return
     }
     void clients.workspace
@@ -591,17 +605,21 @@ export function createDialogs(ctx: InteractiveContext) {
   async function beginSetup(retryAfter: string | null = null): Promise<void> {
     ctx.retryText = retryAfter
     await ensureModelState(shared)
-    try {
-      const presets = (await clients.setup.call('presets', {
-        language: ctx.tuiConfig.language,
-      })) as Preset[]
-      ctx.setupPresets =
-        Array.isArray(presets) && presets.length > 0
-          ? presets
-          : [{ id: 'custom', label: ctx.copy().setup.custom, baseUrl: '', model: '' }]
-    } catch {
-      // 老版本引导没有预设；退回自定义输入
+    if (clients.setup === undefined) {
       ctx.setupPresets = [{ id: 'custom', label: ctx.copy().setup.custom, baseUrl: '', model: '' }]
+    } else {
+      try {
+        const presets = (await clients.setup.call('presets', {
+          language: ctx.tuiConfig.language,
+        })) as Preset[]
+        ctx.setupPresets =
+          Array.isArray(presets) && presets.length > 0
+            ? presets
+            : [{ id: 'custom', label: ctx.copy().setup.custom, baseUrl: '', model: '' }]
+      } catch {
+        // 老版本引导没有预设；退回自定义输入
+        ctx.setupPresets = [{ id: 'custom', label: ctx.copy().setup.custom, baseUrl: '', model: '' }]
+      }
     }
     ctx.setupPresetIndex = 0
     ctx.setupPhase = 'provider'
@@ -728,6 +746,11 @@ export function createDialogs(ctx: InteractiveContext) {
       focusProviderField(0)
       return
     }
+    if (clients.modelProfiles === undefined) {
+      ctx.setupMessage = ctx.copy().command.modelNotConfigured
+      publishSetup()
+      return
+    }
     const controller = new AbortController()
     ctx.discovery = controller
     ctx.setupPhase = 'testing'
@@ -809,6 +832,11 @@ export function createDialogs(ctx: InteractiveContext) {
   async function confirmProvider(): Promise<void> {
     const pending = ctx.pendingProvider
     if (!pending || ctx.savingProvider) return
+    if (clients.modelProfiles === undefined) {
+      ctx.setupMessage = ctx.copy().command.modelNotConfigured
+      publishSetup()
+      return
+    }
     ctx.savingProvider = true
     try {
       const original = ctx.editingProvider

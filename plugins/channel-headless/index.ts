@@ -8,14 +8,14 @@ import { createTurnView } from './view.ts'
 const runtime = await serve({
   name: 'channel-headless',
   version: '0.0.1',
-  provides: { channel: '1.0.0' },
-  requires: { 'chat-loop': '^1.0.0' },
-  optionalRequires: { commands: '^1.0.0' },
+  console: true,
+  requires: { 'loop-basic': '^0.0.1' },
+  optionalRequires: { 'command-hub': '^0.1.0' },
   methods: {},
 })
 
-const loop = runtime.client('chat-loop')
-const commands = runtime.has('commands') ? runtime.client('commands') : undefined
+const loop = runtime.client('loop-basic')
+const commands = runtime.has('command-hub') ? runtime.client('command-hub') : undefined
 const sink = {
   write(line: string) {
     process.stdout.write(line)

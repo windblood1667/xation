@@ -14,7 +14,7 @@ function fakeSettings(initial: Record<string, string> = {}): { client: Client; d
         data[input.key] = input.value
         return { ok: true }
       }
-      throw new Error(`未知方法：${method}。下一步：检查测试桩`)
+      throw new Error(`未知方法：${method}`)
     },
     stream() {
       throw new Error('not used')

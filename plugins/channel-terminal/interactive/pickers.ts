@@ -340,13 +340,15 @@ export function createPickers(
     await ensureModelState(shared)
     const groups = shared.modelState.groups
     let presets: Preset[] = []
-    try {
-      const loaded = (await clients.setup.call('presets', {
-        language: ctx.tuiConfig.language,
-      })) as Preset[]
-      presets = Array.isArray(loaded) ? loaded : []
-    } catch (error) {
-      ctx.setError(ctx.copy().view.readProvidersFailed(messageOf(error)))
+    if (clients.setup !== undefined) {
+      try {
+        const loaded = (await clients.setup.call('presets', {
+          language: ctx.tuiConfig.language,
+        })) as Preset[]
+        presets = Array.isArray(loaded) ? loaded : []
+      } catch (error) {
+        ctx.setError(ctx.copy().view.readProvidersFailed(messageOf(error)))
+      }
     }
     const covered = new Set(groups.map((group) => group.baseUrl))
     const choices: ProviderChoice[] = groups.map((group) => ({ kind: 'group', group }))
@@ -383,6 +385,10 @@ export function createPickers(
 
   async function switchToProfile(profile: ModelProfile): Promise<void> {
     if (ctx.modelSwitch) return
+    if (clients.modelProfiles === undefined) {
+      ctx.setError(ctx.copy().command.modelNotConfigured)
+      return
+    }
     if (shared.modelState.pinned) {
       ctx.setError(ctx.copy().view.modelPinned)
       return
@@ -431,6 +437,10 @@ export function createPickers(
       ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
       return
     }
+    if (clients.modelProfiles === undefined) {
+      ctx.setError(ctx.copy().command.modelNotConfigured)
+      return
+    }
     if (shared.modelState.pinned) {
       ctx.setError(ctx.copy().view.modelPinned)
       return
@@ -460,6 +470,10 @@ export function createPickers(
   async function chooseModelByText(query: string): Promise<void> {
     if (ctx.active !== null) {
       ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
+      return
+    }
+    if (clients.modelProfiles === undefined) {
+      ctx.setError(ctx.copy().command.modelNotConfigured)
       return
     }
     if (shared.modelState.pinned) {
@@ -541,6 +555,11 @@ export function createPickers(
 
   async function deleteProvider(group: ProviderGroup): Promise<void> {
     if (ctx.deletingSelection) return
+    if (clients.modelProfiles === undefined) {
+      ctx.actionMenu = null
+      await openProviderPicker(ctx.copy().command.modelNotConfigured)
+      return
+    }
     ctx.deletingSelection = true
     const picker = ctx.copy().picker
     const modelCount = group.profiles.length
@@ -619,6 +638,12 @@ export function createPickers(
 
   async function deleteModel(profile: ModelProfile): Promise<void> {
     if (ctx.deletingSelection) return
+    if (clients.modelProfiles === undefined) {
+      ctx.actionMenu = null
+      ctx.catalogMessage = ctx.copy().command.modelNotConfigured
+      modelModal()
+      return
+    }
     ctx.deletingSelection = true
     const picker = ctx.copy().picker
     try {
@@ -685,6 +710,11 @@ export function createPickers(
 
   async function refreshCatalog(group: ProviderGroup): Promise<void> {
     if (ctx.discovery) return
+    if (clients.modelProfiles === undefined) {
+      ctx.catalogMessage = ctx.copy().command.modelNotConfigured
+      modelModal()
+      return
+    }
     const controller = new AbortController()
     ctx.discovery = controller
     ctx.catalogMessage = ctx.copy().setup.waiting

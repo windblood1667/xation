@@ -11,7 +11,7 @@ function sourcePlugin(dir: string, name = 'hello'): string {
   mkdirSync(source, { recursive: true })
   writeFileSync(
     join(source, 'manifest.json'),
-    JSON.stringify({ name, version: '1.0.0', main: 'index.ts', provides: { tool: '1.0.0' } }),
+    JSON.stringify({ name, version: '1.0.0', main: 'index.ts' }),
   )
   writeFileSync(join(source, 'index.ts'), 'export {}\n')
   return source

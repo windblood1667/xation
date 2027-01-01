@@ -89,7 +89,7 @@ export function createReviewer(
 
       const content = prompt(tool, kind, args, context)
 
-      if (provider === 'current') {
+      if (provider === 'current' || provider.includes('/')) {
         if (model === undefined) return { decision: 'ask', reason: '没有可用的当前模型，转人工确认' }
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), 15_000)
@@ -97,7 +97,11 @@ export function createReviewer(
         try {
           for await (const event of model.stream(
             'stream',
-            { messages: [{ role: 'user', content }], tools: [] },
+            {
+              ...(provider === 'current' ? {} : { model: provider }),
+              messages: [{ role: 'user', content }],
+              tools: [],
+            },
             { signal: controller.signal },
           )) {
             const chunk = event as { readonly type?: string; readonly text?: string }

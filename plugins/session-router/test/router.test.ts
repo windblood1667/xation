@@ -16,7 +16,7 @@ function memoryBackend(name: string, failAfter?: number): Backend {
     async append({ sessionId, record }) {
       const records = sessions.get(sessionId) ?? []
       if (failAfter !== undefined && records.length >= failAfter) {
-        throw new Error('目标存储写入失败。下一步：重试或换一个后端')
+        throw new Error('目标存储写入失败')
       }
       records.push(record)
       sessions.set(sessionId, records)
@@ -234,7 +234,7 @@ test('路由：转换目标写入失败时源会话保留，索引不变', async
   assert.equal((await router.storageOf({ sessionId: created.id })).storage, 'jsonl')
 })
 
-test('路由：没有后端或指定后端未安装时给出下一步', async () => {
+test('路由：没有后端或指定后端未安装时报错', async () => {
   const context = setup()
   const empty = routerOf(context, [])
   await assert.rejects(() => empty.create({}), /没有安装会话存储插件/)

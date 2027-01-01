@@ -2,7 +2,11 @@
   "name": "market-local",
   "version": "0.1.0",
   "main": "index.ts",
-  "provides": { "market": "1.0.0" },
-  "requires": { "host": "^1.0.0" },
-  "idleRetire": true
+  "startup": "eager",
+  "requires": {
+    "host": "^1.0.0"
+  },
+  "optionalRequires": {
+    "command-hub": "^0.1.0"
+  }
 }

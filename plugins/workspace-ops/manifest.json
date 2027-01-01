@@ -2,14 +2,13 @@
   "name": "workspace-ops",
   "version": "0.1.0",
   "main": "index.ts",
-  "provides": { "workspace": "1.0.0" },
   "requires": {
-    "chat-loop": "^1.0.0",
-    "tool": "^1.0.0",
-    "policy": "^1.0.0"
+    "loop-basic": "^0.0.1",
+    "tool-hub": "^0.1.0",
+    "policy-basic": "^0.0.1"
   },
   "optionalRequires": {
-    "jobs": "^1.0.0",
-    "mode": "^1.0.0"
+    "job-runner": "^0.0.1",
+    "mode-file": "^0.0.1"
   }
 }

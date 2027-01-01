@@ -56,21 +56,18 @@ function resolvePluginList(root, presetName, preset) {
     push(name)
   }
 
-  const providers = new Map()
   for (const name of resolved) {
     const manifestPath = path.join(root, 'plugins', name, 'manifest.json')
     if (!fs.existsSync(manifestPath)) {
       throw new Error(`预设 ${presetName} 引用了不存在的插件 ${name}`)
     }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-    for (const capability of Object.keys(manifest.provides ?? {})) {
-      const owner = providers.get(capability)
-      if (owner !== undefined) {
-        throw new Error(
-          `预设 ${presetName} 中能力 ${capability} 冲突：${owner} 与 ${name}`,
-        )
-      }
-      providers.set(capability, name)
+    if (manifest.provides !== undefined && Object.keys(manifest.provides).length > 0) {
+      throw new Error(`预设 ${presetName} 中插件 ${name} 仍声明了已废弃的 provides`)
+    }
+    for (const dep of Object.keys(manifest.requires ?? {})) {
+      if (dep === 'host' || seen.has(dep)) continue
+      throw new Error(`预设 ${presetName} 中插件 ${name} 依赖 ${dep}，但预设未包含它`)
     }
   }
 

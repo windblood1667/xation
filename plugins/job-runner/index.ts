@@ -17,7 +17,7 @@ const jobs = createJobs(
 const runtime = await serve({
   name: 'job-runner',
   version: '0.0.1',
-  provides: { jobs: '1.0.0' },
+  optionalRequires: { 'ui-hub': '^0.0.1', 'settings-file': '^0.0.1' },
   methods: {
     start: (payload) => {
       const input = (payload ?? {}) as { command?: unknown; detached?: unknown }
@@ -37,8 +37,8 @@ const runtime = await serve({
   },
 })
 
-if (runtime.has('settings')) {
-  const settings = runtime.client('settings')
+if (runtime.has('settings-file')) {
+  const settings = runtime.client('settings-file')
   void (async () => {
     try {
       await settings.call('register', {
@@ -67,7 +67,7 @@ if (runtime.has('settings')) {
   })()
 }
 
-ui = runtime.has('ui') ? runtime.client('ui') : null
+ui = runtime.has('ui-hub') ? runtime.client('ui-hub') : null
 const UI_OWNER = 'job-runner'
 const UI_COMPONENT = 'job-runner.jobs'
 

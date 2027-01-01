@@ -5,21 +5,20 @@ import { xationHome } from '../../sdk/src/index.ts'
 import type { Client } from '../../sdk/src/index.ts'
 import { commandCopy, parseCommandLanguage } from './copy.ts'
 import type { CommandLanguage } from './copy.ts'
+import type { CommandProviderRegistry } from './registry.ts'
 
 export interface CommandDeps {
-  readonly loop: Client
-  readonly model: Client
-  readonly tools: Client
-  readonly policy: Client
-  readonly mode: Client
   readonly host: Client
-  readonly settings: Client
-  readonly diagnostics: Client
-  readonly workspace: Client
-  readonly market: Client
-  readonly modelProfiles: Client
+  readonly registry?: CommandProviderRegistry
+  readonly loop?: Client
+  readonly model?: Client
+  readonly tools?: Client
+  readonly policy?: Client
+  readonly mode?: Client
+  readonly settings?: Client
+  readonly workspace?: Client
+  readonly modelProfiles?: Client
   readonly jobs?: Client
-  readonly subagent?: Client
 }
 
 export interface CommandRequest {
@@ -48,7 +47,6 @@ interface PluginStatus {
   readonly name: string
   readonly version: string
   readonly state: string
-  readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
   readonly reason?: string
 }
@@ -111,6 +109,13 @@ function profileText(profile: { readonly provider?: string; readonly model?: str
   return provider.length > 0 ? `${provider}/${model}` : model
 }
 
+function missing(language: CommandLanguage, name: string): CommandResult {
+  return {
+    handled: true,
+    output: language === 'en' ? `${name} plugin is not installed` : `未安装 ${name} 插件`,
+  }
+}
+
 export function createCommandHub(deps: CommandDeps) {
   async function execute(input: CommandRequest): Promise<CommandResult> {
     const text = String(input.text ?? '').trim()
@@ -125,6 +130,18 @@ export function createCommandHub(deps: CommandDeps) {
 
     const command = text.split(/\s+/)[0] ?? ''
     const rest = text.slice(command.length).trim()
+
+    const external = deps.registry?.find(command)
+    if (external !== undefined) {
+      return (await external.call('executeCommand', {
+        text,
+        language,
+        lastAnswer,
+        sessionInput,
+        sessionOutput,
+        forceDanger,
+      })) as CommandResult
+    }
 
     const interactiveOnly = new Set([
       '/rewind',
@@ -141,6 +158,7 @@ export function createCommandHub(deps: CommandDeps) {
     }
 
     if (command === '/goal' && (rest === '' || rest === 'clear')) {
+      if (deps.loop === undefined) return missing(language, 'loop-basic')
       let output = ''
       for await (const event of deps.loop.stream('turn', { text, language })) {
         if (event && typeof event === 'object' && 'text' in event && typeof event.text === 'string') {
@@ -155,6 +173,7 @@ export function createCommandHub(deps: CommandDeps) {
         return { handled: true, output: [copy.helpTitle, ...copy.helpLines].join('\n') }
 
       case '/mode': {
+        if (deps.mode === undefined) return missing(language, 'mode-file')
         if (rest.length === 0) {
           const current = (await deps.mode.call('current', {})) as ModeEntry
           return {
@@ -223,7 +242,6 @@ export function createCommandHub(deps: CommandDeps) {
                 plugin.name,
                 plugin.version,
                 plugin.state,
-                formatMap(plugin.provides),
                 formatMap(plugin.requires),
                 plugin.reason ?? '',
               ),
@@ -254,6 +272,7 @@ export function createCommandHub(deps: CommandDeps) {
         const standby = plugins.filter((p) => p.state === 'standby').length
         let modelLabel = copy.unknown
         try {
+          if (deps.model === undefined) throw new Error('model-router unavailable')
           const info = (await deps.model.call('describe', {})) as {
             model?: unknown
             contextWindow?: unknown
@@ -269,6 +288,7 @@ export function createCommandHub(deps: CommandDeps) {
         }
         let sessionLine = copy.sessionNotStarted
         try {
+          if (deps.loop === undefined) throw new Error('loop-basic unavailable')
           const status = (await deps.loop.call('sessionStatus', {})) as {
             exists?: boolean
             id?: unknown
@@ -291,10 +311,12 @@ export function createCommandHub(deps: CommandDeps) {
         } catch {
           sessionLine = copy.sessionUnavailable
         }
-        const wsInfo = (await deps.workspace.call('current', {})) as {
+        const wsInfo = deps.workspace === undefined
+          ? { workspace: process.cwd(), trusted: false }
+          : ((await deps.workspace.call('current', {})) as {
           workspace: string
           trusted: boolean
-        }
+        })
         const lines = [
           copy.versionLine(kernelVersion(), active, plugins.length, standby),
           copy.modelLine(modelLabel),
@@ -303,7 +325,7 @@ export function createCommandHub(deps: CommandDeps) {
           copy.trustLine(wsInfo.trusted),
         ]
         try {
-          const sources = await deps.tools.call('sources', {})
+          const sources = deps.tools === undefined ? [] : await deps.tools.call('sources', {})
           const entry = mcpSource(sources)
           if (entry === undefined) {
             lines.push(copy.mcpPluginMissing)
@@ -331,6 +353,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/mcp': {
+        if (deps.tools === undefined) return missing(language, 'tool-hub')
         if (rest === 'reload') {
           try {
             const sources = await deps.tools.call('sources', {})
@@ -351,7 +374,7 @@ export function createCommandHub(deps: CommandDeps) {
           }
         }
         try {
-          const sources = await deps.tools.call('sources', {})
+          const sources = deps.tools === undefined ? [] : await deps.tools.call('sources', {})
           const entry = mcpSource(sources)
           if (entry === undefined) return { handled: true, output: copy.mcpPluginMissing }
           const info = (entry.info ?? {}) as {
@@ -385,19 +408,8 @@ export function createCommandHub(deps: CommandDeps) {
         }
       }
 
-      case '/events': {
-        const recent = (await deps.diagnostics.call('recent', { limit: 50 }, { idempotent: true })) as Array<{
-          topic: string
-          at: number
-        }>
-        if (recent.length === 0) return { handled: true, output: copy.noToolEvents }
-        return {
-          handled: true,
-          output: recent.map((event) => `${new Date(event.at).toISOString()}  ${event.topic}`).join('\n'),
-        }
-      }
-
       case '/session': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         const info = (await deps.loop.call('sessionInfo', {})) as {
           id: string
           resumed: boolean
@@ -415,6 +427,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/sessions': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         const list = (await deps.loop.call('sessions', {})) as Array<{
           id: string
           turns?: number
@@ -441,6 +454,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/storage': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         try {
           const info = (await deps.loop.call('sessionBackends', {})) as {
             available?: string[]
@@ -469,6 +483,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/convert': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         const parts = rest.split(/\s+/).filter((p) => p.length > 0)
         const storage = parts[0] ?? ''
         const target = parts[1] ?? 'current'
@@ -503,12 +518,13 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/clear': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         const storage = rest
         const result = (await deps.loop.call(
           'clear',
           storage.length > 0 ? { storage } : {},
         )) as { id: string }
-        await deps.modelProfiles.call('clearSessionOverride', {})
+        await deps.modelProfiles?.call('clearSessionOverride', {})
         return {
           handled: true,
           clearedSession: true,
@@ -520,6 +536,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/compact': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         const result = (await deps.loop.call('compact', {})) as {
           dropped: number
           messages: number
@@ -535,10 +552,11 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/resume': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         if (rest.length === 0) return { handled: true, output: copy.resumeUsage }
         try {
           await deps.loop.call('resume', rest === 'latest' ? { latest: true } : { sessionId: rest })
-          await deps.modelProfiles.call('clearSessionOverride', {})
+          await deps.modelProfiles?.call('clearSessionOverride', {})
           return { handled: true, output: '' }
         } catch (error) {
           return { handled: true, output: errorText(error) }
@@ -546,6 +564,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/cd': {
+        if (deps.workspace === undefined) return missing(language, 'workspace-ops')
         if (rest.length === 0) {
           const info = (await deps.workspace.call('current', {})) as { workspace: string }
           return { handled: true, output: copy.currentWorkspace(info.workspace) }
@@ -562,11 +581,13 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/init': {
+        if (deps.workspace === undefined) return missing(language, 'workspace-ops')
         const result = (await deps.workspace.call('initMemory', { language })) as { message: string }
         return { handled: true, output: result.message }
       }
 
       case '/trust': {
+        if (deps.workspace === undefined) return missing(language, 'workspace-ops')
         if (rest === 'add') {
           const result = (await deps.workspace.call('trust', {})) as {
             alreadyTrusted: boolean
@@ -593,6 +614,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/diff': {
+        if (deps.workspace === undefined) return missing(language, 'workspace-ops')
         try {
           const output = (await deps.workspace.call('diff', {
             statOnly: rest === '--stat',
@@ -608,6 +630,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/export': {
+        if (deps.workspace === undefined || deps.loop === undefined) return missing(language, 'workspace-ops')
         const records = (await deps.loop.call('history', {})) as unknown[]
         try {
           const result = (await deps.workspace.call('exportSession', { args: rest, records })) as {
@@ -628,6 +651,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/outline': {
+        if (deps.workspace === undefined) return missing(language, 'workspace-ops')
         const action = rest.split(/\s+/)[0] ?? 'list'
         const remainder = rest.slice(action.length).trim()
         if (rest.length === 0 || action === 'list') {
@@ -669,6 +693,7 @@ export function createCommandHub(deps: CommandDeps) {
 
       case '/models':
       case '/model': {
+        if (deps.modelProfiles === undefined || deps.settings === undefined) return missing(language, 'model-registry')
         try {
           const sessionRes = (await deps.modelProfiles.call('sessionCommand', {
             rest,
@@ -730,6 +755,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/provider': {
+        if (deps.modelProfiles === undefined) return missing(language, 'model-registry')
         if (rest.length === 0) return { handled: true, output: copy.interactiveOnly('/provider') }
         const state = (await deps.modelProfiles.call('state', {})) as {
           groups: Array<{ name: string; baseUrl: string; profiles: unknown[] }>
@@ -745,92 +771,8 @@ export function createCommandHub(deps: CommandDeps) {
         }
       }
 
-      case '/market': {
-        const action = rest.split(/\s+/)[0] ?? 'list'
-        const remainder = rest.slice(action.length).trim()
-        if (rest.length === 0 || action === 'list') {
-          const installed = (await deps.market.call('list', {})) as Array<{ name: string; version: string }>
-          return {
-            handled: true,
-            output: installed.length === 0
-              ? copy.marketNone
-              : installed.map((p) => `${p.name}@${p.version}`).join('\n'),
-          }
-        }
-        if (action === 'install') {
-          const trust = /\s--trust$/.test(remainder)
-          const source = remainder.replace(/\s--trust$/, '').trim()
-          if (source.length === 0) return { handled: true, output: copy.marketInstallUsage }
-          try {
-            const res = (await deps.market.call('install', { source, trust, language })) as {
-              name: string
-              loaded: boolean
-              loadError?: string
-            }
-            return {
-              handled: true,
-              output: res.loaded
-                ? copy.marketInstalled(res.name)
-                : copy.marketInstalledLoadFailed(res.name, res.loadError ?? ''),
-            }
-          } catch (error) {
-            return { handled: true, output: errorText(error) }
-          }
-        }
-        if (action === 'reload') {
-          if (remainder.length === 0) return { handled: true, output: copy.marketReloadUsage }
-          try {
-            const res = (await deps.market.call('reload', { name: remainder })) as {
-              name: string
-              dependents: unknown[]
-            }
-            return {
-              handled: true,
-              output: res.dependents.length === 0
-                ? copy.marketReloaded(res.name)
-                : copy.marketReloadedDependents(res.name, res.dependents.length),
-            }
-          } catch (error) {
-            return { handled: true, output: copy.marketReloadFailed(remainder, errorText(error)) }
-          }
-        }
-        if (action === 'remove') {
-          const force = /\s--force$/.test(remainder)
-          const stripped = remainder.replace(/\s--force$/, '')
-          const trust = /\s--trust$/.test(stripped)
-          const name = stripped.replace(/\s--trust$/, '').trim()
-          if (name.length === 0) return { handled: true, output: copy.marketRemoveUsage }
-          if (!trust) return { handled: true, output: copy.marketRemoveTrust }
-          try {
-            const res = (await deps.market.call('remove', {
-              name,
-              trust,
-              force: force || forceDanger,
-              language,
-            })) as { status: 'blocked' | 'removed' | 'removed-running'; dependents?: Array<{ plugin: string; capability: string }> }
-            if (res.status === 'blocked') {
-              const depsList = res.dependents ?? []
-              return {
-                handled: true,
-                marketBlocked: { name, dependents: depsList },
-                output: copy.marketRemoveBlocked(
-                  name,
-                  depsList.map((d) => `${d.plugin}(${d.capability})`).join(copy.listSeparator),
-                ),
-              }
-            }
-            return {
-              handled: true,
-              output: res.status === 'removed' ? copy.marketRemoved(name) : copy.marketRemovedRunning(name),
-            }
-          } catch (error) {
-            return { handled: true, output: copy.marketRemoveFailed(name, errorText(error)) }
-          }
-        }
-        return { handled: true, output: copy.marketUnknown(action) }
-      }
-
       case '/skills': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         const action = rest.split(/\s+/)[0] ?? ''
         const name = rest.slice(action.length).trim()
         const list = (await deps.loop.call('skills', {})) as Array<{
@@ -884,6 +826,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/hooks': {
+        if (deps.loop === undefined) return missing(language, 'loop-basic')
         const action = rest.split(/\s+/)[0] ?? ''
         const id = rest.slice(action.length).trim()
         const info = (await deps.loop.call('hooks', {})) as {
@@ -933,88 +876,6 @@ export function createCommandHub(deps: CommandDeps) {
         return { handled: true, output: copy.hookUsage }
       }
 
-      case '/agents': {
-        const action = rest.split(/\s+/)[0] ?? 'list'
-        const remainder = rest.slice(action.length).trim()
-        const service = deps.subagent
-        if (rest.length === 0 || action === 'list') {
-          if (!service) return { handled: true, output: copy.agentsNone }
-          const sections: string[] = []
-          try {
-            const roles = (await service.call('managedAgents', {})) as Array<{
-              name?: unknown
-              description?: unknown
-              scope?: unknown
-              model?: unknown
-              tools?: unknown
-              maxSteps?: unknown
-            }>
-            if (Array.isArray(roles) && roles.length > 0) {
-              sections.push(
-                ...roles.map((r) => {
-                  const meta = [
-                    String(r.scope ?? 'user'),
-                    typeof r.model === 'string' && r.model.length > 0 ? `model=${r.model}` : '',
-                    typeof r.maxSteps === 'number' && r.maxSteps > 0 ? `maxSteps=${r.maxSteps}` : '',
-                    Array.isArray(r.tools) && r.tools.length > 0 ? `tools=${r.tools.join(',')}` : '',
-                  ]
-                    .filter((part) => part.length > 0)
-                    .join(' · ')
-                  return `- ${String(r.name ?? '')} [${meta}]: ${String(r.description ?? '')}`
-                }),
-              )
-            }
-          } catch {
-            // Older subagent plugin without managedAgents RPC still shows active tasks
-          }
-          const agents = (await service.call('agents', {})) as Array<{
-            id?: unknown
-            name?: unknown
-            status?: unknown
-            steps?: unknown
-            task?: unknown
-          }>
-          const taskLines =
-            Array.isArray(agents) && agents.length > 0
-              ? agents.map((a, i) =>
-                  copy.agentEntry(
-                    i + 1,
-                    String(a.id ?? ''),
-                    String(a.name ?? ''),
-                    String(a.status ?? ''),
-                    Number(a.steps ?? 0),
-                    String(a.task ?? ''),
-                  ),
-                )
-              : []
-          if (sections.length === 0 && taskLines.length === 0) {
-            return { handled: true, output: copy.agentsNone }
-          }
-          const outputLines: string[] = [copy.agentsTitle]
-          if (sections.length > 0) outputLines.push(...sections)
-          if (taskLines.length > 0) {
-            if (sections.length > 0) outputLines.push('')
-            outputLines.push(...taskLines)
-          }
-          return { handled: true, output: outputLines.join('\n') }
-        }
-        if (action === 'cancel') {
-          if (remainder.length === 0) return { handled: true, output: copy.agentCancelUsage }
-          if (!service) return { handled: true, output: copy.agentCancelFailed('subagent plugin is not available') }
-          try {
-            const result = (await service.call('cancelAgent', { id: remainder })) as { cancelled?: unknown }
-            const count = Number(result.cancelled ?? 0)
-            return {
-              handled: true,
-              output: count > 0 || remainder === 'all' ? copy.agentCancelled(count) : copy.agentAlreadyEnded(remainder),
-            }
-          } catch (error) {
-            return { handled: true, output: copy.agentCancelFailed(errorText(error)) }
-          }
-        }
-        return { handled: true, output: copy.agentCancelUsage }
-      }
-
       case '/tasks':
         return execute({ ...input, text: '/job list' })
 
@@ -1060,6 +921,7 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/permissions': {
+        if (deps.policy === undefined) return missing(language, 'policy-basic')
         const info = (await deps.policy.call('permissions', {})) as {
           rules: { allow: string[]; ask: string[]; deny: string[] }
           warnings: string[]
@@ -1076,12 +938,14 @@ export function createCommandHub(deps: CommandDeps) {
       }
 
       case '/ls':
+        if (deps.tools === undefined) return missing(language, 'tool-hub')
         return {
           handled: true,
           output: String(await deps.tools.call('call', { name: 'list', args: { path: rest.length > 0 ? rest : '.' } })),
         }
 
       case '/read':
+        if (deps.tools === undefined) return missing(language, 'tool-hub')
         if (rest.length === 0) return { handled: true, output: copy.readUsage }
         return {
           handled: true,
@@ -1089,6 +953,7 @@ export function createCommandHub(deps: CommandDeps) {
         }
 
       case '/undo':
+        if (deps.tools === undefined) return missing(language, 'tool-hub')
         return {
           handled: true,
           output: String(await deps.tools.call('call', { name: 'rewind', args: rest.length > 0 ? { path: rest } : {} })),
@@ -1097,7 +962,8 @@ export function createCommandHub(deps: CommandDeps) {
       case '/context': {
         let window = 0
         try {
-          const info = (await deps.model.call('describe', {})) as { contextWindow?: unknown } | null
+          if (deps.model === undefined) throw new Error('model-router unavailable')
+          const info = deps.model === undefined ? null : ((await deps.model.call('describe', {})) as { contextWindow?: unknown } | null)
           if (info !== null && typeof info.contextWindow === 'number') {
             window = Math.max(0, Math.floor(info.contextWindow))
           }

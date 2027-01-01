@@ -31,8 +31,7 @@ async function ensureSynced(): Promise<void> {
 await serve({
   name: 'mode-file',
   version: '0.0.1',
-  provides: { mode: '1.0.0' },
-  requires: { policy: '^1.0.0' },
+  requires: { 'policy-basic': '^0.0.1' },
   methods: {
     list: async () => {
       await ensureSynced()
@@ -61,7 +60,7 @@ await serve({
     },
   },
   onReady(runtime) {
-    policy = runtime.client('policy')
+    policy = runtime.client('policy-basic')
     store = createModeStore({
       applyPolicy,
     })

@@ -41,8 +41,8 @@ function languageOf(payload: unknown): UsageLanguage {
 const runtime = await serve({
   name: 'usage-calendar',
   version: '0.0.1',
-  provides: { 'usage-calendar': '1.0.0' },
-  requires: { events: '^1.0.0' },
+  requires: { events: '^0.0.1' },
+  optionalRequires: { 'ui-hub': '^0.0.1' },
   methods: {
     calendar: (payload) => {
       const input = (payload ?? {}) as {
@@ -98,7 +98,7 @@ const runtime = await serve({
 })
 
 const events = runtime.client('events')
-const ui = runtime.has('ui') ? runtime.client('ui') : null
+const ui = runtime.has('ui-hub') ? runtime.client('ui-hub') : null
 const UI_OWNER = 'usage-calendar'
 const UI_COMPONENT = 'usage-calendar.month'
 

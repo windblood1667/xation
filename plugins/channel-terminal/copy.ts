@@ -34,7 +34,6 @@ const EN = {
     unknown: 'unknown',
   },
   pluginDetails: {
-    provides: 'provides',
     requires: 'requires',
     reason: 'reason',
     standby: 'standby',
@@ -48,8 +47,8 @@ const EN = {
     moreLines: (count: number) => `+ …${count} more lines`,
   },
   market: {
-    dependent: (plugin: string, capability: string, optional: boolean) =>
-      `${plugin} depends on ${capability}${optional ? ' (optional)' : ''}`,
+    dependent: (plugin: string, optional: boolean) =>
+      `${plugin}${optional ? ' (optional)' : ''}`,
     dangerAccept:
       'Continue, I fully understand what I am doing and am sure about this operation, I accept any loss that may happen.',
   },
@@ -749,7 +748,6 @@ const ZH_CN: typeof EN = {
     unknown: '未知',
   },
   pluginDetails: {
-    provides: '提供',
     requires: '需要',
     reason: '原因',
     standby: '待命',
@@ -763,8 +761,8 @@ const ZH_CN: typeof EN = {
     moreLines: (count) => `+ …还有 ${count} 行`,
   },
   market: {
-    dependent: (plugin, capability, optional) =>
-      `${plugin} 依赖 ${capability}${optional ? '（可选）' : ''}`,
+    dependent: (plugin, optional) =>
+      `${plugin}${optional ? '（可选）' : ''}`,
     dangerAccept: '继续，我完全理解自己在做什么，并确认执行此操作，接受可能发生的一切损失。',
   },
   command: {

@@ -413,7 +413,7 @@ test('子代理：经 tool-hub 消费工具时自动过滤自身、透传第三�
         ]
       }
       if (method === 'call') return 'pong'
-      throw new Error(`不应调用 ${method}。下一步：检查递归保护`)
+      throw new Error(`不应调用 ${method}`)
     },
     stream() {
       throw new Error('not used')

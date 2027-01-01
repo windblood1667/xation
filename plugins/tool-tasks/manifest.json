@@ -2,6 +2,7 @@
   "name": "tool-tasks",
   "version": "0.1.0",
   "main": "index.ts",
-  "provides": { "tool-tasks": "1.0.0" },
-  "optionalRequires": { "tool": "^1.0.0" }
+  "optionalRequires": {
+    "tool-hub": "^0.1.0"
+  }
 }

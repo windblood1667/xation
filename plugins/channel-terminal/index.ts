@@ -19,38 +19,43 @@ import { WorkflowSession } from './workflow-session.ts'
 const runtime = await serve({
   name: 'channel-terminal',
   version: '0.0.1',
-  provides: { channel: '1.0.0' },
-  optionalRequires: { 'usage-calendar': '^1.0.0', ui: '^1.0.0', update: '^1.0.0', jobs: '^1.0.0' },
+  console: true,
+  optionalRequires: {
+    'mode-file': '^0.0.1',
+    intro: '^0.0.1',
+    'market-local': '^0.1.0',
+    'model-registry': '^0.1.0',
+    'workspace-ops': '^0.1.0',
+    'command-hub': '^0.1.0',
+    'usage-calendar': '^0.0.1',
+    'ui-hub': '^0.0.1',
+    'update-checker': '^0.1.0',
+    'job-runner': '^0.0.1',
+  },
   requires: {
-    'chat-loop': '^1.0.0',
-    'chat-model': '^1.0.0',
-    tool: '^1.0.0',
-    policy: '^1.0.0',
-    mode: '^1.0.0',
+    'loop-basic': '^0.0.1',
+    'model-router': '^0.1.0',
+    'tool-hub': '^0.1.0',
+    'policy-basic': '^0.0.1',
     host: '^1.0.0',
-    setup: '^1.0.0',
-    settings: '^1.0.0',
-    market: '^1.0.0',
-    'model-profiles': '^1.0.0',
-    workspace: '^1.0.0',
-    commands: '^1.0.0',
+    'settings-file': '^0.0.1',
   },
   methods: {},
 })
 
-const loop = runtime.client('chat-loop')
-const tools = runtime.client('tool')
-const policy = runtime.client('policy')
-const modeClient = runtime.client('mode')
+const loop = runtime.client('loop-basic')
+const tools = runtime.client('tool-hub')
+const policy = runtime.client('policy-basic')
+const modeClient = runtime.has('mode-file') ? runtime.client('mode-file') : undefined
 const host = runtime.client('host')
-const setup = runtime.client('setup')
-const settings = runtime.client('settings')
-const model = runtime.client('chat-model')
-const market = runtime.client('market')
-const modelProfiles = runtime.client('model-profiles')
-const workspace = runtime.client('workspace')
-const commands = runtime.client('commands')
-const jobs = runtime.has('jobs') ? runtime.client('jobs') : undefined
+const setup = runtime.has('intro') ? runtime.client('intro') : undefined
+const settings = runtime.client('settings-file')
+const model = runtime.client('model-router')
+const market = runtime.has('market-local') ? runtime.client('market-local') : undefined
+const modelProfiles = runtime.has('model-registry') ? runtime.client('model-registry') : undefined
+const workspace = runtime.has('workspace-ops') ? runtime.client('workspace-ops') : undefined
+const commands = runtime.has('command-hub') ? runtime.client('command-hub') : undefined
+const jobs = runtime.has('job-runner') ? runtime.client('job-runner') : undefined
 
 async function handleTerminalClose(): Promise<void> {
   if (jobs === undefined) return
@@ -90,13 +95,13 @@ const clients: Clients = {
   workspace,
   commands,
   usageCalendar: runtime.has('usage-calendar') ? runtime.client('usage-calendar') : undefined,
-  update: runtime.has('update') ? runtime.client('update') : undefined,
+  update: runtime.has('update-checker') ? runtime.client('update-checker') : undefined,
   jobs,
-  ui: runtime.has('ui') ? runtime.client('ui') : undefined,
+  ui: runtime.has('ui-hub') ? runtime.client('ui-hub') : undefined,
   decide,
   generateRecapText: createRecapRequest(settings, loop),
   close: () => runtime.close(),
-  available: (capability) => runtime.available(capability),
+  available: (plugin) => runtime.available(plugin),
 }
 
 const shared: SharedState = {
@@ -121,19 +126,25 @@ const shared: SharedState = {
   startPlugins: [],
 }
 
-try {
-  const active = (await modeClient.call('current', {})) as ModeProfile
-  shared.mode = active.name
-  shared.planModeActive = active.isPlan
-} catch {
+if (modeClient !== undefined) {
+  try {
+    const active = (await modeClient.call('current', {})) as ModeProfile
+    shared.mode = active.name
+    shared.planModeActive = active.isPlan
+  } catch {
+    shared.mode = String(await policy.call('getMode', {}))
+    shared.planModeActive = Boolean(await policy.call('isPlanMode', {}))
+  }
+
+  try {
+    const listed = (await modeClient.call('list', {})) as ModeListResult
+    applyModeList(shared, listed)
+  } catch {
+    shared.modes = [shared.mode]
+  }
+} else {
   shared.mode = String(await policy.call('getMode', {}))
   shared.planModeActive = Boolean(await policy.call('isPlanMode', {}))
-}
-
-try {
-  const listed = (await modeClient.call('list', {})) as ModeListResult
-  applyModeList(shared, listed)
-} catch {
   shared.modes = [shared.mode]
 }
 
@@ -144,9 +155,13 @@ shared.needsSetupHint = needsInitialSetup(storedSettings, process.env)
 shared.prices = pricesFrom(process.env, storedSettings)
 const statuses = await pluginStatus(clients)
 shared.startPlugins = statuses.map(compactLine)
-shared.storagePluginCount = statuses.filter((plugin) =>
-  Object.keys(plugin.provides ?? {}).some((cap) => cap.startsWith('session-')),
-).length
+try {
+  const backends = (await loop.call('sessionBackends', {})) as { available?: unknown } | null
+  shared.storagePluginCount = Array.isArray(backends?.available) ? backends.available.length : 0
+} catch {
+  // 会话后端列表不可用时按单后端处理
+  shared.storagePluginCount = 0
+}
 
 if (process.stdin.isTTY) {
   runInteractive(shared)

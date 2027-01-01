@@ -7,8 +7,7 @@ const tool = createCommandTool(process.env['XATION_WORKSPACE'] ?? process.cwd())
 await serve({
   name: 'tool-cmd',
   version: '0.0.1',
-  provides: { 'tool-cmd': '1.1.0' },
-  optionalRequires: { tool: '^1.0.0' },
+  optionalRequires: { 'tool-hub': '^0.1.0' },
   methods: {
     list: () => tool.list(),
     call: (payload, context) =>
@@ -27,9 +26,9 @@ await serve({
     }),
   },
   async onReady(runtime) {
-    if (!runtime.has('tool')) return
+    if (!runtime.has('tool-hub')) return
     await attachToHub(
-      runtime.client('tool'),
+      runtime.client('tool-hub'),
       { name: 'tool-cmd', owner: 'tool-cmd', binding: runtime.binding() },
       'tool-cmd',
     )

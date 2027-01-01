@@ -7,16 +7,15 @@ let loop: ReturnType<typeof createTurn> | undefined
 await serve({
   name: 'loop-basic',
   version: '0.0.1',
-  provides: { 'chat-loop': '1.0.0' },
   optionalRequires: {
-    mode: '^1.0.0',
+    'mode-file': '^0.0.1',
   },
   requires: {
-    'chat-model': '^1.0.0',
-    tool: '^1.0.0',
-    policy: '^1.0.0',
-    session: '^1.0.0',
-    events: '^1.0.0',
+    'model-router': '^0.1.0',
+    'tool-hub': '^0.1.0',
+    'policy-basic': '^0.0.1',
+    'session-router': '^0.1.0',
+    events: '^0.0.1',
   },
   methods: {
     turn: (payload, context) => {
@@ -59,9 +58,10 @@ await serve({
       if (loop === undefined) throw new Error('对话循环还没装配完成')
       return loop.history()
     },
-    recap: () => {
+    recap: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成')
-      return loop.recap()
+      const modelName = typeof (payload as { model?: unknown } | null)?.model === 'string' ? (payload as { model: string }).model : undefined
+      return loop.recap(modelName)
     },
     rewind: (payload) => {
       if (loop === undefined) throw new Error('对话循环还没装配完成')
@@ -144,12 +144,12 @@ await serve({
   },
   onReady(runtime) {
     loop = createTurn(
-      runtime.client('chat-model'),
-      runtime.client('tool'),
-      runtime.client('policy'),
-      runtime.client('session'),
+      runtime.client('model-router'),
+      runtime.client('tool-hub'),
+      runtime.client('policy-basic'),
+      runtime.client('session-router'),
       runtime.client('events'),
-      runtime.has('mode') ? runtime.client('mode') : undefined,
+      runtime.has('mode-file') ? runtime.client('mode-file') : undefined,
     )
   },
 })

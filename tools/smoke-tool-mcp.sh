@@ -49,15 +49,15 @@ printf '{"servers":{"fake":{"url":"http://127.0.0.1:%s/mcp"}}}\n' "$PORT" > "$WO
 
 mkdir -p "$ASSEMBLY/model-tool"
 cat > "$ASSEMBLY/model-tool/manifest.json" <<'EOF'
-{"name":"model-tool","version":"0.0.1","main":"index.ts","provides":{"chat-model":"1.0.0"}}
+{"name":"model-tool","version":"0.0.1","main":"index.ts","optionalRequires":{"model-router":"^0.1.0"}}
 EOF
 cat > "$ASSEMBLY/model-tool/index.ts" <<'EOF'
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 
 await serve({
   name: 'model-tool',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
+  optionalRequires: { 'model-router': '^0.1.0' },
   methods: {
     async *stream(payload) {
       const request = payload as { messages: Array<{ role: string; content: string }> }
@@ -73,15 +73,23 @@ await serve({
     },
     describe: () => ({ model: 'fake-tool', contextWindow: 8192 }),
   },
+  async onReady(runtime) {
+    if (!runtime.has('model-router')) return
+    await attachToHub(
+      runtime.client('model-router'),
+      { name: 'tool', owner: 'model-tool', protocols: ['tool'], binding: runtime.binding() },
+      'model-tool',
+    )
+  },
 })
 EOF
 
-for plugin in policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub channel-terminal; do
+for plugin in model-router policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-fs tool-mcp tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub channel-terminal; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 
 OUT=$(printf '/mcp\n/mcp reload\n/status\n调用MCP\n' |
-  XATION_MODE=auto XATION_AUTO_PROVIDER=allow-all \
+  XATION_MODEL_PROTOCOL=tool XATION_MODE=auto XATION_AUTO_PROVIDER=allow-all \
   XATION_WORKSPACE="$WORK" XATION_SESSION_DIR="$WORK/sessions" XATION_MCP_FILE="$WORK/mcp.json" \
   "$BIN" boot --runtime node --console channel-terminal "$ASSEMBLY" 2>&1)
 printf '%s\n' "$OUT"

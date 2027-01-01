@@ -45,8 +45,7 @@ function current(): Policy {
 await serve({
   name: 'policy-basic',
   version: '0.0.1',
-  provides: { policy: '1.0.0' },
-  requires: { settings: '^1.0.0', 'chat-model': '^1.0.0' },
+  optionalRequires: { 'settings-file': '^0.0.1', 'model-router': '^0.1.0' },
   methods: {
     decide: (payload) => current().decide(payload as DecideInput),
     setMode: (payload) => current().setMode(String((payload as { mode?: unknown }).mode ?? '')),
@@ -108,8 +107,8 @@ await serve({
     currentWorkspace: () => ({ workspace: process.cwd() }),
   },
   onReady(runtime) {
-    const settings: Client = runtime.client('settings')
-    const model: Client = runtime.client('chat-model')
+    const settings: Client | undefined = runtime.has('settings-file') ? runtime.client('settings-file') : undefined
+    const model: Client | undefined = runtime.has('model-router') ? runtime.client('model-router') : undefined
     policy = createPolicy(initialMode(), undefined, createReviewer(settings, model))
   },
 })

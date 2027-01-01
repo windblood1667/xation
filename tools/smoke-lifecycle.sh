@@ -10,7 +10,7 @@ trap 'rm -f "$BIN"; rm -rf "$WORK" "$HOME_DIR"' EXIT
 cp -R "$ROOT/sdk" "$WORK/sdk"
 ASSEMBLY="$WORK/plugins"
 mkdir -p "$ASSEMBLY"
-for plugin in events market-local model-router model-echo session-router session-jsonl settings-file policy-basic tool-hub loop-basic workspace-ops; do
+for plugin in events intro market-local model-router model-echo session-router session-jsonl settings-file policy-basic tool-hub loop-basic workspace-ops; do
   ln -s "$ROOT/plugins/$plugin" "$ASSEMBLY/$plugin"
 done
 
@@ -21,11 +21,11 @@ cat > "$PROBE/manifest.json" <<'JSON'
   "name": "lifecycle-probe",
   "version": "1.0.0",
   "main": "index.ts",
-  "provides": { "channel": "1.0.0" },
+  "console": true,
   "requires": {
     "host": "^1.0.0",
-    "market": "^1.0.0",
-    "workspace": "^1.0.0"
+    "intro": "^0.0.1",
+    "workspace-ops": "^0.1.0"
   }
 }
 JSON
@@ -36,14 +36,14 @@ import { serve } from '../../sdk/src/index.ts'
 const runtime = await serve({
   name: 'lifecycle-probe',
   version: '1.0.0',
-  provides: { channel: '1.0.0' },
-  requires: { host: '^1.0.0', market: '^1.0.0', workspace: '^1.0.0' },
+  console: true,
+  requires: { host: '^1.0.0', intro: '^0.0.1', 'workspace-ops': '^0.1.0' },
   methods: {},
 })
 
 const host = runtime.client('host')
-const market = runtime.client('market')
-const workspace = runtime.client('workspace')
+const intro = runtime.client('intro')
+const workspace = runtime.client('workspace-ops')
 
 async function stateOf(name: string): Promise<string> {
   const list = (await host.call('status', {})) as Array<{ name: string; state: string }>
@@ -60,19 +60,19 @@ async function waitFor(name: string, want: string, timeoutMs = 4000): Promise<vo
 }
 
 assert.equal(await stateOf('lifecycle-probe'), 'active')
-assert.equal(await stateOf('market-local'), 'standby')
+assert.equal(await stateOf('intro'), 'standby')
 assert.equal(await stateOf('workspace-ops'), 'standby')
 process.stdout.write('initial-standby ok\n')
 
-const firstList = (await market.call('list', {})) as Array<{ name: string }>
-assert.ok(Array.isArray(firstList) && firstList.length > 0)
-assert.equal(await stateOf('market-local'), 'active')
+const firstPrefs = (await intro.call('preferences', {})) as Record<string, unknown>
+assert.equal(typeof firstPrefs, 'object')
+assert.equal(await stateOf('intro'), 'active')
 
-await waitFor('market-local', 'standby')
+await waitFor('intro', 'standby')
 
-const secondList = (await market.call('list', {})) as Array<{ name: string }>
-assert.ok(Array.isArray(secondList) && secondList.length > 0)
-assert.equal(await stateOf('market-local'), 'active')
+const secondPrefs = (await intro.call('preferences', {})) as Record<string, unknown>
+assert.equal(typeof secondPrefs, 'object')
+assert.equal(await stateOf('intro'), 'active')
 
 const ws = (await workspace.call('current', {})) as { workspace?: string }
 assert.ok(typeof ws.workspace === 'string' && ws.workspace.length > 0)

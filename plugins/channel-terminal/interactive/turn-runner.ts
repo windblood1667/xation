@@ -67,6 +67,7 @@ export function createTurnRunner(
     language: 'en' | 'zh-CN',
     updatedAt: number,
   ): Promise<void> {
+    if (clients.workspace === undefined) return
     await clients.workspace.call('planSave', { name, content, language })
     await clients.workspace.call('planStateSave', { name, status: 'draft', updatedAt })
   }
@@ -400,10 +401,12 @@ export function createTurnRunner(
     lines.push(activeProfile.verified ? c.modelVerified : c.modelUnverified)
 
     const cwd = currentWorkspacePath()
-    const trustInfo = (await clients.workspace.call('isTrusted', { path: cwd })) as {
-      trusted?: boolean
+    if (clients.workspace !== undefined) {
+      const trustInfo = (await clients.workspace.call('isTrusted', { path: cwd })) as {
+        trusted?: boolean
+      }
+      lines.push(trustInfo.trusted === true ? c.directoryTrusted : c.directoryUntrusted)
     }
-    lines.push(trustInfo.trusted === true ? c.directoryTrusted : c.directoryUntrusted)
 
     const home = xationHome()
     const hooks = [path.join(home, 'hooks.json'), path.join(cwd, '.xation', 'hooks.json')]
@@ -485,6 +488,7 @@ export function createTurnRunner(
   }
 
   async function readPlan(name: string): Promise<string | null> {
+    if (clients.workspace === undefined) return null
     const res = (await clients.workspace.call('planRead', {
       name,
       language: ctx.tuiConfig.language,
@@ -493,6 +497,7 @@ export function createTurnRunner(
   }
 
   async function loadPlanState(): Promise<WorkspacePlanState | null> {
+    if (clients.workspace === undefined) return null
     const res = (await clients.workspace.call('planStateLoad', {})) as {
       state: WorkspacePlanState | null
     }
@@ -500,6 +505,7 @@ export function createTurnRunner(
   }
 
   async function listPlans(): Promise<WorkspacePlanSummary[]> {
+    if (clients.workspace === undefined) return []
     return (await clients.workspace.call('plansList', {})) as WorkspacePlanSummary[]
   }
 
@@ -514,7 +520,7 @@ export function createTurnRunner(
 
   async function enterWorkflowMode(): Promise<void> {
     const workflowMode = shared.modeSummaries.find((entry) => entry.isPlan)
-    if (workflowMode !== undefined) {
+    if (workflowMode !== undefined && clients.mode !== undefined) {
       if (!shared.planModeActive) shared.previousModeBeforeWorkflow = shared.mode
       const switched = (await clients.mode.call('set', {
         name: workflowMode.name,
@@ -539,7 +545,7 @@ export function createTurnRunner(
         ? info.mode
         : String(await clients.policy.call('getMode', {}))
     const matched = shared.modeSummaries.find((entry) => entry.policy === nextPolicy)
-    if (matched !== undefined) {
+    if (matched !== undefined && clients.mode !== undefined) {
       const switched = (await clients.mode.call('set', { name: matched.name })) as ModeSetResult
       shared.mode = switched.mode.name
     } else {
@@ -552,6 +558,7 @@ export function createTurnRunner(
 
   async function stopWorkflowMode(): Promise<void> {
     if (
+      clients.mode !== undefined &&
       shared.previousModeBeforeWorkflow.length > 0 &&
       shared.modeSummaries.some((entry) => entry.name === shared.previousModeBeforeWorkflow)
     ) {
@@ -627,7 +634,7 @@ export function createTurnRunner(
     if (request.kind === 'status') {
       const saved = await loadPlanState()
       if (saved === null || (await readPlan(saved.name)) === null) {
-        await clients.workspace.call('planStateClear', {})
+        await clients.workspace?.call('planStateClear', {})
         ctx.set({ type: 'block.append', kind: 'system', text: pc.noActive })
         return
       }
@@ -663,7 +670,7 @@ export function createTurnRunner(
       }
       shared.workflow.activate(name)
       await beginWorkflowExecution()
-      await clients.workspace.call('planStateSave', {
+      await clients.workspace?.call('planStateSave', {
         name,
         status: 'active',
         updatedAt: Date.now(),
@@ -695,7 +702,7 @@ export function createTurnRunner(
         ctx.setError(pc.noPlan(name))
         return
       }
-      await clients.workspace.call('planStateSave', {
+      await clients.workspace?.call('planStateSave', {
         name,
         status: 'done',
         updatedAt: Date.now(),
@@ -707,6 +714,10 @@ export function createTurnRunner(
     if (request.kind === 'delete') {
       if (request.value.length === 0) {
         ctx.set({ type: 'block.append', kind: 'system', text: pc.deleteUsage })
+        return
+      }
+      if (clients.workspace === undefined) {
+        ctx.setError(pc.noPlan(request.value))
         return
       }
       const res = (await clients.workspace.call('planDelete', {

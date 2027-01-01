@@ -88,7 +88,7 @@ test('attachments: Linux 剪贴板通过 wl-paste 或 xclip 读取', () => {
   assert.equal(loaded.image.name, 'clipboard.png')
 })
 
-test('attachments: 剪贴板没有图片时给出下一步', () => {
+test('attachments: 剪贴板没有图片时报错', () => {
   const fakeSpawn = (() => ({
     status: 1,
     stdout: Buffer.alloc(0),

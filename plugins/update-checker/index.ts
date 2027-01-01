@@ -11,8 +11,7 @@ function requireChecker() {
 await serve({
   name: 'update-checker',
   version: '0.1.0',
-  provides: { update: '1.0.0' },
-  requires: { settings: '^1.0.0' },
+  requires: { 'settings-file': '^0.0.1' },
   methods: {
     check: (payload, context) => {
       const input = (payload ?? {}) as {
@@ -30,7 +29,7 @@ await serve({
     describe: () => requireChecker().describe(),
   },
   async onReady(runtime) {
-    const settings = runtime.client('settings')
+    const settings = runtime.client('settings-file')
     checker = createUpdateChecker(settings)
     await settings.call('register', {
       plugin: 'update-checker',

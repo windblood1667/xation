@@ -15,8 +15,7 @@ function notReady(payload: unknown): Error {
 await serve({
   name: 'intro',
   version: '0.0.1',
-  provides: { setup: '1.0.0' },
-  requires: { settings: '^1.0.0' },
+  requires: { 'settings-file': '^0.0.1' },
   methods: {
     fields: (payload) => {
       if (intro === undefined) throw notReady(payload)
@@ -69,6 +68,6 @@ await serve({
     },
   },
   onReady(runtime) {
-    intro = createIntro(runtime.client('settings'))
+    intro = createIntro(runtime.client('settings-file'))
   },
 })

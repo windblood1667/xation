@@ -13,7 +13,7 @@ test('channel-headless: 转发命令到 commands 能力并处理缺失与错误'
     async call(method, payload) {
       calls.push({ method, payload })
       if ((payload as { text?: string }).text === '/boom') {
-        throw new Error('爆炸。下一步：检查状态')
+        throw new Error('爆炸')
       }
       return { handled: true, output: 'demo@1.0.0 ✓' }
     },

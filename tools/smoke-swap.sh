@@ -106,7 +106,7 @@ printf 'D 组（model-router 多模型共存与协议切换）通过\n'
 # E 组：未知第三方模型后端零改动主动登记到 model-router
 mkdir -p "$WORK/d/model-custom"
 cat > "$WORK/d/model-custom/manifest.json" <<'EOF'
-{"name":"model-custom","version":"0.0.1","main":"index.ts","provides":{"model-custom":"1.0.0"},"optionalRequires":{"chat-model":"^1.0.0"}}
+{"name":"model-custom","version":"0.0.1","main":"index.ts","optionalRequires":{"model-router":"^0.1.0"}}
 EOF
 cat > "$WORK/d/model-custom/index.ts" <<'EOF'
 import { attachToHub, serve } from '../../sdk/src/index.ts'
@@ -114,8 +114,7 @@ import { attachToHub, serve } from '../../sdk/src/index.ts'
 await serve({
   name: 'model-custom',
   version: '0.0.1',
-  provides: { 'model-custom': '1.0.0' },
-  optionalRequires: { 'chat-model': '^1.0.0' },
+  optionalRequires: { 'model-router': '^0.1.0' },
   methods: {
     async *stream() {
       yield { type: 'text', text: '你好，来自第三方模型后端。' }
@@ -125,9 +124,9 @@ await serve({
     describe: () => ({ model: 'custom-v1', contextWindow: 8192 }),
   },
   async onReady(runtime) {
-    if (!runtime.has('chat-model')) return
+    if (!runtime.has('model-router')) return
     await attachToHub(
-      runtime.client('chat-model'),
+      runtime.client('model-router'),
       { name: 'custom', owner: 'model-custom', protocols: ['custom'], binding: runtime.binding() },
       'model-custom',
     )

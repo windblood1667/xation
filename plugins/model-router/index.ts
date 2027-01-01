@@ -52,10 +52,10 @@ const router = createModelRouter(() => registry.backends())
 
 async function readSettings(): Promise<Record<string, string>> {
   const rt = activeRuntime
-  if (rt === undefined || !rt.has('settings')) return {}
+  if (rt === undefined || !rt.has('settings-file')) return {}
   try {
-    if (!(await rt.available('settings'))) return {}
-    return (await rt.client('settings').call('all', {})) as Record<string, string>
+    if (!(await rt.available('settings-file'))) return {}
+    return (await rt.client('settings-file').call('all', {})) as Record<string, string>
   } catch {
     // 读取设置失败时交由路由按默认后端回退
     return {}
@@ -71,8 +71,7 @@ function activeProtocolFrom(stored: Readonly<Record<string, string>>): string {
 const runtime = await serve({
   name: 'model-router',
   version: '0.1.0',
-  provides: { 'chat-model': '1.0.0' },
-  optionalRequires: { settings: '^1.0.0' },
+  optionalRequires: { 'settings-file': '^0.0.1' },
   methods: {
     attach: (payload, context) => registry.attach(payload, context.signal),
     backends: () => router.backends(),

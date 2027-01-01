@@ -79,14 +79,13 @@ export interface PluginStatus {
   readonly name: string
   readonly version: string
   readonly state: string
-  readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
+  readonly optionalRequires?: Record<string, string>
   readonly reason?: string
 }
 
 export interface DependentInfo {
   readonly plugin: string
-  readonly capability: string
   readonly optional: boolean
 }
 
@@ -113,15 +112,15 @@ export interface Clients {
   readonly loop: Client
   readonly tools: Client
   readonly policy: Client
-  readonly mode: Client
+  readonly mode?: Client | undefined
   readonly host: Client
-  readonly setup: Client
+  readonly setup?: Client | undefined
   readonly settings: Client
   readonly model: Client
-  readonly market: Client
-  readonly modelProfiles: Client
-  readonly workspace: Client
-  readonly commands: Client
+  readonly market?: Client | undefined
+  readonly modelProfiles?: Client | undefined
+  readonly workspace?: Client | undefined
+  readonly commands?: Client | undefined
   readonly usageCalendar: Client | undefined
   readonly update?: Client | undefined
   readonly jobs?: Client | undefined
@@ -129,7 +128,7 @@ export interface Clients {
   readonly decide: (name: string, kind: string) => Promise<Verdict>
   readonly generateRecapText: (language: TuiLanguage) => Promise<string | null>
   readonly close: () => void
-  readonly available: (capability: string) => Promise<boolean>
+  readonly available: (plugin: string) => Promise<boolean>
 }
 
 export interface CommandHubResponse {
@@ -215,6 +214,7 @@ export function applyModelState(
 }
 
 export async function refreshModelState(shared: SharedState): Promise<ModelRegistryState> {
+  if (shared.clients.modelProfiles === undefined) return shared.modelState
   const next = (await shared.clients.modelProfiles.call('state', {})) as ModelRegistryState
   applyModelState(shared, next, true)
   return next
@@ -226,15 +226,17 @@ export async function ensureModelState(shared: SharedState): Promise<ModelRegist
 }
 
 export async function refreshEffortLevels(shared: SharedState): Promise<void> {
-  try {
-    const info = (await shared.clients.modelProfiles.call('refreshEfforts', {})) as {
-      effortLevels?: EffortLevel[]
-    } | null
-    if (info !== null && Array.isArray(info.effortLevels)) {
-      shared.effortLevels = [...info.effortLevels]
+  if (shared.clients.modelProfiles !== undefined) {
+    try {
+      const info = (await shared.clients.modelProfiles.call('refreshEfforts', {})) as {
+        effortLevels?: EffortLevel[]
+      } | null
+      if (info !== null && Array.isArray(info.effortLevels)) {
+        shared.effortLevels = [...info.effortLevels]
+      }
+    } catch {
+      // 模型档案服务暂不可用时保留当前推理档位列表
     }
-  } catch {
-    // 模型档案服务暂不可用时保留当前推理档位列表
   }
   if (shared.effort !== null && !shared.effortLevels.includes(shared.effort)) {
     shared.effort = null
@@ -242,6 +244,7 @@ export async function refreshEffortLevels(shared: SharedState): Promise<void> {
 }
 
 export async function refreshModes(shared: SharedState): Promise<void> {
+  if (shared.clients.mode === undefined) return
   try {
     const listed = (await shared.clients.mode.call('list', {})) as ModeListResult
     applyModeList(shared, listed)
@@ -288,9 +291,6 @@ export async function pluginLines(clients: Clients): Promise<string[]> {
 
 export async function pluginDetails(clients: Clients, copy: TerminalCopy): Promise<string[]> {
   return (await pluginStatus(clients)).map((plugin) => {
-    const provides = Object.entries(plugin.provides ?? {})
-      .map(([name, version]) => `${name}@${version}`)
-      .join(', ')
     const requires = Object.entries(plugin.requires ?? {})
       .map(([name, range]) => `${name}@${range}`)
       .join(', ')
@@ -302,7 +302,6 @@ export async function pluginDetails(clients: Clients, copy: TerminalCopy): Promi
           ? `○ ${copy.pluginDetails.standby}`
           : plugin.state
     const parts = [`${plugin.name}@${plugin.version} ${state}`]
-    if (provides.length > 0) parts.push(`${copy.pluginDetails.provides}: ${provides}`)
     if (requires.length > 0) parts.push(`${copy.pluginDetails.requires}: ${requires}`)
     if ((plugin.reason ?? '').length > 0) {
       parts.push(`${copy.pluginDetails.reason}: ${plugin.reason}`)
@@ -312,6 +311,7 @@ export async function pluginDetails(clients: Clients, copy: TerminalCopy): Promi
 }
 
 export async function setupFields(clients: Clients, language: TuiLanguage): Promise<SetupField[]> {
+  if (clients.setup === undefined) return []
   const fields = (await clients.setup.call('fields', { language })) as Array<{
     key: string
     label: string
@@ -354,12 +354,11 @@ export function previewDiff(previous: string | null, next: string, copy: Termina
 function normalizeDependents(raw: readonly unknown[]): DependentInfo[] {
   return raw.flatMap((entry) => {
     if (entry === null || typeof entry !== 'object') return []
-    const record = entry as { plugin?: unknown; capability?: unknown; optional?: unknown }
-    if (typeof record.plugin !== 'string' || typeof record.capability !== 'string') return []
+    const record = entry as { plugin?: unknown; optional?: unknown }
+    if (typeof record.plugin !== 'string') return []
     return [
       {
         plugin: record.plugin,
-        capability: record.capability,
         optional: record.optional === true,
       },
     ]
@@ -654,6 +653,8 @@ export async function executeCommand(
       break
   }
 
+  if (clients.commands === undefined) return null
+
   const basePayload = {
     text,
     language: copy.language,
@@ -694,7 +695,7 @@ export async function executeCommand(
     const lines = [
       copy.command.marketRemoveInUse(blocked.name),
       ...dependents.map(
-        (entry) => `  ${copy.market.dependent(entry.plugin, entry.capability, entry.optional)}`,
+        (entry) => `  ${copy.market.dependent(entry.plugin, entry.optional)}`,
       ),
       '',
       copy.command.marketRemoveWarning,

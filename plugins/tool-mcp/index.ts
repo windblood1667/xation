@@ -19,7 +19,7 @@ const ready = new Promise<McpBridge>((resolve) => {
 
 async function configFiles(): Promise<McpConfigFile[]> {
   let value = ''
-  settings = await runtime.available('settings') ? runtime.client('settings') : undefined
+  settings = await runtime.available('settings-file') ? runtime.client('settings-file') : undefined
   if (settings !== undefined) {
     try {
       const all = (await settings.call('all', {})) as Record<string, string>
@@ -38,8 +38,7 @@ async function mcpOptions(): Promise<McpOptions> {
 const runtime = await serve({
   name: 'tool-mcp',
   version: '0.1.0',
-  provides: { 'tool-mcp': '1.0.0' },
-  optionalRequires: { settings: '^1.0.0', tool: '^1.0.0' },
+  optionalRequires: { 'settings-file': '^0.0.1', 'tool-hub': '^0.1.0' },
   methods: {
     list: async () => (await ready).tools,
     call: async (payload) => {
@@ -72,16 +71,16 @@ const runtime = await serve({
     },
   },
   async onReady(rt) {
-    if (!rt.has('tool')) return
+    if (!rt.has('tool-hub')) return
     await attachToHub(
-      rt.client('tool'),
+      rt.client('tool-hub'),
       { name: 'tool-mcp', owner: 'tool-mcp', binding: rt.binding() },
       'tool-mcp',
     )
   },
 })
 
-settings = runtime.has('settings') ? runtime.client('settings') : undefined
+settings = runtime.has('settings-file') ? runtime.client('settings-file') : undefined
 if (settings !== undefined) {
   try {
     await settings.call('register', {

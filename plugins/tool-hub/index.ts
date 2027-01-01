@@ -57,7 +57,6 @@ const hub = createHub(() => registry.sources())
 const runtime = await serve({
   name: 'tool-hub',
   version: '0.1.0',
-  provides: { tool: '1.0.0' },
   methods: {
     attach: (payload, context) => registry.attach(payload, context.signal),
     list: async () => hub.list(),

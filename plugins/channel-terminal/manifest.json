@@ -2,7 +2,6 @@
   "name": "channel-terminal",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "channel": "1.0.0" },
   "config": {
     "language": "en | zh-CN",
     "theme": "margin-dark | margin-light：界面配色",
@@ -15,19 +14,25 @@
     "themeFile": "自定义主题 JSON 路径",
     "bindings": "按键到动作或命令的映射（cancel、interrupt 或 /command）"
   },
-  "optionalRequires": { "usage-calendar": "^1.0.0", "ui": "^1.0.0", "update": "^1.0.0", "jobs": "^1.0.0" },
+  "optionalRequires": {
+    "mode-file": "^0.0.1",
+    "intro": "^0.0.1",
+    "market-local": "^0.1.0",
+    "model-registry": "^0.1.0",
+    "workspace-ops": "^0.1.0",
+    "command-hub": "^0.1.0",
+    "usage-calendar": "^0.0.1",
+    "ui-hub": "^0.0.1",
+    "update-checker": "^0.1.0",
+    "job-runner": "^0.0.1"
+  },
   "requires": {
-    "chat-loop": "^1.0.0",
-    "chat-model": "^1.0.0",
-    "tool": "^1.0.0",
-    "policy": "^1.0.0",
-    "mode": "^1.0.0",
+    "loop-basic": "^0.0.1",
+    "model-router": "^0.1.0",
+    "tool-hub": "^0.1.0",
+    "policy-basic": "^0.0.1",
     "host": "^1.0.0",
-    "setup": "^1.0.0",
-    "settings": "^1.0.0",
-    "market": "^1.0.0",
-    "model-profiles": "^1.0.0",
-    "workspace": "^1.0.0",
-    "commands": "^1.0.0"
-  }
+    "settings-file": "^0.0.1"
+  },
+  "console": true
 }

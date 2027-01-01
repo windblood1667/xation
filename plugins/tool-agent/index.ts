@@ -8,6 +8,8 @@ import {
   saveAgentDefinition,
 } from './agent-registry.ts'
 import type { AgentScope } from './agent-registry.ts'
+import { executeAgentCommand } from './commands.ts'
+import type { AgentCommandRequest } from './commands.ts'
 import { createHubToolSources, createToolSources } from './sources.ts'
 import type { ToolSources } from './sources.ts'
 import { createAgentTools, createSubagents } from './subagents.ts'
@@ -84,12 +86,12 @@ function runAgentManage(args: Record<string, unknown>, cwd: string): string {
 await serve({
   name: 'tool-agent',
   version: '0.0.1',
-  provides: { 'tool-agent': '1.0.0', subagent: '1.0.0' },
-  requires: { 'chat-model': '^1.0.0', policy: '^1.0.0' },
+  requires: { 'model-router': '^0.1.0', 'policy-basic': '^0.0.1' },
   optionalRequires: {
-    tool: '^1.0.0',
-    events: '^1.0.0',
-    session: '^1.0.0',
+    'tool-hub': '^0.1.0',
+    events: '^0.0.1',
+    'session-router': '^0.1.0',
+    'command-hub': '^0.1.0',
   },
   methods: {
     list: () => [...createAgentTools(current()).list(), AGENT_MANAGE_DESCRIPTOR],
@@ -167,27 +169,45 @@ await serve({
         typeof input.id === 'string' ? { id: input.id } : {},
       )
     },
+    executeCommand: (payload) => {
+      const roles = listManagedAgents({ cwd: process.env['XATION_WORKSPACE'] ?? process.cwd() })
+      return executeAgentCommand(
+        {
+          list: () => current().agents(),
+          cancel: (id) => current().cancel({ id }),
+        },
+        roles,
+        (payload ?? {}) as AgentCommandRequest,
+      )
+    },
   },
   async onReady(runtime) {
-    sources = runtime.has('tool')
-      ? createHubToolSources(runtime.client('tool'))
+    sources = runtime.has('tool-hub')
+      ? createHubToolSources(runtime.client('tool-hub'))
       : createToolSources([])
     const events = runtime.has('events') ? runtime.client('events') : undefined
-    const session = runtime.has('session') ? runtime.client('session') : undefined
+    const session = runtime.has('session-router') ? runtime.client('session-router') : undefined
 
     subagents = createSubagents({
-      model: runtime.client('chat-model'),
+      model: runtime.client('model-router'),
       sources,
-      policy: runtime.client('policy'),
+      policy: runtime.client('policy-basic'),
       ...(events === undefined ? {} : { events }),
       ...(session === undefined ? {} : { session }),
       workspace: () => process.env['XATION_WORKSPACE'] ?? process.cwd(),
     })
 
-    if (runtime.has('tool')) {
+    if (runtime.has('tool-hub')) {
       await attachToHub(
-        runtime.client('tool'),
+        runtime.client('tool-hub'),
         { name: 'tool-agent', owner: 'tool-agent', binding: runtime.binding() },
+        'tool-agent',
+      )
+    }
+    if (runtime.has('command-hub')) {
+      await attachToHub(
+        runtime.client('command-hub'),
+        { owner: 'tool-agent', commands: ['/agents'], binding: runtime.binding() },
         'tool-agent',
       )
     }

@@ -13,8 +13,7 @@ process.on('exit', () => {
 await serve({
   name: 'tool-fs',
   version: '0.0.1',
-  provides: { 'tool-fs': '1.1.0' },
-  optionalRequires: { tool: '^1.0.0' },
+  optionalRequires: { 'tool-hub': '^0.1.0' },
   methods: {
     list: () => tools.list(),
     call: (payload) => tools.call(payload as ToolCall),
@@ -36,9 +35,9 @@ await serve({
     }),
   },
   async onReady(runtime) {
-    if (!runtime.has('tool')) return
+    if (!runtime.has('tool-hub')) return
     await attachToHub(
-      runtime.client('tool'),
+      runtime.client('tool-hub'),
       { name: 'tool-fs', owner: 'tool-fs', binding: runtime.binding() },
       'tool-fs',
     )

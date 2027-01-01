@@ -16,8 +16,7 @@ function current(): ReturnType<typeof createModelRegistry> {
 await serve({
   name: 'model-registry',
   version: '0.1.0',
-  provides: { 'model-profiles': '1.0.0' },
-  requires: { settings: '^1.0.0', 'chat-model': '^1.0.0' },
+  requires: { 'settings-file': '^0.0.1', 'model-router': '^0.1.0' },
   methods: {
     state: () => current().state(),
     refreshEfforts: () => current().refreshEfforts(),
@@ -91,8 +90,8 @@ await serve({
   },
   onReady(runtime) {
     registry = createModelRegistry({
-      settings: runtime.client('settings'),
-      model: runtime.client('chat-model'),
+      settings: runtime.client('settings-file'),
+      model: runtime.client('model-router'),
     })
   },
 })

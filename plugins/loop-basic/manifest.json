@@ -2,15 +2,14 @@
   "name": "loop-basic",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "chat-loop": "1.0.0" },
   "optionalRequires": {
-    "mode": "^1.0.0"
+    "mode-file": "^0.0.1"
   },
   "requires": {
-    "chat-model": "^1.0.0",
-    "tool": "^1.0.0",
-    "policy": "^1.0.0",
-    "session": "^1.0.0",
-    "events": "^1.0.0"
+    "model-router": "^0.1.0",
+    "tool-hub": "^0.1.0",
+    "policy-basic": "^0.0.1",
+    "session-router": "^0.1.0",
+    "events": "^0.0.1"
   }
 }

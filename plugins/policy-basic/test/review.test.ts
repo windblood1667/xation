@@ -133,3 +133,29 @@ test('auto approver: endpoint 用 OpenAI 兼容接口', async () => {
 
   assert.equal((await reviewer('write', 'edit', {})).decision, 'allow')
 })
+
+test('auto approver: 已保存的 provider/model 走 model-router', async () => {
+  let seenModel: string | undefined
+  const router: Client = {
+    async call() {
+      throw new Error('not used')
+    },
+    stream(_method: string, payload?: unknown) {
+      seenModel = (payload as { model?: string } | undefined)?.model
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'text', text: 'allow：安全只读操作' }
+          yield { type: 'done', reason: 'stop' }
+        },
+      }
+    },
+    close() {},
+  }
+  const reviewer = createReviewer(
+    settings({ 'approver.provider': 'anthropic/claude-haiku-4-5' }),
+    router,
+  )
+  const verdict = await reviewer('read', 'read', { path: 'README.md' })
+  assert.equal(verdict.decision, 'allow')
+  assert.equal(seenModel, 'anthropic/claude-haiku-4-5')
+})

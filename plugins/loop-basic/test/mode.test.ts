@@ -48,7 +48,7 @@ function fakeTools(): Client {
           { name: 'write', kind: 'edit', description: '写入', parameters: { type: 'object', properties: {} } },
         ]
       }
-      throw new Error(`不应调用工具方法 ${method}。下一步：检查模式工具过滤`)
+      throw new Error(`不应调用工具方法 ${method}`)
     },
     async *stream() {
       // 无流式事件

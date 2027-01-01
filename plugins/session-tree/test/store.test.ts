@@ -151,7 +151,7 @@ test('树形会话：非法 id 被拒绝', () => {
   )
 })
 
-test('树形会话：不存在的会话或节点给出下一步', () => {
+test('树形会话：不存在的会话或节点报错', () => {
   const { store } = temp()
   assert.equal(store.tree({ sessionId: 'missing' }), null)
 

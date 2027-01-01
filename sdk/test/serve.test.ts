@@ -120,7 +120,7 @@ test('serve: onReady 在发送 ready 帧之前完成，且支持 binding 与 pee
   assert.equal(attachedClosed, true)
 })
 
-test('attachToHub: 未收到确认就结束时抛出带下一步的错误', async () => {
+test('attachToHub: 未收到确认就结束时抛出错误', async () => {
   const emptyClient: Client = {
     async call() {
       return undefined

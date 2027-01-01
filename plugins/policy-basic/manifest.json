@@ -2,9 +2,8 @@
   "name": "policy-basic",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "policy": "1.0.0" },
-  "requires": {
-    "settings": "^1.0.0",
-    "chat-model": "^1.0.0"
+  "optionalRequires": {
+    "settings-file": "^0.0.1",
+    "model-router": "^0.1.0"
   }
 }

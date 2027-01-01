@@ -1,6 +1,5 @@
 {
   "name": "events",
   "version": "0.0.1",
-  "main": "index.ts",
-  "provides": { "events": "1.0.0" }
+  "main": "index.ts"
 }

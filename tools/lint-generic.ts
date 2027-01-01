@@ -6,6 +6,7 @@ interface Manifest {
   readonly version: string
   readonly provides?: Record<string, string>
   readonly requires?: Record<string, string>
+  readonly optionalRequires?: Record<string, string>
   readonly config?: Record<string, unknown>
 }
 
@@ -89,26 +90,40 @@ function fail(message: string, advice: string): void {
   console.error(`  修复建议：${advice}`)
 }
 
-// 1. 能力图：基础集里不能有两个实现；requires 必须有人提供。
-const BUILTINS: Readonly<Record<string, string>> = { host: '1.0.0' }
-const providers = new Map<string, string[]>()
-for (const capability of Object.keys(BUILTINS)) providers.set(capability, ['(内核自带)'])
+// 1. 插件依赖图：禁止废弃的 provides、重名、占用内核内置名 host；requires 必须指向存在的插件或 host。
+const BUILTINS = new Set(['host'])
+const pluginNameSet = new Set<string>()
 
 for (const plugin of plugins) {
-  for (const capability of Object.keys(plugin.manifest.provides ?? {})) {
-    const list = providers.get(capability) ?? []
-    list.push(plugin.manifest.name)
-    providers.set(capability, list)
+  const { name, provides } = plugin.manifest
+  if (BUILTINS.has(name)) {
+    fail(
+      `插件 ${name} 占用了内核内置服务名`,
+      '改用其他插件名；host 由内核自带',
+    )
+  }
+  if (pluginNameSet.has(name)) {
+    fail(
+      `发现重名插件 ${name}`,
+      '确保 plugins/ 下每个插件拥有唯一的 name',
+    )
+  }
+  pluginNameSet.add(name)
+
+  if (provides !== undefined && Object.keys(provides).length > 0) {
+    fail(
+      `插件 ${name} 声明了已废弃的 provides`,
+      '删除 provides；需要多实现聚合时通过门面插件开放注册',
+    )
   }
 }
 
 const defaultListPath = path.resolve(root, 'tools', 'default-plugins.json')
 if (fs.existsSync(defaultListPath)) {
   const defaultNames = new Set(JSON.parse(fs.readFileSync(defaultListPath, 'utf8')) as string[])
-  const defaultProviders = new Map<string, string[]>()
 
   for (const name of defaultNames) {
-    if (!pluginNames.includes(name)) {
+    if (!pluginNameSet.has(name)) {
       fail(
         `默认发行清单引用了不存在的插件 ${name}`,
         '在 tools/default-plugins.json 里删除它，或把插件源码放进 plugins/',
@@ -118,28 +133,22 @@ if (fs.existsSync(defaultListPath)) {
 
   for (const plugin of plugins) {
     if (!defaultNames.has(plugin.manifest.name)) continue
-    for (const capability of Object.keys(plugin.manifest.provides ?? {})) {
-      const list = defaultProviders.get(capability) ?? []
-      list.push(plugin.manifest.name)
-      defaultProviders.set(capability, list)
+    for (const target of Object.keys(plugin.manifest.requires ?? {})) {
+      if (defaultNames.has(target) || BUILTINS.has(target)) continue
+      fail(
+        `默认发行集里插件 ${plugin.manifest.name} 依赖 ${target}，但默认清单未包含它`,
+        '把该插件加入 tools/default-plugins.json，或把它改成 optionalRequires',
+      )
     }
-  }
-
-  for (const [capability, names] of defaultProviders) {
-    if (names.length <= 1) continue
-    fail(
-      `默认发行集里能力 ${capability} 被多个插件提供：${names.join(', ')}`,
-      '默认发行集同一时间只能有一个实现；请在 tools/default-plugins.json 里二选一',
-    )
   }
 }
 
 for (const plugin of plugins) {
-  for (const capability of Object.keys(plugin.manifest.requires ?? {})) {
-    if (providers.has(capability)) continue
+  for (const target of Object.keys(plugin.manifest.requires ?? {})) {
+    if (pluginNameSet.has(target) || BUILTINS.has(target)) continue
     fail(
-      `插件 ${plugin.manifest.name} 需要 ${capability}，但没有任何插件提供`,
-      '把提供者放进同一个插件目录，或去掉这条 requires',
+      `插件 ${plugin.manifest.name} 需要插件 ${target}，但仓库里不存在`,
+      '把目标插件放进 plugins/，修正依赖名，或去掉这条 requires',
     )
   }
 }
@@ -232,7 +241,7 @@ for (const target of codeTargets) {
       for (const name of pluginNames) {
         const branch = new RegExp(`[=!]==?\\s*['"\`]${escape(name)}['"\`]`)
         if (branch.test(line)) {
-          fail(`${relative}:${index + 1} 按具体插件名 ${name} 特判`, '按能力名或分类判断，不要认具体实现')
+          fail(`${relative}:${index + 1} 按具体插件名 ${name} 特判`, '按契约或分类判断，不要按具体插件名特判')
         }
       }
     })
@@ -276,7 +285,7 @@ for (const plugin of plugins) {
 
 if (failures === 0) {
   console.log(
-    `✓ 通用化检查通过（${plugins.length} 个插件，${providers.size} 个能力，${configured} 个配置项）`,
+    `✓ 通用化检查通过（${plugins.length} 个插件，${configured} 个配置项）`,
   )
 } else {
   console.error(`通用化检查失败：${failures} 处`)

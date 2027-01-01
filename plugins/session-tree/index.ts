@@ -11,8 +11,7 @@ const store = createSessionStore(directory)
 await serve({
   name: 'session-tree',
   version: '0.1.0',
-  provides: { 'session-tree': '1.0.0' },
-  optionalRequires: { session: '^1.0.0' },
+  optionalRequires: { 'session-router': '^0.1.0' },
   methods: {
     append: (payload) => {
       const input = (payload ?? {}) as { sessionId?: unknown; record?: SessionRecord }
@@ -60,9 +59,9 @@ await serve({
     },
   },
   async onReady(runtime) {
-    if (!runtime.has('session')) return
+    if (!runtime.has('session-router')) return
     await attachToHub(
-      runtime.client('session'),
+      runtime.client('session-router'),
       { name: 'tree', owner: 'session-tree', binding: runtime.binding() },
       'session-tree',
     )

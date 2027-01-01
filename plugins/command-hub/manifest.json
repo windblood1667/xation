@@ -2,23 +2,18 @@
   "name": "command-hub",
   "version": "0.1.0",
   "main": "index.ts",
-  "provides": { "commands": "1.0.0" },
   "requires": {
-    "chat-loop": "^1.0.0",
-    "chat-model": "^1.0.0",
-    "tool": "^1.0.0",
-    "policy": "^1.0.0",
-    "mode": "^1.0.0",
-    "host": "^1.0.0",
-    "settings": "^1.0.0",
-    "diagnostics": "^1.0.0",
-    "workspace": "^1.0.0",
-    "market": "^1.0.0",
-    "model-profiles": "^1.0.0"
+    "host": "^1.0.0"
   },
   "optionalRequires": {
-    "jobs": "^1.0.0",
-    "subagent": "^1.0.0"
-  },
-  "idleRetire": true
+    "loop-basic": "^0.0.1",
+    "model-router": "^0.1.0",
+    "tool-hub": "^0.1.0",
+    "policy-basic": "^0.0.1",
+    "mode-file": "^0.0.1",
+    "settings-file": "^0.0.1",
+    "workspace-ops": "^0.1.0",
+    "model-registry": "^0.1.0",
+    "job-runner": "^0.0.1"
+  }
 }

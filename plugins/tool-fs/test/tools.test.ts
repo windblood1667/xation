@@ -135,7 +135,7 @@ test('列出目录时目录带斜杠', () => {
   assert.ok(listing.includes('sub/'))
 })
 
-test('未知工具给出可执行的下一步', () => {
+test('未知工具报错清晰', () => {
   const tools = createTools(workspace())
   assert.throws(() => call(tools, { name: 'nope', args: {} }), /没有这个工具/)
 })
@@ -361,7 +361,7 @@ test('read: 超过 200KB 的大文件自动分页，且支持指定页码读取'
   }
 })
 
-test('read: 起始行越界给出友好提示，非法 offset/limit 报错并给出下一步', () => {
+test('read: 起始行越界给出友好提示，非法 offset/limit 报错', () => {
   const root = workspace()
   try {
     fs.writeFileSync(path.join(root, 'small.txt'), 'a\nb', 'utf8')

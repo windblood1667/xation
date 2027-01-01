@@ -27,8 +27,7 @@ function usage(input: string, answer: string): {
 await serve({
   name: 'model-echo',
   version: '0.0.1',
-  provides: { 'model-echo': '1.0.0' },
-  optionalRequires: { 'chat-model': '^1.0.0' },
+  optionalRequires: { 'model-router': '^0.1.0' },
   methods: {
     describe: () => ({ model: 'echo', contextWindow: CONTEXT_WINDOW, efforts: [] }),
     discover: () => ['echo'],
@@ -100,9 +99,9 @@ await serve({
     },
   },
   async onReady(runtime) {
-    if (!runtime.has('chat-model')) return
+    if (!runtime.has('model-router')) return
     await attachToHub(
-      runtime.client('chat-model'),
+      runtime.client('model-router'),
       {
         name: 'echo',
         owner: 'model-echo',

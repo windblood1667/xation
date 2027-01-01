@@ -17,7 +17,7 @@ function fakeClient(
       const target = String((payload as { path?: unknown } | null)?.path ?? '')
       calls.push(`${label}:${method}:${target}`)
       if (options.failOn !== undefined && target === options.failOn) {
-        throw new Error(`${label} failed。下一步：重试`)
+        throw new Error(`${label} failed`)
       }
       return {
         workspace: target,

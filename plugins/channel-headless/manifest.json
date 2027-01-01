@@ -2,7 +2,11 @@
   "name": "channel-headless",
   "version": "0.0.1",
   "main": "index.ts",
-  "provides": { "channel": "1.0.0" },
-  "requires": { "chat-loop": "^1.0.0" },
-  "optionalRequires": { "commands": "^1.0.0" }
+  "requires": {
+    "loop-basic": "^0.0.1"
+  },
+  "optionalRequires": {
+    "command-hub": "^0.1.0"
+  },
+  "console": true
 }

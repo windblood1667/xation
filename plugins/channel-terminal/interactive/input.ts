@@ -218,6 +218,10 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (text === '/init') {
+      if (clients.workspace === undefined) {
+        ctx.setError(ctx.tuiConfig.language === 'zh-CN' ? '未安装 workspace-ops 插件' : 'workspace-ops plugin is not installed')
+        return
+      }
       const result = (await clients.workspace.call('initMemory', {
         language: ctx.tuiConfig.language,
       })) as { message: string }
@@ -252,6 +256,10 @@ export function runInteractive(shared: SharedState): void {
       const target = text.slice('/cd'.length).trim()
       if (target.length === 0) {
         ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.currentWorkspace(currentWorkspacePath()) })
+        return
+      }
+      if (clients.workspace === undefined) {
+        ctx.setError(ctx.tuiConfig.language === 'zh-CN' ? '未安装 workspace-ops 插件' : 'workspace-ops plugin is not installed')
         return
       }
       const result = (await clients.workspace.call('switch', {
@@ -383,6 +391,10 @@ export function runInteractive(shared: SharedState): void {
         pickers.editProvider(group)
         return
       }
+      if (clients.setup === undefined) {
+        ctx.setError(ctx.copy().view.providerUnknown(arg))
+        return
+      }
       try {
         const presets = (await clients.setup.call('presets', {
           language: ctx.tuiConfig.language,
@@ -433,7 +445,7 @@ export function runInteractive(shared: SharedState): void {
     if (text === '/update') {
       const zh = ctx.tuiConfig.language === 'zh-CN'
       const updateClient = clients.update
-      if (updateClient === undefined || !(await clients.available('update'))) {
+      if (updateClient === undefined || !(await clients.available('update-checker'))) {
         ctx.set({
           type: 'block.append',
           kind: 'system',
@@ -494,6 +506,10 @@ export function runInteractive(shared: SharedState): void {
       if (arg.startsWith('--session') || arg === 'session' || arg.startsWith('session ')) {
         if (ctx.active !== null) {
           ctx.set({ type: 'block.append', kind: 'system', text: ctx.copy().view.switchWhileBusy })
+          return
+        }
+        if (clients.modelProfiles === undefined) {
+          ctx.setError(ctx.copy().command.modelNotConfigured)
           return
         }
         try {
@@ -609,6 +625,10 @@ export function runInteractive(shared: SharedState): void {
     }
     if (text === '/export') {
       const c = ctx.copy()
+      if (clients.workspace === undefined) {
+        ctx.setError(ctx.tuiConfig.language === 'zh-CN' ? '未安装 workspace-ops 插件' : 'workspace-ops plugin is not installed')
+        return
+      }
       const choice = await dialogs.chooseOption(
         c.command.exportPromptTitle,
         [c.command.exportToFile, c.command.exportToClipboard],
@@ -1437,6 +1457,7 @@ export function runInteractive(shared: SharedState): void {
   }
 
   async function shouldShowLanguageFirst(): Promise<boolean> {
+    if (clients.setup === undefined) return false
     try {
       const prefs = (await clients.setup.call('preferences', {})) as { completed?: boolean }
       return prefs.completed !== true
@@ -1448,31 +1469,33 @@ export function runInteractive(shared: SharedState): void {
 
   async function continueStartup(): Promise<void> {
     let openedProviderSetup = false
-    try {
-      if (
-        !shared.modelState.pinned &&
-        shared.needsSetupHint &&
-        (await clients.setup.call('needsSetup', {})) === true
-      ) {
-        if (!shared.modelName) await ensureModelState(shared)
-        if (!shared.modelName && shared.modelState.groups.length > 0) pickers.openModels()
-        else if (!shared.modelName || !shared.modelState.active.baseUrl) {
-          await dialogs.beginSetup()
-          openedProviderSetup = true
-        }
-      }
-    } catch {
-      // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
-    }
-
-    if (!openedProviderSetup && ctx.state.setup === null) {
+    if (clients.setup !== undefined) {
       try {
-        const prefs = (await clients.setup.call('preferences', {})) as { completed?: boolean }
-        if (prefs.completed !== true) {
-          await dialogs.showPreferences()
+        if (
+          !shared.modelState.pinned &&
+          shared.needsSetupHint &&
+          (await clients.setup.call('needsSetup', {})) === true
+        ) {
+          if (!shared.modelName) await ensureModelState(shared)
+          if (!shared.modelName && shared.modelState.groups.length > 0) pickers.openModels()
+          else if (!shared.modelName || !shared.modelState.active.baseUrl) {
+            await dialogs.beginSetup()
+            openedProviderSetup = true
+          }
         }
       } catch {
-        // 老版本引导没有 preferences 接口时继续正常启动
+        // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
+      }
+
+      if (!openedProviderSetup && ctx.state.setup === null) {
+        try {
+          const prefs = (await clients.setup.call('preferences', {})) as { completed?: boolean }
+          if (prefs.completed !== true) {
+            await dialogs.showPreferences()
+          }
+        } catch {
+          // 老版本引导没有 preferences 接口时继续正常启动
+        }
       }
     }
 
@@ -1494,7 +1517,7 @@ export function runInteractive(shared: SharedState): void {
       process.env['XATION_PLAN_DIR'] ?? path.join(xationHome(), 'plans'),
       'state.json',
     )
-    if (fs.existsSync(planStateFile)) {
+    if (clients.workspace !== undefined && fs.existsSync(planStateFile)) {
       try {
         const stateRes = (await clients.workspace.call('planStateLoad', {})) as {
           state: { name: string; status: string } | null
@@ -1556,7 +1579,7 @@ export function runInteractive(shared: SharedState): void {
   ctx.renderer.render(ctx.state)
 
   function proceedToTrustCheck(): void {
-    if (isTrustedOnDisk(currentWorkspacePath())) {
+    if (clients.workspace === undefined || isTrustedOnDisk(currentWorkspacePath())) {
       void continueStartup()
     } else {
       void clients.workspace

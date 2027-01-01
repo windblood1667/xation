@@ -133,7 +133,7 @@ export async function runPipe(shared: SharedState): Promise<void> {
     } catch (error) {
       const message = messageOf(error)
 
-      if (needsConfig(message)) {
+      if (needsConfig(message) && clients.setup !== undefined) {
         const fields = await setupFields(clients, language)
         const answers: Record<string, string> = {}
 
@@ -150,9 +150,11 @@ export async function runPipe(shared: SharedState): Promise<void> {
 
         await clients.setup.call('submit', { values: answers, language })
         try {
-          await clients.modelProfiles.call('testConnection', { timeoutMs: 15_000, language })
-          await clients.settings.call('set', { key: 'model.verified', value: 'true' })
-          await refreshModelState(shared)
+          if (clients.modelProfiles !== undefined) {
+            await clients.modelProfiles.call('testConnection', { timeoutMs: 15_000, language })
+            await clients.settings.call('set', { key: 'model.verified', value: 'true' })
+            await refreshModelState(shared)
+          }
           process.stdout.write(`${copy.pipe.connected}\n`)
         } catch (connError) {
           process.stderr.write(`${copy.pipe.connectionFailed(messageOf(connError))}\n`)

@@ -548,9 +548,17 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     },
     applyMode: async (next) => {
       const wasWorkflow = shared.planModeActive
-      const switched = (await shared.clients.mode.call('set', { name: next })) as ModeSetResult
-      shared.mode = switched.mode.name
-      shared.planModeActive = switched.mode.isPlan
+      if (shared.clients.mode === undefined) {
+        const result = (await shared.clients.policy.call('setMode', { mode: next })) as {
+          mode?: string
+        } | null
+        shared.mode = typeof result?.mode === 'string' ? result.mode : next
+        shared.planModeActive = Boolean(await shared.clients.policy.call('isPlanMode', {}))
+      } else {
+        const switched = (await shared.clients.mode.call('set', { name: next })) as ModeSetResult
+        shared.mode = switched.mode.name
+        shared.planModeActive = switched.mode.isPlan
+      }
       if (shared.planModeActive && !wasWorkflow) shared.workflow.begin()
       if (!shared.planModeActive) shared.workflow.stop()
       ctx.set({ type: 'status', status: { mode: shared.mode } })

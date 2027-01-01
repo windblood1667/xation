@@ -28,7 +28,7 @@ export type Handler = (payload: unknown, context: CallContext) => unknown
 export interface PluginDefinition {
   readonly name: string
   readonly version: string
-  readonly provides?: Record<string, string>
+  readonly console?: boolean
   readonly requires?: Record<string, string>
   readonly optionalRequires?: Record<string, string>
   readonly methods: Record<string, Handler>
@@ -48,11 +48,11 @@ export interface CallOptions {
 }
 
 export interface Runtime {
-  client(capability: string): Client
+  client(plugin: string): Client
   peer(contract: string, binding: Binding): Client
   binding(): Binding
-  has(capability: string): boolean
-  available(capability: string, signal?: AbortSignal): Promise<boolean>
+  has(plugin: string): boolean
+  available(plugin: string, signal?: AbortSignal): Promise<boolean>
   close(): void
 }
 
@@ -93,7 +93,6 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
     protocol: 1,
     name: definition.name,
     version: definition.version,
-    provides: definition.provides ?? {},
     requires: definition.requires ?? {},
     optionalRequires: definition.optionalRequires ?? {},
     listen: address,

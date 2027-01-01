@@ -281,11 +281,14 @@ export function createPanels(
   async function loadPlugins(): Promise<void> {
     const c = ctx.copy().panels
     try {
-      const installed = (await clients.market.call('list', {})) as Array<{
-        name: string
-        version: string
-      }>
       const status = await pluginStatus(clients)
+      const installed =
+        clients.market === undefined
+          ? status.map((plugin) => ({ name: plugin.name, version: plugin.version }))
+          : ((await clients.market.call('list', {})) as Array<{
+              name: string
+              version: string
+            }>)
       const details = await pluginDetails(clients, ctx.copy())
       const failed = status.filter(
         (plugin) => plugin.state !== 'active' && plugin.state !== 'standby',
@@ -703,6 +706,7 @@ export function createPanels(
   }
 
   async function clearOverride(): Promise<void> {
+    if (clients.modelProfiles === undefined) return
     if (!shared.modelStateLoaded || shared.modelState.sessionOverride === null) return
     const next = (await clients.modelProfiles.call(
       'clearSessionOverride',

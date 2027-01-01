@@ -70,3 +70,14 @@ if printf '%s' "$OUT2" | grep -q 'API endpoint:'; then
 fi
 printf '第二次运行直接可用，无需环境变量\n'
 
+MINIMAL="$WORK/minimal"
+mkdir -p "$MINIMAL"
+for plugin in model-echo model-router session-router session-jsonl settings-file policy-basic tool-hub loop-basic events command-hub channel-terminal; do
+  ln -s "$ROOT/plugins/$plugin" "$MINIMAL/$plugin"
+done
+
+OUT_MIN=$(printf '/plugins\n你好\n' | XATION_SESSION_DIR="$WORK/minimal-sessions" XATION_SETTINGS_FILE="$WORK/minimal-settings.json" "$BIN" boot --runtime node --console channel-terminal "$MINIMAL" 2>&1)
+printf '%s\n' "$OUT_MIN"
+printf '%s' "$OUT_MIN" | grep -q '你说的是：你好。'
+printf '%s' "$OUT_MIN" | grep -q '已全部退出'
+printf '无可选插件（无 intro/diagnostics/market-local）可正常启动并对话\n'

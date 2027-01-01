@@ -68,7 +68,7 @@ test('工具聚合：一个来源失败不影响其他来源，错误可查', as
   assert.match(hub.describe().errors.join(' '), /tool-mcp/)
 })
 
-test('工具聚合：未知工具给出下一步', async () => {
+test('工具聚合：未知工具报错', async () => {
   const hub = createHub([source('tool-fs', [tool('read')])])
   await assert.rejects(
     () => hub.call({ name: 'missing', args: {} }),

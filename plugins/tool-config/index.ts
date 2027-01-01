@@ -7,12 +7,11 @@ let tools: Tools = createConfigTools()
 await serve({
   name: 'tool-config',
   version: '0.1.0',
-  provides: { 'tool-config': '1.0.0' },
   optionalRequires: {
-    tool: '^1.0.0',
-    settings: '^1.0.0',
-    events: '^1.0.0',
-    market: '^1.0.0',
+    'tool-hub': '^0.1.0',
+    'settings-file': '^0.0.1',
+    events: '^0.0.1',
+    'market-local': '^0.1.0',
   },
   methods: {
     list: () => tools.list(),
@@ -31,13 +30,13 @@ await serve({
   },
   async onReady(runtime) {
     tools = createConfigTools({
-      settings: runtime.has('settings') ? runtime.client('settings') : undefined,
+      settings: runtime.has('settings-file') ? runtime.client('settings-file') : undefined,
       events: runtime.has('events') ? runtime.client('events') : undefined,
-      market: runtime.has('market') ? runtime.client('market') : undefined,
+      market: runtime.has('market-local') ? runtime.client('market-local') : undefined,
     })
-    if (!runtime.has('tool')) return
+    if (!runtime.has('tool-hub')) return
     await attachToHub(
-      runtime.client('tool'),
+      runtime.client('tool-hub'),
       { name: 'tool-config', owner: 'tool-config', binding: runtime.binding() },
       'tool-config',
     )

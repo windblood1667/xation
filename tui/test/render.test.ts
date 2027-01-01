@@ -1733,7 +1733,7 @@ test('setup: 失败页显示原因和重试提示', () => {  const terminal = fa
       presetIndex: 0,
       fields: [],
       fieldIndex: 0,
-      message: '401 密钥无效。下一步：检查密钥',
+      message: '401 密钥无效',
     },
   })
   renderer.render(state)

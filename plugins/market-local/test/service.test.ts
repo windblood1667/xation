@@ -1,30 +1,31 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 import type { Client } from '../../../sdk/src/index.ts'
+import { executeMarketCommand } from '../commands.ts'
 import { createMarketService } from '../service.ts'
 
 function fakeHost(
+  calls: string[],
   options: {
-    dependents?: ReadonlyArray<{ plugin: string; capability: string }>
+    dependents?: ReadonlyArray<{ plugin: string; optional?: boolean }>
     failLoad?: boolean
-    calls?: Array<{ method: string; payload: unknown }>
   } = {},
 ): Client {
   return {
     async call(method, payload) {
-      options.calls?.push({ method, payload })
+      calls.push(`${method}:${JSON.stringify(payload ?? {})}`)
       if (method === 'dependents') return { dependents: options.dependents ?? [] }
       if (method === 'load') {
-        if (options.failLoad) throw new Error('装载失败。下一步：检查清单')
-        return { plugin: payload }
+        if (options.failLoad) throw new Error('装载失败')
+        return { plugin: { name: 'demo', state: 'active' } }
       }
       if (method === 'reload') return { dependents: options.dependents ?? [] }
       if (method === 'unload') return { dependents: options.dependents ?? [] }
-      throw new Error(`未知方法：${method}。下一步：检查测试桩`)
+      throw new Error(`未知方法：${method}`)
     },
     stream() {
       throw new Error('not used')
@@ -33,52 +34,57 @@ function fakeHost(
   }
 }
 
-function makeSource(dir: string, name = 'demo'): string {
-  const source = join(dir, `src-${name}`)
-  mkdirSync(source, { recursive: true })
-  writeFileSync(
-    join(source, 'manifest.json'),
-    JSON.stringify({ name, version: '1.0.0', main: 'index.ts', provides: { demo: '1.0.0' } }),
+function writePlugin(dir: string, name: string): string {
+  const target = path.join(dir, name)
+  fs.mkdirSync(target, { recursive: true })
+  fs.writeFileSync(
+    path.join(target, 'manifest.json'),
+    JSON.stringify({ name, version: '1.0.0', main: 'index.ts' }),
   )
-  writeFileSync(join(source, 'index.ts'), 'export {}\n')
-  return source
+  return target
 }
 
-test('market service: 安装、重载、卸载及依赖拦截', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'xation-market-svc-'))
-  const root = join(dir, 'plugins')
-  const trust = join(dir, 'trust.json')
-  const calls: Array<{ method: string; payload: unknown }> = []
-
+test('market-local: 安装、列举、重载与带依赖卸载阻断/强制', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'xation-market-svc-'))
   try {
-    const service = createMarketService({ host: fakeHost({ calls }), root, trust })
-    const installed = await service.install({ source: makeSource(dir, 'demo'), trust: true })
-    assert.equal(installed.name, 'demo')
-    assert.equal(installed.loaded, true)
-    assert.deepEqual(service.list(), [{ name: 'demo', version: '1.0.0' }])
-
-    const reloaded = await service.reload('demo')
-    assert.equal(reloaded.name, 'demo')
-    assert.deepEqual(reloaded.dependents, [])
-
-    const blockedService = createMarketService({
-      host: fakeHost({
-        dependents: [{ plugin: 'consumer', capability: 'demo' }],
-        calls,
+    const root = path.join(temp, 'plugins')
+    const sourceRoot = path.join(temp, 'src')
+    const trust = path.join(temp, 'trust.json')
+    const source = writePlugin(sourceRoot, 'demo')
+    const calls: string[] = []
+    const service = createMarketService({
+      host: fakeHost(calls, {
+        dependents: [{ plugin: 'consumer' }],
       }),
       root,
       trust,
     })
-    const blocked = await blockedService.remove({ name: 'demo', trust: true })
-    assert.equal(blocked.status, 'blocked')
-    if (blocked.status === 'blocked') {
-      assert.equal(blocked.dependents[0]?.plugin, 'consumer')
-    }
 
-    const forced = await blockedService.remove({ name: 'demo', trust: true, force: true })
-    assert.equal(forced.status, 'removed')
-    assert.deepEqual(service.list(), [])
+    const installed = await service.install({ source, trust: true, language: 'en' })
+    assert.equal(installed.name, 'demo')
+    assert.equal(installed.loaded, true)
+    assert.equal(service.list().length, 1)
+
+    const listed = await executeMarketCommand(service, { text: '/market list', language: 'en' })
+    assert.equal(listed.output, 'demo@1.0.0')
+
+    const reloaded = await service.reload('demo')
+    assert.equal(reloaded.dependents.length, 1)
+
+    const blockedCmd = await executeMarketCommand(service, {
+      text: '/market remove demo --trust',
+      language: 'en',
+    })
+    assert.ok(blockedCmd.marketBlocked !== undefined)
+    assert.match(blockedCmd.output, /consumer/)
+
+    const blocked = await service.remove({ name: 'demo', trust: true, force: false, language: 'en' })
+    assert.equal(blocked.status, 'blocked')
+
+    const removed = await service.remove({ name: 'demo', trust: true, force: true, language: 'en' })
+    assert.equal(removed.status, 'removed')
+    assert.equal(service.list().length, 0)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(temp, { recursive: true, force: true })
   }
 })

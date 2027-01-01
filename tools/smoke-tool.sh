@@ -43,12 +43,12 @@ printf '需要审批而管道无法交互时，命令被拒绝\n'
 
 OPEN_ASSEMBLY="$WORK/open-assembly"
 mkdir -p "$OPEN_ASSEMBLY/tool-custom" "$OPEN_ASSEMBLY/model-custom"
-for plugin in policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub channel-terminal; do
+for plugin in model-router policy-basic mode-file session-jsonl session-router settings-file intro events diagnostics tool-hub loop-basic job-runner market-local model-registry workspace-ops command-hub channel-terminal; do
   ln -s "$ROOT/plugins/$plugin" "$OPEN_ASSEMBLY/$plugin"
 done
 
 cat > "$OPEN_ASSEMBLY/tool-custom/manifest.json" <<'EOF'
-{"name":"tool-custom","version":"0.0.1","main":"index.ts","provides":{"tool-custom":"1.0.0"},"optionalRequires":{"tool":"^1.0.0"}}
+{"name":"tool-custom","version":"0.0.1","main":"index.ts","optionalRequires":{"tool-hub":"^0.1.0"}}
 EOF
 cat > "$OPEN_ASSEMBLY/tool-custom/index.ts" <<'EOF'
 import { attachToHub, serve } from '../../sdk/src/index.ts'
@@ -56,21 +56,20 @@ import { attachToHub, serve } from '../../sdk/src/index.ts'
 await serve({
   name: 'tool-custom',
   version: '0.0.1',
-  provides: { 'tool-custom': '1.0.0' },
-  optionalRequires: { tool: '^1.0.0' },
+  optionalRequires: { 'tool-hub': '^0.1.0' },
   methods: {
     list: () => [{ name: 'custom_ping', kind: 'read', description: 'third-party ping', parameters: { type: 'object' } }],
     call: (payload) => {
       const name = String((payload as { name?: unknown } | null)?.name ?? '')
-      if (name !== 'custom_ping') throw new Error(`未知工具：${name}。下一步：检查 list`)
+      if (name !== 'custom_ping') throw new Error(`未知工具：${name}`)
       return 'pong-from-thirdparty'
     },
-    describe: () => ({ capability: 'tool-custom', sourceKind: 'custom', version: '1.0.0', tools: ['custom_ping'] }),
+    describe: () => ({ name: 'tool-custom', sourceKind: 'custom', version: '1.0.0', tools: ['custom_ping'] }),
   },
   async onReady(runtime) {
-    if (!runtime.has('tool')) return
+    if (!runtime.has('tool-hub')) return
     await attachToHub(
-      runtime.client('tool'),
+      runtime.client('tool-hub'),
       { name: 'tool-custom', owner: 'tool-custom', binding: runtime.binding() },
       'tool-custom',
     )
@@ -79,15 +78,15 @@ await serve({
 EOF
 
 cat > "$OPEN_ASSEMBLY/model-custom/manifest.json" <<'EOF'
-{"name":"model-custom","version":"0.0.1","main":"index.ts","provides":{"chat-model":"1.0.0"}}
+{"name":"model-custom","version":"0.0.1","main":"index.ts","optionalRequires":{"model-router":"^0.1.0"}}
 EOF
 cat > "$OPEN_ASSEMBLY/model-custom/index.ts" <<'EOF'
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
 
 await serve({
   name: 'model-custom',
   version: '0.0.1',
-  provides: { 'chat-model': '1.0.0' },
+  optionalRequires: { 'model-router': '^0.1.0' },
   methods: {
     async *stream(payload) {
       const request = payload as { messages: Array<{ role: string; content: string }> }
@@ -103,10 +102,18 @@ await serve({
     },
     describe: () => ({ model: 'fake-custom', contextWindow: 8192 }),
   },
+  async onReady(runtime) {
+    if (!runtime.has('model-router')) return
+    await attachToHub(
+      runtime.client('model-router'),
+      { name: 'custom', owner: 'model-custom', protocols: ['custom'], binding: runtime.binding() },
+      'model-custom',
+    )
+  },
 })
 EOF
 
-CUSTOM_OUT=$(printf '测第三方工具\n' | XATION_MODE=auto XATION_AUTO_PROVIDER=allow-all XATION_WORKSPACE="$WORKSPACE" XATION_SESSION_DIR="$WORK/custom-sessions" "$BIN" boot --runtime node --console channel-terminal "$OPEN_ASSEMBLY" 2>&1)
+CUSTOM_OUT=$(printf '测第三方工具\n' | XATION_MODEL_PROTOCOL=custom XATION_MODE=auto XATION_AUTO_PROVIDER=allow-all XATION_WORKSPACE="$WORKSPACE" XATION_SESSION_DIR="$WORK/custom-sessions" "$BIN" boot --runtime node --console channel-terminal "$OPEN_ASSEMBLY" 2>&1)
 printf '%s\n' "$CUSTOM_OUT"
 printf '%s' "$CUSTOM_OUT" | grep -q '第三方返回：pong-from-thirdparty'
 printf '开放登记：未知第三方工具插件零改动接入 tool-hub 并被调用成功\n'

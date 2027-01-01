@@ -56,7 +56,6 @@ function currentRouter(): Router {
 const runtime = await serve({
   name: 'session-router',
   version: '0.1.0',
-  provides: { session: '1.0.0' },
   methods: {
     attach: (payload, context) => registry.attach(payload, context.signal),
     append: (payload) => currentRouter().append(payload as Parameters<Router['append']>[0]),

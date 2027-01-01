@@ -1,4 +1,6 @@
-import { serve } from '../../sdk/src/index.ts'
+import { attachToHub, serve } from '../../sdk/src/index.ts'
+import { executeMarketCommand } from './commands.ts'
+import type { MarketCommandRequest } from './commands.ts'
 import { parseMarketLanguage } from './copy.ts'
 import { createMarketService } from './service.ts'
 import type { MarketService } from './service.ts'
@@ -15,8 +17,8 @@ function current(): MarketService {
 await serve({
   name: 'market-local',
   version: '0.1.0',
-  provides: { market: '1.0.0' },
   requires: { host: '^1.0.0' },
+  optionalRequires: { 'command-hub': '^0.1.0' },
   methods: {
     list: () => current().list(),
     dependents: (payload) => {
@@ -49,8 +51,16 @@ await serve({
         language: parseMarketLanguage(input.language),
       })
     },
+    executeCommand: (payload) =>
+      executeMarketCommand(current(), (payload ?? {}) as MarketCommandRequest),
   },
-  onReady(runtime) {
+  async onReady(runtime) {
     service = createMarketService({ host: runtime.client('host') })
+    if (!runtime.has('command-hub')) return
+    await attachToHub(
+      runtime.client('command-hub'),
+      { owner: 'market-local', commands: ['/market'], binding: runtime.binding() },
+      'market-local',
+    )
   },
 })
