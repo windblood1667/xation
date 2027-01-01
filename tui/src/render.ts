@@ -1,5 +1,5 @@
 import { blockBehaviorOf } from './store.ts'
-import type { ViewMessage, ViewState } from './store.ts'
+import type { ViewMessage, ViewSetup, ViewState } from './store.ts'
 import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
@@ -744,7 +744,40 @@ export function createRenderer(
     const innerWidth = kv.innerWidth
 
     const title = setup.editingProvider ? `${copy.setup.editProvider} · ${setup.editingProvider}` : copy.setup.title
-    const lines: string[] = ['', `${pad}${theme.bold('xation')}`, `${pad}${theme.accent(title)}`, '']
+    const isZh = layout.language === 'zh-CN'
+    const steps: readonly { readonly phase: ViewSetup['phase']; readonly label: string }[] =
+      setup.editingProvider
+        ? [
+            { phase: 'credentials', label: isZh ? '连接' : 'Credentials' },
+            { phase: 'review', label: isZh ? '确认' : 'Review' },
+            { phase: 'testing', label: isZh ? '验证' : 'Verify' },
+          ]
+        : [
+            { phase: 'language', label: isZh ? '语言' : 'Language' },
+            { phase: 'preferences', label: isZh ? '偏好' : 'Preferences' },
+            { phase: 'trust', label: isZh ? '信任' : 'Trust' },
+            { phase: 'provider', label: isZh ? '提供商' : 'Provider' },
+            { phase: 'credentials', label: isZh ? '凭据' : 'Credentials' },
+            { phase: 'testing', label: isZh ? '验证' : 'Verify' },
+          ]
+    const currentPhase = setup.phase === 'failed' ? 'testing' : setup.phase
+    const stepIdx = steps.findIndex((s) => s.phase === currentPhase)
+    const stepBar =
+      stepIdx >= 0
+        ? steps
+            .map((s, i) => {
+              if (i < stepIdx) return theme.faint(`✓ ${s.label}`)
+              if (i === stepIdx) return theme.accent(`${i + 1} ${s.label}`)
+              return theme.muted(`${i + 1} ${s.label}`)
+            })
+            .join(theme.faint('  ·  '))
+        : ''
+    const headerLine = `${pad}${theme.bold('xation')}  ${theme.accent(truncate(title, Math.max(1, innerWidth - 8)))}`
+    const lines: string[] = ['', headerLine]
+    if (stepBar.length > 0 && height >= 12) {
+      lines.push(`${pad}${stepBar}`)
+    }
+    lines.push('')
     const rowWidth = Math.max(1, width - kv.margin)
     let hint = ''
 
@@ -775,7 +808,8 @@ export function createRenderer(
 
       if (!compact) prefLines.push('')
       if (!tiny) {
-        prefLines.push(`${pad}${theme.bold('xation')}  ${theme.accent(truncate(title, Math.max(1, innerWidth - 8)))}`)
+        prefLines.push(headerLine)
+        if (stepBar.length > 0 && !compact) prefLines.push(`${pad}${stepBar}`)
       }
       prefLines.push(`${pad}${theme.bold(truncate(copy.setup.preferencesTitle, innerWidth))}`)
       if (!compact) {
@@ -837,7 +871,7 @@ export function createRenderer(
     }
 
     if (setup.phase === 'provider') {
-      lines.push(`  ${theme.bold(copy.setup.chooseProvider)}`, '')
+      lines.push(`${pad}${theme.bold(copy.setup.chooseProvider)}`, '')
       const rows = selectRows(
         {
           options: setup.presets.map((preset) => ({ label: preset.label })),
@@ -905,8 +939,11 @@ export function createRenderer(
 
     if (setup.phase === 'testing') {
       lines.push(`${pad}${theme.bold(copy.setup.testing)}`, '')
-      const frames = ['-', '\\', '|', '/']
-      const frame = frames[Math.floor(Date.now() / 1000) % frames.length] ?? '-'
+      const frames =
+        themeLayout.style?.spinnerFrames !== undefined && themeLayout.style.spinnerFrames.length > 0
+          ? themeLayout.style.spinnerFrames
+          : ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+      const frame = frames[state.animationFrame % frames.length] ?? '⠋'
       lines.push(`${pad}${theme.accent(`${frame} ${copy.setup.testingMessage}`)}`)
       if (setup.message !== null) lines.push('', `${pad}${theme.faint(setup.message)}`)
       hint = copy.setup.wait
