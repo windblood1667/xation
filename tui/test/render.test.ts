@@ -3366,3 +3366,30 @@ test('fullscreen: 输入超过 8 行显示滚动条并保持 8 行高度', () =>
   assert.ok(trimmed.some((row) => row.endsWith('││')), trimmed.join('\n'))
   renderer.close()
 })
+
+test('ask: 问题按 Markdown 渲染，粗体与代码不会被整体加粗掩埋', () => {
+  const terminal = fakeTerminal(80, 20)
+  const renderer = createRenderer(terminal, { color: true, colors: MARGIN_DARK_COLORS })
+  let state = initialState('fullscreen')
+  state = applyEvent(state, {
+    type: 'ask',
+    ask: {
+      question: '准备调整 **状态栏** 和 `code` 吗？',
+      options: ['是', '否'],
+      allowInput: false,
+      secret: false,
+      value: '',
+      cursor: 0,
+      index: 0,
+    },
+  })
+  renderer.render(state)
+  const output = terminal.output()
+  const plain = stripControl(output)
+  assert.ok(!plain.includes('**'))
+  assert.ok(plain.includes('准备调整 状态栏 和 code 吗？'))
+  assert.ok(output.includes('\x1b[1m状态栏\x1b[22m'))
+  assert.ok(output.includes(`\x1b[${MARGIN_DARK_COLORS.muted}m准备调整`))
+  assert.ok(output.includes(`\x1b[${MARGIN_DARK_COLORS.cyan}mcode`))
+  renderer.close()
+})

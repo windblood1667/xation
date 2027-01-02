@@ -37,6 +37,7 @@ export type { TuiCopy, TuiLanguage } from './copy.ts'
 export { copyFor } from './copy.ts'
 export { clip, fitLines, hangingPrefixOf, padToWidth, stripAnsi, textWidth, truncate, wrap, wrapHanging } from './wrap.ts'
 export { renderMarkdown } from './markdown.ts'
+export type { MarkdownOptions } from './markdown.ts'
 export {
   CONTEXT_LIMIT_PERCENT,
   contextDangerThreshold,

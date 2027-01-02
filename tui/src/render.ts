@@ -1277,7 +1277,10 @@ export function createRenderer(
   } {
     const ask = state.ask
     const copy = copyFor(layout.language)
-    const questionLines = ask === null ? [] : ask.question.split('\n')
+    const questionLines =
+      ask === null
+        ? []
+        : renderMarkdown(ask.question, Math.max(2, width - 2), theme, { plain: theme.muted })
     const askHover = hoverIndex('ask')
     const rows =
       ask === null
@@ -1605,7 +1608,7 @@ export function createRenderer(
     render: (state, box) => {
       const prepared = prepareAsk(state, componentWidth(box))
       const out: string[] = []
-      for (const line of prepared.questionLines) out.push(`  ${theme.bold(line)}`)
+      for (const line of prepared.questionLines) out.push(`  ${line}`)
       if (prepared.gapAfterQuestion > 0) out.push('')
       prepared.rows.forEach((row, index) => {
         out.push(`  ${row.text}`)

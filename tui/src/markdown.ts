@@ -5,19 +5,31 @@ function clean(text: string): string {
   return text.replace(/\x1b/g, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
 }
 
-function inline(text: string, theme: Theme): string {
+export interface MarkdownOptions {
+  readonly plain?: (text: string) => string
+}
+
+function inline(text: string, theme: Theme, options: MarkdownOptions = {}): string {
   let output = clean(text)
+  const tokens: string[] = []
+  const stash = (value: string): string => `\u0001${tokens.push(value) - 1}\u0002`
   output = output.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_all, label: string, url: string) => {
     const safe = url.replace(/\x07/g, '')
-    return `\x1b]8;;${safe}\x07${theme.cyan(label)}\x1b]8;;\x07`
+    return stash(`\x1b]8;;${safe}\x07${theme.cyan(label)}\x1b]8;;\x07`)
   })
-  output = output.replace(/`([^`]+)`/g, (_all, code: string) => theme.cyan(code))
-  output = output.replace(/\*\*([^*]+)\*\*/g, (_all, bold: string) => theme.bold(bold))
+  output = output.replace(/`([^`]+)`/g, (_all, code: string) => stash(theme.cyan(code)))
+  output = output.replace(/\*\*([^*]+)\*\*/g, (_all, bold: string) => stash(theme.bold(bold)))
   output = output.replace(
     /(^|[^*])\*([^*]+)\*/g,
-    (_all, before: string, italic: string) => `${before}${theme.dim(italic)}`,
+    (_all, before: string, italic: string) => `${before}${stash(theme.dim(italic))}`,
   )
-  return output
+  if (options.plain !== undefined) {
+    const paint = options.plain
+    output = output.replace(/\u0001\d+\u0002|[^\u0001\u0002]+/g, (run) =>
+      run.startsWith('\u0001') ? run : paint(run),
+    )
+  }
+  return output.replace(/\u0001(\d+)\u0002/g, (_all, index: string) => tokens[Number(index)] ?? '')
 }
 
 function splitRow(line: string): string[] {
@@ -192,7 +204,12 @@ function highlightCode(line: string, language: string, theme: Theme): string {
   return output
 }
 
-export function renderMarkdown(text: string, width: number, theme: Theme): string[] {
+export function renderMarkdown(
+  text: string,
+  width: number,
+  theme: Theme,
+  options: MarkdownOptions = {},
+): string[] {
   const lines = clean(text).replace(/\t/g, '    ').replace(/\r/g, '').split('\n')
   const out: string[] = []
   const room = Math.max(2, width)
@@ -277,7 +294,7 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
       const body = list[3] ?? ''
       const remaining = room - indent.length - marker.length - 1
       if (remaining < 2) {
-        for (const line of wrapCells(raw, room)) out.push(inline(line, theme))
+        for (const line of wrapCells(raw, room)) out.push(inline(line, theme, options))
         index++
         continue
       }
@@ -286,14 +303,14 @@ export function renderMarkdown(text: string, width: number, theme: Theme): strin
         const lead = first
           ? `${indent}${marker} `
           : `${indent}${' '.repeat(marker.length + 1)}`
-        out.push(`${lead}${inline(part, theme)}`)
+        out.push(`${lead}${inline(part, theme, options)}`)
         first = false
       }
       index += 1
       continue
     }
 
-    for (const part of wrap(raw, room)) out.push(inline(part, theme))
+    for (const part of wrap(raw, room)) out.push(inline(part, theme, options))
     index += 1
   }
 
