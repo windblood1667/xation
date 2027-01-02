@@ -394,7 +394,11 @@ export function createPickers(
       return
     }
     const change = clients.modelProfiles
-      .call('saveAndActivate', { profile, language: ctx.tuiConfig.language })
+      .call('saveAndActivate', {
+        // 用户主动选定模型时，提供商已经通过目录发现完成连通性验证
+        profile: { ...profile, verified: true },
+        language: ctx.tuiConfig.language,
+      })
       .then(
         (next) => {
           applyModelState(shared, next as ModelRegistryState)

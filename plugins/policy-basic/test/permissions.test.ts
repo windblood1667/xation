@@ -69,15 +69,16 @@ test('permissions: deny 优先于 ask，ask 优先于 allow', () => {
   assert.equal(ruleDecision(rules, 'other'), null)
 })
 
-test('permissions: 规则覆盖 auto/manual 模式', async () => {
+test('permissions: 规则覆盖模式；auto 模式下 ask 规则也自动放行且 deny 仍阻止', async () => {
   const rules: PermissionRules = { allow: ['write'], ask: ['run'], deny: ['delete'] }
   const auto = createPolicy('auto', () => rules)
   const manual = createPolicy('manual', () => rules)
 
   assert.equal((await auto.decide({ tool: { name: 'write', kind: 'edit' } })).decision, 'allow')
-  assert.equal((await auto.decide({ tool: { name: 'run', kind: 'execute' } })).decision, 'ask')
+  assert.equal((await auto.decide({ tool: { name: 'run', kind: 'execute' } })).decision, 'allow')
   assert.equal((await auto.decide({ tool: { name: 'delete', kind: 'edit' } })).decision, 'deny')
   assert.equal((await manual.decide({ tool: { name: 'write', kind: 'edit' } })).decision, 'allow')
+  assert.equal((await manual.decide({ tool: { name: 'run', kind: 'execute' } })).decision, 'ask')
 })
 
 test('permissions: 空规则保持原有模式行为', async () => {

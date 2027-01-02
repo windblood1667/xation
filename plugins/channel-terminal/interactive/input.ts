@@ -733,21 +733,26 @@ export function runInteractive(shared: SharedState): void {
     ctx.set({ type: 'completion.index', index: 0 })
   }
 
-  function proceedToTrustCheck(): void {
+  async function proceedToTrustCheckAsync(): Promise<void> {
     if (clients.workspace === undefined || isTrustedOnDisk(currentWorkspacePath())) {
-      void continueStartup()
-    } else {
-      void clients.workspace
-        .call('isTrusted', { path: currentWorkspacePath() })
-        .then((result) => {
-          const trusted = (result as { trusted?: boolean }).trusted === true
-          if (trusted) void continueStartup()
-          else dialogs.showTrust()
-        })
-        .catch(() => {
-          dialogs.showTrust()
-        })
+      await continueStartup()
+      return
     }
+    let trusted = false
+    try {
+      const result = (await clients.workspace.call('isTrusted', { path: currentWorkspacePath() })) as {
+        trusted?: boolean
+      }
+      trusted = result.trusted === true
+    } catch {
+      trusted = false
+    }
+    if (trusted) await continueStartup()
+    else dialogs.showTrust()
+  }
+
+  function proceedToTrustCheck(): void {
+    void proceedToTrustCheckAsync()
   }
 
   function handleListClick(hit: ListHit): void {
@@ -1302,7 +1307,7 @@ export function runInteractive(shared: SharedState): void {
       }
       if (ctx.state.setup.phase === 'preferences') {
         if (cancel) {
-          dialogs.skipPreferences(proceedToTrustCheck)
+          void dialogs.skipPreferences(proceedToTrustCheck)
           return
         }
         if (key.type === 'up') {
@@ -1505,6 +1510,7 @@ export function runInteractive(shared: SharedState): void {
 
   async function shouldShowLanguageFirst(): Promise<boolean> {
     if (clients.setup === undefined) return false
+    if ((ctx.settingsValues['ui.language'] ?? '').trim().length > 0) return false
     try {
       const prefs = (await clients.setup.call('preferences', {})) as { completed?: boolean }
       return prefs.completed !== true
@@ -1517,24 +1523,7 @@ export function runInteractive(shared: SharedState): void {
   async function continueStartup(): Promise<void> {
     let openedProviderSetup = false
     if (clients.setup !== undefined) {
-      try {
-        if (
-          !shared.modelState.pinned &&
-          shared.needsSetupHint &&
-          (await clients.setup.call('needsSetup', {})) === true
-        ) {
-          if (!shared.modelName) await ensureModelState(shared)
-          if (!shared.modelName && shared.modelState.groups.length > 0) pickers.openModels()
-          else if (!shared.modelName || !shared.modelState.active.baseUrl) {
-            await dialogs.beginSetup()
-            openedProviderSetup = true
-          }
-        }
-      } catch {
-        // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
-      }
-
-      if (!openedProviderSetup && ctx.state.setup === null) {
+      if (ctx.state.setup === null) {
         try {
           const prefs = (await clients.setup.call('preferences', {})) as { completed?: boolean }
           if (prefs.completed !== true) {
@@ -1542,6 +1531,25 @@ export function runInteractive(shared: SharedState): void {
           }
         } catch {
           // 老版本引导没有 preferences 接口时继续正常启动
+        }
+      }
+
+      if (ctx.state.setup === null) {
+        try {
+          if (
+            !shared.modelState.pinned &&
+            shared.needsSetupHint &&
+            (await clients.setup.call('needsSetup', {})) === true
+          ) {
+            if (!shared.modelName) await ensureModelState(shared)
+            if (!shared.modelName && shared.modelState.groups.length > 0) pickers.openModels()
+            else if (!shared.modelName || !shared.modelState.active.baseUrl) {
+              await dialogs.beginSetup()
+              openedProviderSetup = true
+            }
+          }
+        } catch {
+          // 引导状态读不到时直接进入界面，用户可以随时敲 /setup
         }
       }
     }
@@ -1599,6 +1607,8 @@ export function runInteractive(shared: SharedState): void {
         // 工作区计划状态不可读时不阻塞界面启动
       }
     }
+    // 所有引导判断完成后再绘制首帧，避免正式聊天界面先闪一下再被引导覆盖。
+    ctx.renderer.render(ctx.state)
   }
 
   ctx.hooks.continueStartup = continueStartup
@@ -1631,10 +1641,12 @@ export function runInteractive(shared: SharedState): void {
     consumeKeyInput(false)
   })
 
-  ctx.renderer.render(ctx.state)
-
-  void shouldShowLanguageFirst().then((askLanguage) => {
-    if (askLanguage) dialogs.showLanguage()
-    else proceedToTrustCheck()
-  })
+  void (async () => {
+    const askLanguage = await shouldShowLanguageFirst()
+    if (askLanguage) {
+      dialogs.showLanguage()
+      return
+    }
+    await proceedToTrustCheckAsync()
+  })()
 }

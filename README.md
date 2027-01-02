@@ -166,9 +166,9 @@ The bottom row packs items by priority: **full workspace path → context % → 
 - **Project memory**: Root `XATION.md` is injected as a system message without being written to the session log. Override path via `XATION_MEMORY_FILE`.
 - **Checkpoints**: Every write saves the previous content under `~/.xation/checkpoints/` (last 20 per file). Use `/undo [file]` or `/rewind`. Disable with `XATION_CHECKPOINTING=0`; customize location with `XATION_CHECKPOINT_DIR`.
 - **Hooks**: `~/.xation/hooks.json` or `<workspace>/.xation/hooks.json` supporting `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`. Exit code `2` blocks; other output appends to the result. Filter tool names with regex `matcher`.
-- **Permission rules**: `~/.xation/permissions.json` or `<workspace>/.xation/permissions.json` with `allow` / `ask` / `deny` arrays supporting `*` wildcards. Inspect with `/permissions`. Rules take precedence over mode.
+- **Permission rules**: `~/.xation/permissions.json` or `<workspace>/.xation/permissions.json` with `allow` / `ask` / `deny` arrays supporting `*` wildcards. Inspect with `/permissions`. Rules take precedence over mode; in `auto` mode `ask` rules proceed automatically and only `deny` rules block.
 - **Command execution**: Shell or structured commands stream live output to tool cards; `Esc`/`Ctrl+C` terminates the entire child process tree. Interactive approval offers once / same-call session allowance / deny (session allowance binds to exact arguments, session, and workspace). Non-interactive channels deny commands requiring approval.
-- **Auto-approver**: In `auto` mode (`Shift+Tab`), the active model provider reviews tool name, arguments, workspace, and user request before execution. Switch between `current|endpoint|allow-all|ask` in `/settings`.
+- **Auto-approver**: In `auto` mode (`Shift+Tab`), execution is fully automatic with no approval prompts: the reviewer only returns allow or deny, with no "needs confirmation" outcome; unclear answers or reviewer failures are treated as deny. Switch between `current|endpoint|allow-all` in `/settings`.
 - **Sandbox**: Defaults to `XATION_SANDBOX=preferred`. macOS uses `sandbox-exec` (workspace write only, no network); Linux uses `bwrap` (read-only root, writable workspace, no network); falls back to direct execution when unavailable. `XATION_SANDBOX=require` refuses to run without a sandbox; `off` disables it. Windows has no built-in sandbox (`require` refuses).
 - **MCP**: Standalone `tool-mcp` plugin aggregated via `tool-hub`. Auto-detects `~/.xation/mcp.json`, `<workspace>/mcp.json`, and `<workspace>/.xation/mcp.json` (later names override earlier ones; project configs load only for trusted directories). Customize detection paths in `/settings`, or via `XATION_MCP_FILE` / `XATION_MCP_FILES`. Supports stdio, HTTP JSON, and SSE responses (use static Bearer headers for auth).
 - **Background jobs**: `/job start <cmd>`, `/job list`, `/job logs <id>`, `/job stop <id>` supervised by a standalone plugin.
@@ -259,20 +259,20 @@ Sessions write to `~/.xation/sessions/<id>.jsonl` by default. Use `/sessions` or
 XATION_RESUME=latest /tmp/xation-kernel boot --runtime node --console channel-terminal plugins
 ```
 
-The default pair is `session-router` + `session-jsonl` (index at `~/.xation/session-index.json`, overridable via `XATION_SESSION_DIR` / `XATION_SESSION_INDEX`). For ephemeral sessions, swap `session-jsonl` for `session-memory`.
+The default set is `session-router` + `session-jsonl` + `session-tree` (index at `~/.xation/session-index.json`, overridable via `XATION_SESSION_DIR` / `XATION_SESSION_INDEX`). For ephemeral sessions, swap `session-jsonl` for `session-memory`.
 
 ### Session Storage Backends (Optional)
 
-Both storage plugins can be installed alone or side by side:
+Both storage plugins ship by default and can also be installed alone:
 
-- `session-jsonl` — Linear JSONL (default).
+- `session-jsonl` — Linear JSONL (default fallback).
 - `session-tree` — Tree storage where each record points to a parent node and the active leaf selects the branch.
 
 ```bash
 node tools/build-plugin.mjs session-tree
 ```
 
-When both are installed, first launch and `/clear` prompt you to pick a backend (skipped if `XATION_RESUME` or `XATION_SESSION_STORAGE` is set). Use `/storage` to inspect and `/convert <jsonl|tree> [session-id]` to convert. Tree-to-linear conversion retains only the active branch and removes the original tree file on success. Tree data lives under `~/.xation/sessions-tree/` (`XATION_SESSION_TREE_DIR` overrides).
+Choosing a default backend in first-run preferences takes effect immediately; without a saved preference, the first session creation asks which backend to use (skipped if `XATION_RESUME` or `XATION_SESSION_STORAGE` is set). Use `/storage` to inspect and `/convert <jsonl|tree> [session-id]` to convert. Tree-to-linear conversion retains only the active branch and removes the original tree file on success. Tree data lives under `~/.xation/sessions-tree/` (`XATION_SESSION_TREE_DIR` overrides).
 
 ## Real Models
 

@@ -238,7 +238,6 @@ export function needsInitialSetup(
       env['XATION_MODEL_PROTOCOL'],
   )
   if (pinned) return false
-  if (stored['model.verified'] === 'false') return true
   return (
     (stored['model.baseUrl'] ?? '').trim().length === 0 ||
     (stored['model.apiKey'] ?? '').trim().length === 0 ||

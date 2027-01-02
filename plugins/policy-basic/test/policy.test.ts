@@ -45,9 +45,28 @@ test('acceptEdits 放行修改，但执行仍要问', async () => {
   assert.equal(await decide('acceptEdits', 'execute'), 'ask')
 })
 
-test('auto 模式没有审批器时转人工确认，不静默放行', async () => {
-  assert.equal(await decide('auto', 'edit'), 'ask')
-  assert.equal(await decide('auto', 'execute'), 'ask')
+test('auto 模式没有审批器时直接放行，不弹人工审批', async () => {
+  assert.equal(await decide('auto', 'edit'), 'allow')
+  assert.equal(await decide('auto', 'execute'), 'allow')
+})
+
+test('auto 模式审批器只返回放行或拒绝，不会产生人工确认', async () => {
+  const allowed = createPolicy('auto', () => EMPTY_RULES, async () => ({
+    decision: 'allow',
+    reason: '审批器放行',
+  }))
+  assert.equal(
+    (await allowed.decide({ tool: { name: 'run', kind: 'execute' } })).decision,
+    'allow',
+  )
+  const denied = createPolicy('auto', () => EMPTY_RULES, async () => ({
+    decision: 'deny',
+    reason: '审批器拒绝',
+  }))
+  assert.equal(
+    (await denied.decide({ tool: { name: 'run', kind: 'execute' } })).decision,
+    'deny',
+  )
 })
 
 test('auto 模式把非只读操作、参数与上下文交给审批器', async () => {

@@ -52,6 +52,13 @@ export function createRouter(options: RouterOptions): Router {
   }
 
   function defaultStorage(): string {
+    const configured = options.defaultStorage?.trim() ?? ''
+    if (configured.length > 0 && !byName.has(configured)) {
+      const names = available().join('、')
+      throw new Error(
+        `配置的默认存储后端 ${configured} 未安装。可用：${names.length > 0 ? names : '无'}`,
+      )
+    }
     const name = defaultName()
     if (name.length === 0) {
       throw new Error('没有安装会话存储插件')

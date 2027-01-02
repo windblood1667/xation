@@ -377,3 +377,31 @@ test('后端登记簿：支持未知第三方后端动态登记、冲突拒绝�
   await itJsonl.next()
   assert.deepEqual(router().backends(), { available: [], default: '' })
 })
+
+test('路由：配置的默认存储未安装时报错，不静默回退到其他后端', async () => {
+  const context = setup()
+  const router = createRouter({
+    indexFile: context.indexFile,
+    backends: [context.jsonl],
+    defaultStorage: 'tree',
+    now: () => context.clock.value,
+    random: () => 'abc123',
+  })
+  await assert.rejects(() => router.create({}), /tree.*未安装/)
+  const explicit = await router.create({ storage: 'jsonl' })
+  assert.equal(explicit.storage, 'jsonl')
+})
+
+test('路由：默认存储设为 tree 时新会话落在树形后端', async () => {
+  const context = setup()
+  const router = createRouter({
+    indexFile: context.indexFile,
+    backends: [context.jsonl, context.tree],
+    defaultStorage: 'tree',
+    now: () => context.clock.value,
+    random: () => 'tree01',
+  })
+  assert.deepEqual(router.backends(), { available: ['jsonl', 'tree'], default: 'tree' })
+  const created = await router.create({})
+  assert.equal(created.storage, 'tree')
+})

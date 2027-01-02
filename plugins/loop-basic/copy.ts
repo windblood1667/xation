@@ -38,6 +38,7 @@ const EN = {
   deniedWithFeedback: (name: string, feedback: string) =>
     `Denied: user asked to revise ${name}. User feedback: ${feedback}`,
   toolFailed: (error: string) => `Tool failed: ${error}`,
+  toolInterrupted: 'Tool call was interrupted and produced no result.',
 }
 
 const ZH_CN: typeof EN = {
@@ -75,6 +76,7 @@ const ZH_CN: typeof EN = {
   deniedWithFeedback: (name, feedback) =>
     `已拒绝：用户要求调整 ${name}。用户意见：${feedback}`,
   toolFailed: (error) => `工具执行失败：${error}`,
+  toolInterrupted: '工具调用已中断，没有结果。',
 }
 
 export type LoopCopy = typeof EN & { readonly language: LoopLanguage }

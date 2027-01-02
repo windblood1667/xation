@@ -3,7 +3,7 @@ import type { ViewMessage, ViewSetup, ViewState } from './store.ts'
 import type { RendererOptions, Theme } from './theme.ts'
 import { createTheme, DEFAULT_LAYOUT } from './theme.ts'
 import type { LayoutOptions } from './theme.ts'
-import type { BlockStyle, LayoutBox, LayoutLineStyle, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme, TextOverflowMode } from './layout.ts'
+import type { BlockStyle, ComposerStyle, LayoutBox, LayoutLineStyle, LayoutNode, LayoutResult, LayoutStyle, LayoutTheme, TextOverflowMode } from './layout.ts'
 import { computeLayout, layoutHasComponent, layoutNaturalHeight, renderLayoutTemplate } from './layout.ts'
 import { DEFAULT_THEME_LAYOUT } from './default-theme.ts'
 import { formatDuration, formatTokens, paintMetricText } from './format.ts'
@@ -264,6 +264,20 @@ function fillFormat(template: string, values: Record<string, string>): string {
   return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, key: string) => values[key] ?? whole)
 }
 
+function paintWorking(text: string, frame: number, theme: Theme): string {
+  if (!theme.enabled) return text
+  // 流光只扫状态标签；括号内的计时与 token 计数保持静止。
+  const split = text.search(/\s+\(/)
+  const label = split > 0 ? text.slice(0, split) : text
+  const metrics = split > 0 ? text.slice(split) : ''
+  const painted = animateScan(label, frame, {
+    base: theme.accent,
+    highlight: (value) => theme.bold(theme.highlight(value)),
+    band: 3,
+  })
+  return `${painted}${metrics.length > 0 ? theme.accent(metrics) : ''}`
+}
+
 interface LinkHit {
   readonly row: number
   readonly start: number
@@ -504,43 +518,139 @@ export function createRenderer(
     return [...headers, ...rows]
   }
 
-  function inputLine(state: ViewState, width: number, cursorVisible = true, promptOverride?: string): string {
-    const prompt = promptOverride ?? layout.prompt
-    const text = state.input.replace(/\r\n/g, '\n').replace(/[\r\n]/g, '↵')
-    const room = Math.max(1, width - textWidth(prompt) - 2)
-    const cursor = clamp(state.cursor, 0, text.length)
+  interface ComposerInputVisual {
+    readonly start: number
+    readonly end: number
+    readonly value: string
+    readonly width: number
+  }
 
-    let start = 0
-    if (text.length > room) start = Math.max(0, cursor - room + 1)
+  interface ComposerInputLayout {
+    readonly display: string
+    readonly cursor: number
+    readonly lines: readonly ComposerInputVisual[]
+    readonly activeLine: number
+    readonly visible: readonly ComposerInputVisual[]
+    readonly prompt: string
+    readonly promptWidth: number
+    readonly tokenLength: number
+  }
 
-    const windowText = text.slice(start, start + room)
-    inputText = windowText
-    const localCursor = clamp(cursor - start, 0, windowText.length)
-    const before = windowText.slice(0, localCursor)
-    const at = windowText.slice(localCursor, localCursor + 1) || ' '
-    const after = windowText.slice(localCursor + 1)
+  const MAX_COMPOSER_INPUT_LINES = 8
 
-    const command = /^(\/[A-Za-z]+)(?=$|\s)/.exec(text)
-    const tokenLength = command !== null && isKnownCommand(command[1] ?? '') ? (command[1]?.length ?? 0) : 0
-    const paint = (segment: string, absoluteStart: number): string => {
-      if (tokenLength === 0) return segment
-      const absoluteEnd = absoluteStart + segment.length
-      if (absoluteEnd <= tokenLength) return theme.accent(segment)
-      if (absoluteStart >= tokenLength) return segment
-      const split = tokenLength - absoluteStart
-      return `${theme.accent(segment.slice(0, split))}${segment.slice(split)}`
+  function normalizeComposerInput(input: string, cursor: number): { text: string; cursor: number } {
+    let text = ''
+    let nextCursor = 0
+    for (let index = 0; index < input.length; index += 1) {
+      const character = input[index] ?? ''
+      if (character === '\r' && input[index + 1] === '\n') continue
+      if (index < cursor) nextCursor += 1
+      text += character === '\n' || character === '\r' ? '↵' : character
     }
+    if (cursor >= input.length) nextCursor = text.length
+    return { text, cursor: clamp(nextCursor, 0, text.length) }
+  }
 
-    const body = cursorVisible
-      ? `${theme.accent(prompt)}${paint(before, start)}${theme.reversed(at)}${paint(
-          after,
-          start + localCursor + 1,
-        )}`
-      : `${theme.accent(prompt)}${theme.dim(windowText)}`
-    const used = textWidth(prompt + windowText) + 1
-    const padding = Math.max(0, width - used)
+  function wrapComposerInput(text: string, capacity: number): ComposerInputVisual[] {
+    const lines: ComposerInputVisual[] = []
+    let start = 0
+    let value = ''
+    let used = 0
+    let index = 0
+    for (const glyph of text) {
+      const glyphWidth = textWidth(glyph)
+      if (used > 0 && used + glyphWidth > capacity) {
+        lines.push({ start, end: index, value, width: used })
+        start = index
+        value = ''
+        used = 0
+      }
+      value += glyph
+      used += glyphWidth
+      index += glyph.length
+    }
+    lines.push({ start, end: index, value, width: used })
+    return lines
+  }
 
-    return `${body}${' '.repeat(padding)}`
+  function layoutComposerInput(
+    state: ViewState,
+    width: number,
+    prompt: string,
+  ): ComposerInputLayout {
+    const normalized = normalizeComposerInput(state.input, state.cursor)
+    const promptWidth = textWidth(stripAnsi(prompt))
+    const capacity = Math.max(1, width - promptWidth)
+    const lines = wrapComposerInput(normalized.text, capacity)
+    let activeLine = lines.findIndex(
+      (line) => normalized.cursor >= line.start && normalized.cursor < line.end,
+    )
+    if (activeLine < 0) activeLine = lines.length - 1
+    const first =
+      lines.length > MAX_COMPOSER_INPUT_LINES
+        ? Math.max(0, Math.min(activeLine - MAX_COMPOSER_INPUT_LINES + 1, lines.length - MAX_COMPOSER_INPUT_LINES))
+        : 0
+    const visible = lines.slice(first, first + MAX_COMPOSER_INPUT_LINES)
+    const command = /^(\/[A-Za-z]+)(?=$|\s|↵)/.exec(normalized.text)
+    const tokenLength =
+      command !== null && isKnownCommand(command[1] ?? '') ? (command[1]?.length ?? 0) : 0
+    return {
+      display: normalized.text,
+      cursor: normalized.cursor,
+      lines,
+      activeLine,
+      visible,
+      prompt,
+      promptWidth,
+      tokenLength,
+    }
+  }
+
+  function paintComposerSegment(segment: string, absoluteStart: number, tokenLength: number): string {
+    if (tokenLength === 0) return segment
+    const absoluteEnd = absoluteStart + segment.length
+    if (absoluteEnd <= tokenLength) return theme.accent(segment)
+    if (absoluteStart >= tokenLength) return segment
+    const split = tokenLength - absoluteStart
+    return `${theme.accent(segment.slice(0, split))}${segment.slice(split)}`
+  }
+
+  function inputLines(
+    state: ViewState,
+    width: number,
+    cursorVisible = true,
+    promptOverride?: string,
+  ): string[] {
+    const prompt = promptOverride ?? layout.prompt
+    const layoutInput = layoutComposerInput(state, width, prompt)
+    inputText = layoutInput.visible[0]?.value ?? ''
+    const output: string[] = []
+    layoutInput.visible.forEach((line) => {
+      const lineIndex = layoutInput.lines.indexOf(line)
+      const hasCursor = cursorVisible && lineIndex === layoutInput.activeLine
+      const localCursor = clamp(layoutInput.cursor - line.start, 0, line.value.length)
+      let content: string
+      if (!cursorVisible) {
+        content = theme.dim(line.value)
+      } else if (hasCursor) {
+        const before = line.value.slice(0, localCursor)
+        const at = line.value.slice(localCursor, localCursor + 1) || ' '
+        const after = line.value.slice(localCursor + 1)
+        content =
+          paintComposerSegment(before, line.start, layoutInput.tokenLength) +
+          theme.reversed(at) +
+          paintComposerSegment(after, line.start + localCursor + 1, layoutInput.tokenLength)
+      } else {
+        content = paintComposerSegment(line.value, line.start, layoutInput.tokenLength)
+      }
+      const prefix =
+        lineIndex === 0 ? theme.accent(prompt) : ' '.repeat(layoutInput.promptWidth)
+      const cursorBlank = hasCursor && localCursor >= line.value.length
+      const visibleWidth = layoutInput.promptWidth + line.width + (cursorBlank ? 1 : 0)
+      const padding = Math.max(0, width - visibleWidth)
+      output.push(`${prefix}${content}${' '.repeat(padding)}`)
+    })
+    return output
   }
 
   function welcome(state: ViewState, width: number): string[] {
@@ -1139,8 +1249,43 @@ export function createRenderer(
     }
   }
 
-  function composerHeight(state: ViewState): number {
-    const rows = themeLayout.style?.composer === 'prompt' ? 2 : 3
+  function composerComposition(
+    state: ViewState,
+    width: number,
+  ): {
+    readonly style: ComposerStyle
+    readonly prompt: string
+    readonly inputWidth: number
+    readonly editorial: boolean
+  } {
+    const editorial = theme.editorial && width >= 36 && terminal.rows >= 12
+    const style: ComposerStyle = themeLayout.style?.composer ?? (editorial ? 'rules' : 'box')
+    const saved = themeLayout.style?.prompt ?? layout.prompt
+    const prompt =
+      style === 'divider' || style === 'prompt' || style === 'box' || style === 'minimal'
+        ? saved === 'Enter >'
+          ? '> '
+          : saved
+        : saved === '> ' || saved === 'Enter >'
+          ? ''
+          : saved
+    let inputWidth = width
+    if (style === 'box') {
+      inputWidth = Math.max(0, width - 2)
+    } else if (style === 'minimal') {
+      const inset = width >= 64 ? 1 : 0
+      inputWidth = Math.max(0, width - 2 * inset)
+    } else if (style === 'rules') {
+      const inset = width >= 64 ? 3 : 1
+      inputWidth = Math.max(0, width - 2 * inset)
+    }
+    return { style, prompt, inputWidth, editorial }
+  }
+
+  function composerHeight(state: ViewState, width: number): number {
+    const composition = composerComposition(state, width)
+    const inputRows = layoutComposerInput(state, composition.inputWidth, composition.prompt).visible.length
+    const rows = composition.style === 'prompt' ? 1 + inputRows : 2 + inputRows
     if (state.ask === null || state.ask.keepInput === true) return rows
     return 1
   }
@@ -1405,7 +1550,7 @@ export function createRenderer(
     },
   })
   registerComponent('composer', {
-    measure: (state) => composerHeight(state),
+    measure: (state, width) => composerHeight(state, width),
     render: (state, box) => renderComposerComponent(state, box),
   })
   registerComponent('voice', {
@@ -1596,8 +1741,9 @@ export function createRenderer(
   function renderComposerComponent(state: ViewState, box: LayoutBox): string[] {
     const style = themeLayout.style
     const width = componentWidth(box)
-    const editorial = theme.editorial && width >= 36 && terminal.rows >= 12
-    const composerStyle = style?.composer ?? (editorial ? 'rules' : 'box')
+    const composition = composerComposition(state, width)
+    const composerStyle = composition.style
+    const prompt = composition.prompt
     const ruleChar = style?.ruleChar ?? '─'
     const modal = state.modal
     const ask = state.ask
@@ -1608,49 +1754,49 @@ export function createRenderer(
       inputRow = box.y + 2
       const topRow = box.y + 1
       const active = !modal && !ask && state.focusCard < 0
-      const saved = style?.prompt ?? layout.prompt
       if (composerStyle === 'divider') {
-        const prompt = saved === 'Enter >' ? '> ' : saved
         inputInset = box.x + textWidth(prompt)
         const rule = theme.muted(ruleChar.repeat(width))
         lines.push(buildVoiceTopRule(state, ruleChar, width, theme.muted, box.x, topRow))
-        lines.push(inputLine(state, width, active, theme.bold(prompt)))
+        lines.push(...inputLines(state, width, active, theme.bold(prompt)))
         lines.push(rule)
       } else if (composerStyle === 'prompt') {
-        const prompt = saved === 'Enter >' ? '> ' : saved
         inputInset = box.x + textWidth(prompt)
         lines.push(buildVoiceTopRule(state, ruleChar, width, theme.faint, box.x, topRow))
-        lines.push(inputLine(state, width, active, prompt))
+        lines.push(...inputLines(state, width, active, prompt))
       } else if (composerStyle === 'box') {
-        const innerWidth = Math.max(0, width - 2)
-        const prompt = saved === 'Enter >' ? '> ' : saved
+        const innerWidth = composition.inputWidth
         inputInset = box.x + 1 + textWidth(prompt)
         const borderPaint = active ? theme.accent : theme.muted
         const topInner = buildVoiceTopRule(state, ruleChar, innerWidth, borderPaint, box.x + 1, topRow)
         lines.push(`${borderPaint('╭')}${topInner}${borderPaint('╮')}`)
-        lines.push(`${borderPaint('│')}${inputLine(state, innerWidth, active, prompt)}${borderPaint('│')}`)
+        for (const line of inputLines(state, innerWidth, active, prompt)) {
+          lines.push(`${borderPaint('│')}${line}${borderPaint('│')}`)
+        }
         lines.push(borderPaint(`╰${ruleChar.repeat(innerWidth)}╯`))
       } else if (composerStyle === 'minimal') {
         const inset = width >= 64 ? 1 : 0
         const space = ' '.repeat(inset)
-        const measure = Math.max(0, width - 2 * inset)
-        const prompt = saved === 'Enter >' ? '> ' : saved
+        const measure = composition.inputWidth
         inputInset = box.x + inset + textWidth(prompt)
         const topRule = space + buildVoiceTopRule(state, ruleChar, measure, theme.accent, box.x + inset, topRow)
         const bottomRule = space + theme.faint(ruleChar.repeat(measure))
         lines.push(topRule)
-        lines.push(space + theme.surface(inputLine(state, measure, active, prompt)))
+        for (const line of inputLines(state, measure, active, prompt)) {
+          lines.push(space + theme.surface(line))
+        }
         lines.push(bottomRule)
       } else {
         const inset = width >= 64 ? 3 : 1
         const space = ' '.repeat(inset)
-        const measure = width - 2 * inset
-        const prompt = saved === '> ' || saved === 'Enter >' ? '' : saved
+        const measure = composition.inputWidth
         inputInset = box.x + inset + textWidth(prompt)
         const topRule = space + buildVoiceTopRule(state, ruleChar, measure, theme.accent, box.x + inset, topRow)
         const bottomRule = space + theme.accent(ruleChar.repeat(measure))
         lines.push(topRule)
-        lines.push(space + inputLine(state, measure, active, prompt))
+        for (const line of inputLines(state, measure, active, prompt)) {
+          lines.push(space + line)
+        }
         lines.push(bottomRule)
       }
     }
@@ -1859,7 +2005,14 @@ export function createRenderer(
                   : theme.gray('▪ ')
           const prefix = `${gutter}${marker}`
           const available = Math.max(4, width - margin - PREFIX_WIDTH - (editorial ? inset : 0))
-          const paint = (line: string): string => line.includes('\x1b') ? line : theme.faint(line)
+          const paint = (line: string): string =>
+            line.includes('\x1b')
+              ? line
+              : message.tone === 'error'
+                ? theme.red(line)
+                : message.tone === 'success'
+                  ? theme.green(line)
+                  : theme.faint(line)
           wrap(message.text, available).forEach((line, lineIndex) => {
             appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`, margin + PREFIX_WIDTH)
           })
@@ -1875,9 +2028,11 @@ export function createRenderer(
           const firstInset = textWidth(stripAnsi(prefix))
           const available = Math.max(2, width - firstInset - (editorial ? inset : 0))
           const paint =
-            (message.tone ?? 'info') === 'info'
-              ? (line: string) => line.includes('\x1b') ? line : paintMetricText(line, theme, theme.faint)
-              : (line: string) => line
+            (message.tone ?? 'info') === 'error'
+              ? (line: string) => line.includes('\x1b') ? line : theme.red(line)
+              : (message.tone ?? 'info') === 'success'
+                ? (line: string) => line.includes('\x1b') ? line : theme.green(line)
+                : (line: string) => line.includes('\x1b') ? line : paintMetricText(line, theme, theme.faint)
           wrap(message.text, available).forEach((line, lineIndex) => {
             appendBody(lineIndex === 0 ? `${prefix}${paint(line)}` : `${rail}${paint(line)}`, firstInset)
           })
@@ -2085,13 +2240,7 @@ export function createRenderer(
         time: formatDuration(state.status.elapsedMs),
         tokens: formatTokens(state.status.tokens),
       })
-      const painted = theme.enabled
-        ? animateScan(working, state.animationFrame, {
-            base: theme.accent,
-            highlight: (value) => theme.bold(theme.highlight(value)),
-            band: 3,
-          })
-        : working
+      const painted = paintWorking(working, state.animationFrame, theme)
       if (streamTimeline) {
         if (state.messages.length > 0) appendBody('', Infinity)
         appendBody(`${space}${theme.accent(frame)} ${painted}`, inset + 2)
@@ -2477,13 +2626,7 @@ export function createRenderer(
         time: formatDuration(state.status.elapsedMs),
         tokens: formatTokens(state.status.tokens),
       })
-      const painted = theme.enabled
-        ? animateScan(working, state.animationFrame, {
-            base: theme.accent,
-            highlight: (value) => theme.bold(theme.highlight(value)),
-            band: 3,
-          })
-        : working
+      const painted = paintWorking(working, state.animationFrame, theme)
       appendOpener()
       lines.push(
         `${gutter}${theme.faint('│')}`,

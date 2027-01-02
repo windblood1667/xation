@@ -83,6 +83,10 @@ export function createPolicy(
 
       const ruled = ruleDecision(rules(), name, input.args)
       if (ruled !== null) {
+        if (mode === 'auto' && ruled === 'ask') {
+          // auto 模式完全自动：规则里的确认项也直接放行，只有 deny 才阻止。
+          return { decision: 'allow', reason: `${name} 被权限规则要求确认，auto 模式自动放行` }
+        }
         return {
           decision: ruled,
           reason:
@@ -112,10 +116,13 @@ export function createPolicy(
       switch (mode) {
         case 'plan':
           return { decision: 'deny', reason: 'plan 模式只允许读取' }
-        case 'auto':
-          return reviewer === undefined
-            ? { decision: 'ask', reason: 'auto 模式没有可用审批器，转人工确认' }
-            : reviewer(name, kind, input.args, input.context)
+        case 'auto': {
+          if (reviewer === undefined) {
+            return { decision: 'allow', reason: 'auto 模式自动放行' }
+          }
+          // 自动审批器只给出放行或拒绝，不会产生人工确认。
+          return reviewer(name, kind, input.args, input.context)
+        }
         case 'acceptEdits':
           return kind === 'edit'
             ? { decision: 'allow', reason: 'acceptEdits 允许修改' }

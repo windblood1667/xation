@@ -73,9 +73,12 @@ test('auto approver: current 收到命令、用户上下文并保留审查理由
   assert.match(prompt, /用户要求运行测试/)
 })
 
-test('auto approver: 回答不明确或出错时转人工确认', async () => {
+test('auto approver: 回答不明确或出错时拒绝，不再要求人工确认', async () => {
   const unclear = createReviewer(settings({ 'approver.provider': 'current' }), model('再看看'))
-  assert.equal((await unclear('run', 'execute', { command: 'pwd' })).decision, 'ask')
+  assert.equal((await unclear('run', 'execute', { command: 'pwd' })).decision, 'deny')
+
+  const confirm = createReviewer(settings({ 'approver.provider': 'current' }), model('ask'))
+  assert.equal((await confirm('run', 'execute', { command: 'pwd' })).decision, 'deny')
 
   const broken: Client = {
     async call() {
@@ -91,14 +94,14 @@ test('auto approver: 回答不明确或出错时转人工确认', async () => {
     close() {},
   }
   const failed = createReviewer(settings({ 'approver.provider': 'current' }), broken)
-  assert.equal((await failed('run', 'execute', { command: 'pwd' })).decision, 'ask')
+  assert.equal((await failed('run', 'execute', { command: 'pwd' })).decision, 'deny')
 })
 
-test('auto approver: allow-all 与 ask 两种直通配置', async () => {
+test('auto approver: allow-all 直通放行，旧 ask 配置不再要求确认', async () => {
   const allow = createReviewer(settings({ 'approver.provider': 'allow-all' }), model('deny'))
-  const ask = createReviewer(settings({ 'approver.provider': 'ask' }), model('allow'))
+  const legacyAsk = createReviewer(settings({ 'approver.provider': 'ask' }), model('allow'))
   assert.equal((await allow('run', 'execute', {})).decision, 'allow')
-  assert.equal((await ask('run', 'execute', {})).decision, 'ask')
+  assert.equal((await legacyAsk('run', 'execute', {})).decision, 'deny')
 })
 
 test('auto approver: 环境变量覆盖设置文件', async () => {
@@ -109,7 +112,7 @@ test('auto approver: 环境变量覆盖设置文件', async () => {
     process.env['XATION_AUTO_PROVIDER'] = 'allow-all'
     assert.equal((await reviewer('run', 'execute', {})).decision, 'allow')
     process.env['XATION_AUTO_PROVIDER'] = 'ask'
-    assert.equal((await reviewer('run', 'execute', {})).decision, 'ask')
+    assert.equal((await reviewer('run', 'execute', {})).decision, 'deny')
   } finally {
     if (previous === undefined) delete process.env['XATION_AUTO_PROVIDER']
     else process.env['XATION_AUTO_PROVIDER'] = previous
@@ -212,5 +215,5 @@ test('auto approver: 已保存提供商名结合 approver.model 或目录回退�
     }),
     router,
   )
-  assert.equal((await incomplete('read', 'read', { path: 'README.md' })).decision, 'ask')
+  assert.equal((await incomplete('read', 'read', { path: 'README.md' })).decision, 'deny')
 })

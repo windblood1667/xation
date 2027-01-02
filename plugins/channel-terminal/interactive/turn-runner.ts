@@ -102,6 +102,7 @@ export function createTurnRunner(
     }
     ctx.setTitleOutcome('idle')
     ctx.set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
+    ctx.set({ type: 'tasks.clear' })
     ctx.set({ type: 'busy', busy: true })
 
     const controller = new AbortController()
@@ -264,6 +265,7 @@ export function createTurnRunner(
       ctx.setTitleOutcome(failed ? 'error' : controller.signal.aborted ? 'idle' : 'done')
       ctx.set({ type: 'status', status: { elapsedMs: 0, tokens: 0 } })
       ctx.set({ type: 'busy', busy: false })
+      ctx.set({ type: 'tasks.clear' })
       if (ctx.state.setup === null && !failed) ctx.hooks.scheduleIdleRecap()
       if (ctx.tuiConfig.notify === 'on') process.stdout.write('\x07')
       const completedWork = worked.value

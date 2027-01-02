@@ -102,6 +102,63 @@ function modelMessage(message: TimedMessage): ChatMessage {
   }
 }
 
+// OpenAI 与 Anthropic 都要求每个 assistant tool_call 后紧跟对应的 tool 结果。
+// 旧会话或异常中断可能留下缺口，发请求前统一补齐并丢弃孤立 tool 消息。
+function repairToolCallMessages(
+  messages: readonly TimedMessage[],
+  interruptedText: string,
+): TimedMessage[] {
+  const repaired: TimedMessage[] = []
+  let index = 0
+  while (index < messages.length) {
+    const message = messages[index]
+    if (message === undefined) {
+      index += 1
+      continue
+    }
+    if (message.role === 'assistant' && (message.toolCalls?.length ?? 0) > 0) {
+      const calls = message.toolCalls ?? []
+      const callIds = new Set(calls.map((call) => call.id))
+      const results = new Map<string, TimedMessage>()
+      let cursor = index + 1
+      while (cursor < messages.length && messages[cursor]?.role === 'tool') {
+        const toolMessage = messages[cursor]
+        if (
+          toolMessage !== undefined &&
+          toolMessage.toolCallId !== undefined &&
+          callIds.has(toolMessage.toolCallId) &&
+          !results.has(toolMessage.toolCallId)
+        ) {
+          results.set(toolMessage.toolCallId, toolMessage)
+        }
+        cursor += 1
+      }
+      repaired.push(message)
+      for (const call of calls) {
+        const result = results.get(call.id)
+        repaired.push(
+          result ?? {
+            role: 'tool',
+            content: interruptedText,
+            toolCallId: call.id,
+            toolName: call.name,
+            at: message.at ?? Date.now(),
+          },
+        )
+      }
+      index = cursor
+      continue
+    }
+    if (message.role === 'tool') {
+      index += 1
+      continue
+    }
+    repaired.push(message)
+    index += 1
+  }
+  return repaired
+}
+
 export interface TurnPayload {
   readonly text: string
   readonly images?: readonly ImageAttachment[]
@@ -320,13 +377,17 @@ export function createTurn(
 
   function adoptSession(data: SessionRecords): void {
     runningGoal?.abort()
+    const records = repairToolCallMessages(
+      data.records,
+      'Tool call was interrupted and produced no result.',
+    )
     transcript.length = 0
-    transcript.push(...data.records)
+    transcript.push(...records)
     sessionId = data.id
-    turns = countTurns(data.records)
-    resumed = data.records.length > 0
-    const persisted = persistedUsage(data.records)
-    sessionTokens = persisted?.sessionTokens ?? estimateMessageTokens(data.records)
+    turns = countTurns(records)
+    resumed = records.length > 0
+    const persisted = persistedUsage(records)
+    sessionTokens = persisted?.sessionTokens ?? estimateMessageTokens(records)
     lastInputTokens = persisted?.lastInputTokens ?? 0
     lastContextWindow = persisted?.lastContextWindow ?? 0
   }
@@ -971,7 +1032,9 @@ export function createTurn(
         yield { type: 'compaction', phase: summarized ? 'done' : 'failed', text }
       }
 
-      const modelMessages = compacted.messages.map(modelMessage)
+      const modelMessages = repairToolCallMessages(compacted.messages, copy.toolInterrupted).map(
+        modelMessage,
+      )
       const requestMessages =
         systemText.length === 0
           ? modelMessages
@@ -1099,6 +1162,8 @@ export function createTurn(
       transcript.push(assistantMessage)
       await record(assistantMessage)
 
+      let completedCalls = 0
+      try {
       for (const call of calls) {
         const info = list.find((tool) => tool.name === call.name)
         const isSkill = call.name === 'skill'
@@ -1425,6 +1490,7 @@ export function createTurn(
         }
         transcript.push(toolMessage)
         await record(toolMessage)
+        completedCalls += 1
 
         const rawSteps =
           call.args !== null && typeof call.args === 'object' && !Array.isArray(call.args)
@@ -1452,18 +1518,37 @@ export function createTurn(
             yield { type: 'tasks', items: validSteps }
           }
         }
-
-        if (steerQueue.length > 0) {
-          const notes = steerQueue.splice(0, steerQueue.length)
-          for (const note of notes) {
-            const steerMessage: TimedMessage = {
-              role: 'user',
-              content: `[执行中纠偏] ${note}`,
-              at: Date.now(),
-            }
-            transcript.push(steerMessage)
-            await record(steerMessage)
-            yield { type: 'steer', text: note }
+      }
+      if (steerQueue.length > 0) {
+        const notes = steerQueue.splice(0, steerQueue.length)
+        for (const note of notes) {
+          const steerMessage: TimedMessage = {
+            role: 'user',
+            content: `[执行中纠偏] ${note}`,
+            at: Date.now(),
+          }
+          transcript.push(steerMessage)
+          await record(steerMessage)
+          yield { type: 'steer', text: note }
+        }
+      }
+      } finally {
+        // 中断或异常时给未完成的工具调用补上结果，保持 tool_calls 与 tool 消息成对。
+        for (let pendingIndex = completedCalls; pendingIndex < calls.length; pendingIndex += 1) {
+          const pendingCall = calls[pendingIndex]
+          if (pendingCall === undefined) continue
+          const missing: TimedMessage = {
+            role: 'tool',
+            content: copy.toolInterrupted,
+            toolCallId: pendingCall.id,
+            toolName: pendingCall.name,
+            at: Date.now(),
+          }
+          transcript.push(missing)
+          try {
+            await record(missing)
+          } catch {
+            // 中断占位写盘失败不覆盖原始中断或错误
           }
         }
       }

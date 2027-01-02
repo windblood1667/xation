@@ -23,17 +23,17 @@ function memorySettings(initial: Record<string, string> = {}): SettingsClient {
   }
 }
 
-test('缺配置时需要引导，验证通过后才算完成', async () => {
+test('缺连接字段时需要引导，字段齐全后不再反复触发', async () => {
   const settings = memorySettings()
   const intro = createIntro(settings)
   assert.equal(await intro.needsSetup(), true)
 
   await intro.submit({ 'model.baseUrl': 'https://a', 'model.apiKey': 'k', 'model.model': 'm' })
-  assert.equal(await intro.needsSetup(), true)
-
-  await settings.call('set', { key: 'model.verified', value: 'true' })
   assert.equal(await intro.needsSetup(), false)
   assert.deepEqual(await intro.status(), { configured: true })
+
+  await settings.call('set', { key: 'model.verified', value: 'false' })
+  assert.equal(await intro.needsSetup(), false)
 })
 
 test('预设只来自用户 providers.json，自定义始终存在', () => {

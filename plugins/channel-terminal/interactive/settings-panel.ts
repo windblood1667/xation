@@ -60,9 +60,9 @@ export function createSettingsPanel(ctx: InteractiveContext) {
             : [{ key: 'recap.model', label: c.recapModelName, kind: 'text' }]
           : []
 
-    const approverChoices = ['current', ...providerNames, 'endpoint', 'allow-all', 'ask']
+    const approverChoices = ['current', ...providerNames, 'endpoint', 'allow-all']
     if (provider.length > 0 && !approverChoices.includes(provider)) {
-      approverChoices.splice(approverChoices.length - 3, 0, provider)
+      approverChoices.splice(approverChoices.length - 2, 0, provider)
     }
     const approverSaved =
       provider !== 'current' &&
@@ -228,7 +228,6 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         current: c.approverCurrent,
         endpoint: c.approverEndpointValue,
         'allow-all': c.approverAllowAll,
-        ask: c.approverAsk,
       }
       return labels[value] ?? value
     }

@@ -3290,3 +3290,43 @@ test('terminal: 低于最小可用高度时提示放大窗口', () => {
   assert.ok(visible.includes('Terminal too small'))
   assert.ok(visible.includes('minimum 10 rows'))
 })
+
+test('fullscreen: Working 流光只扫标签，不扫括号内统计', () => {
+  for (const frame of [0, 1, 2, 3, 4, 5]) {
+    const terminal = fakeTerminal(60, 16)
+    const renderer = createRenderer(terminal, { color: true, layout: { language: 'en' } })
+    let state = initialState('fullscreen')
+    state = applyEvent(state, { type: 'busy', busy: true })
+    state = applyEvent(state, { type: 'status', status: { elapsedMs: 63_000, tokens: 286 } })
+    state = applyEvent(state, { type: 'animation.frame', frame })
+    renderer.render(state)
+    const output = terminal.output()
+    assert.ok(stripControl(output).includes('Working… (1m 3s · 286 tok)'))
+    const highlighted = [...output.matchAll(/\x1b\[38;2;255;193;107m(.)/g)].map(
+      (match) => match[1] ?? '',
+    )
+    assert.ok(highlighted.length > 0)
+    for (const character of highlighted) {
+      assert.ok('Working…'.includes(character), `frame ${frame} highlighted ${character}`)
+    }
+    renderer.close()
+  }
+})
+
+test('fullscreen: 输入框长内容按宽度换行，行尾补齐且不截断隐藏', () => {
+  const terminal = fakeTerminal(40, 14)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  const input = 'abcdefghij'.repeat(8)
+  renderer.render({ ...initialState('fullscreen'), input, cursor: input.length })
+  const rawRows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).slice(1)
+  const bodyRows = rawRows.filter(
+    (row) => row.startsWith('│') && row.includes('│') && !row.includes('╭') && !row.includes('╰'),
+  )
+  assert.ok(bodyRows.length >= 3, bodyRows.join('\n'))
+  for (const row of bodyRows) {
+    assert.equal(textWidth(row), 40)
+  }
+  const compact = stripControl(rawRows.join('\n')).replace(/[│╭╮╰╯>\s]/g, '')
+  assert.ok(compact.includes(input))
+  renderer.close()
+})

@@ -129,7 +129,7 @@ export function createIntro(settings: SettingsClient) {
 
   async function needsSetup(): Promise<boolean> {
     const values = await stored()
-    if (values['model.verified'] === 'false') return true
+    // 缺少连接字段才算尚未配置；验证标记只用于展示，不能反复触发首次引导。
     return FIELD_DEFS.some((field) => (values[field.key] ?? '').trim().length === 0)
   }
 

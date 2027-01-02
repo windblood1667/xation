@@ -15,6 +15,7 @@
   "tool-config",
   "tool-hub",
   "session-jsonl",
+  "session-tree",
   "session-router",
   "loop-basic",
   "policy-basic",

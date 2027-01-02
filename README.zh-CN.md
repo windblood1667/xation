@@ -168,9 +168,9 @@ $ printf '你好\n' | xation boot --runtime node --console channel-terminal plug
 - **项目约定**：项目根目录的 `XATION.md` 会作为 system 消息进入模型，不写进会话记录；也可用 `XATION_MEMORY_FILE` 指定别的文件。
 - **检查点**：每次写入前把旧内容存到 `~/.xation/checkpoints/`（每个文件保留最近 20 份），`/undo [文件]` 回退最近一次写入；`/rewind` 按消息时间点回退。`XATION_CHECKPOINTING=0` 可关闭，`XATION_CHECKPOINT_DIR` 可改位置。回退点之后新建且没有旧内容的文件没有检查点，不会被删除。
 - **Hooks**：`~/.xation/hooks.json` 或项目内 `.xation/hooks.json`，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`；退出码 2 表示阻止，其余输出会附到结果里。可用 `matcher` 正则过滤工具名。
-- **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式。
+- **权限规则**：`~/.xation/permissions.json` 或项目内 `.xation/permissions.json` 写 `allow` / `ask` / `deny` 数组，工具名支持 `*` 通配；`/permissions` 查看当前规则。规则优先于模式；`auto` 模式下 `ask` 规则同样自动放行，只有 `deny` 规则会阻止执行。
 - **命令执行**：模型可以通过命令工具在工作目录执行 shell 命令或结构化命令，采用异步流式执行并把实时输出推到终端工具卡片；按 `Esc` / `Ctrl+C` 取消时会连同子进程树一起终止。需要确认时，交互终端显示工具、原因和参数，提供“允许本次 / 本会话允许相同调用 / 拒绝”；本会话授权只绑定相同命令参数、当前会话和当前工作区，不会放行其他命令。管道和无界面通道无法交互，默认拒绝需要确认的命令。
-- **自动审批器**：Shift+Tab 的 auto 模式把工具名、参数、工作目录和用户请求交给当前模型提供方审查，审查放行才执行，拒绝则不执行，要求确认或回答不明确时转人工审批。可在 `/settings` 切换 `current|endpoint|allow-all|ask`；选 `endpoint` 后可直接编辑地址、模型和密钥。
+- **自动审批器**：Shift+Tab 的 auto 模式完全自动，不弹人工审批：审批器只会给出“放行”或“拒绝”两种结论，不再有“需要用户确认”这个中间状态；回答不明确或审批器出错时按拒绝处理。可在 `/settings` 切换 `current|endpoint|allow-all`；选 `endpoint` 后可直接编辑地址、模型和密钥。
 - **沙箱**：命令工具默认 `XATION_SANDBOX=preferred`。macOS 用 `sandbox-exec`（只允许写工作目录、禁止联网），Linux 有 `bwrap` 时用只读根文件系统 + 可写工作目录 + 无网络；两者都没有时自动降级为直接执行。`XATION_SANDBOX=require` 会在没有沙箱时拒绝执行，`off` 明确关闭。Windows 目前没有内置沙箱，`require` 会拒绝。
 - **MCP**：由独立插件 `tool-mcp` 提供，工具经 `tool-hub` 聚合。默认检测 `~/.xation/mcp.json`、`<工作区>/mcp.json`、`<工作区>/.xation/mcp.json`，后读到的同名服务器覆盖前面的；项目文件只在目录已信任时加载。`/settings` 的“MCP 配置检测”可以用逗号分隔的路径替换默认列表，支持 `~` 和相对工作区的路径；`XATION_MCP_FILE` 单文件覆盖、`XATION_MCP_FILES` 列表覆盖仍可用。改完重启或 `/cd` 生效。每个文件仍是 `{ "servers": { "名字": { "command": "命令", "args": [], "env": {} } } }`；HTTP 服务器改用 `{ "url": "https://...", "headers": { "Authorization": "Bearer ..." } }`。支持 stdio、HTTP JSON 与 SSE 响应；完整 OAuth 授权流程未自动化，用静态 Bearer 头。
 - **后台任务**：`/job start <命令>` 启动进程，`/job list` 查看，`/job logs <id>` 看输出，`/job stop <id>` 停止；由独立插件监督，内核职责不变。
@@ -273,20 +273,20 @@ Margin 本身是一份布局主题数据：`plugins/channel-terminal/themes/marg
 XATION_RESUME=latest /tmp/xation-kernel boot --runtime node --console channel-terminal plugins
 ```
 
-默认组合是 `session-router` + `session-jsonl`：路由插件提供稳定的会话能力，线性插件负责落盘。索引在 `~/.xation/session-index.json`；设了 `XATION_SESSION_DIR` 时索引放在同一目录，`XATION_SESSION_INDEX` 可单独指定。不想落盘就安装 `session-memory` 并移走 `session-jsonl`。
+默认组合是 `session-router` + `session-jsonl` + `session-tree`：路由插件提供稳定的会话能力，线性与树形两个后端都能直接使用，首次引导偏好里选择树形即可生效。索引在 `~/.xation/session-index.json`；设了 `XATION_SESSION_DIR` 时索引放在同一目录，`XATION_SESSION_INDEX` 可单独指定。不想落盘就安装 `session-memory` 并移走 `session-jsonl`。
 
 ### 会话存储后端（可选）
 
-两个存储插件可以单独装，也可以一起装：
+两个存储插件默认都会安装，也可以单独装：
 
-- `session-jsonl` —— 线性 JSONL，默认。
+- `session-jsonl` —— 线性 JSONL，默认回退。
 - `session-tree` —— 树形，每条记录有父节点，当前叶子决定读回哪条分支。
 
 ```bash
 node tools/build-plugin.mjs session-tree
 ```
 
-两个都装时，首次启动和 `/clear` 都会先问新会话用哪种存储（设了 `XATION_RESUME` 或 `XATION_SESSION_STORAGE` 时跳过）；`/storage` 查看可用后端和当前会话用的后端；`/convert <jsonl|tree> [会话 id]` 在两种格式之间转换。树转线性只保留当前分支；转换成功后原树文件会删除，其他分支不会再保留。
+首次引导的偏好里选定默认存储后直接生效；未设置偏好时首次创建会话前会询问用哪种存储（设了 `XATION_RESUME` 或 `XATION_SESSION_STORAGE` 时跳过）；`/storage` 查看可用后端和当前会话用的后端；`/convert <jsonl|tree> [会话 id]` 在两种格式之间转换。树转线性只保留当前分支；转换成功后原树文件会删除，其他分支不会再保留。
 
 树形数据在 `~/.xation/sessions-tree/`，`XATION_SESSION_TREE_DIR` 可改。项目还没发布，不做旧数据迁移；索引缺失时会从后端列表自动补全。`/tree` 分支导航界面和分支摘要还没做，见 [docs/design-session-tree.md](docs/design-session-tree.md)。
 

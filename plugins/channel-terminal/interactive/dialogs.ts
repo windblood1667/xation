@@ -394,6 +394,7 @@ export function createDialogs(ctx: InteractiveContext) {
   function confirmLanguage(after: () => void): void {
     const language = ctx.languageIndex === 1 ? 'zh-CN' : 'en'
     ctx.applyTuiConfig({ language })
+    ctx.settingsValues['ui.language'] = language
     void clients.settings
       .call('set', { key: 'ui.language', value: language })
       .catch(() => {
@@ -513,18 +514,18 @@ export function createDialogs(ctx: InteractiveContext) {
     after?.()
   }
 
-  function skipPreferences(after?: () => void): void {
+  async function skipPreferences(after?: () => void): Promise<void> {
     if (clients.setup !== undefined) {
-      void clients.setup
-        .call('savePreferences', {
+      try {
+        await clients.setup.call('savePreferences', {
           language: ctx.tuiConfig.language,
           updateCheck: true,
           sessionStorage: 'jsonl',
           jobsOnClose: 'stop',
         })
-        .catch(() => {
-          // 跳过引导时保存默认偏好失败不阻塞进入界面
-        })
+      } catch {
+        // 跳过引导时保存默认偏好失败不阻塞进入界面
+      }
     }
     ctx.settingsValues['session.defaultStorage'] = 'jsonl'
     ctx.settingsValues['jobs.onClose'] = 'stop'
@@ -846,7 +847,7 @@ export function createDialogs(ctx: InteractiveContext) {
     ctx.savingProvider = true
     try {
       const original = ctx.editingProvider
-      const next = (
+      let next = (
         original
           ? await clients.modelProfiles.call('reviseProvider', {
               original: { name: original.name, baseUrl: original.baseUrl },
@@ -855,6 +856,17 @@ export function createDialogs(ctx: InteractiveContext) {
             })
           : await clients.modelProfiles.call('saveProvider', pending)
       ) as ModelRegistryState
+      if (
+        next.active.baseUrl.length > 0 &&
+        next.active.model.length > 0 &&
+        sameProvider({ name: next.active.provider, baseUrl: next.active.baseUrl }, pending)
+      ) {
+        // 编辑提供商前已用新密钥拉取到模型目录，活动连接视为已验证
+        next = (await clients.modelProfiles.call('activate', {
+          profile: { ...next.active, verified: true },
+          language: ctx.tuiConfig.language,
+        })) as ModelRegistryState
+      }
       applyModelState(shared, next)
       exitProviderForm()
       if (original) {

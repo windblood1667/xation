@@ -504,3 +504,172 @@ test('usage 与 tool 事件带会话和模型，供日历聚合', async () => {
   assert.equal(toolPayload?.model, 'test-model')
   assert.equal(toolPayload?.sessionId, payload.sessionId)
 })
+
+test('纠偏消息排在同轮所有工具结果之后，不会拆散 tool_calls 配对', async () => {
+  const requests: ModelRequest[] = []
+  const model = fakeModel((request) => {
+    requests.push(request)
+    if (request.messages.some((message) => message.role === 'tool')) {
+      return [
+        { type: 'text', text: '按新的要求完成' },
+        { type: 'done', reason: 'stop' },
+      ]
+    }
+    return [
+      {
+        type: 'tool_call',
+        call: { id: 'c1', name: 'read', args: { path: 'a.txt' } },
+      },
+      {
+        type: 'tool_call',
+        call: { id: 'c2', name: 'read', args: { path: 'b.txt' } },
+      },
+      { type: 'done', reason: 'tool_calls' },
+    ]
+  })
+  let loop: ReturnType<typeof createTurn>
+  const tools: Client = {
+    async call(method: string) {
+      if (method === 'list') {
+        return [{ name: 'read', kind: 'read', description: '读', parameters: {} }]
+      }
+      if (method === 'call') {
+        loop.steer({ text: '改主意了' })
+        return 'FILE'
+      }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  loop = createTurn(model, tools, fakePolicy('allow'), fakeSession(), fakeEvents())
+  await collect(loop.turn({ text: '读两个文件' }, { signal: new AbortController().signal }))
+
+  const second = requests[1]
+  assert.ok(second)
+  const roles = second.messages.map((message) => message.role)
+  const assistantIndex = roles.lastIndexOf('assistant')
+  assert.ok(assistantIndex >= 0)
+  assert.deepEqual(roles.slice(assistantIndex + 1, assistantIndex + 4), ['tool', 'tool', 'user'])
+  const toolIds = second.messages
+    .slice(assistantIndex + 1, assistantIndex + 3)
+    .map((message) => message.toolCallId)
+  assert.deepEqual(toolIds, ['c1', 'c2'])
+})
+
+test('工具执行中途取消时补齐未完成工具结果，重启后请求仍然合法', async () => {
+  const appended: Array<Record<string, unknown>> = []
+  const session: Client = {
+    async call(method: string, payload?: unknown) {
+      if (method === 'append') {
+        appended.push((payload as { record: Record<string, unknown> }).record)
+        return { seq: appended.length - 1 }
+      }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const controller = new AbortController()
+  const model = fakeModel(() => [
+    {
+      type: 'tool_call',
+      call: { id: 'c1', name: 'read', args: { path: 'a.txt' } },
+    },
+    {
+      type: 'tool_call',
+      call: { id: 'c2', name: 'read', args: { path: 'b.txt' } },
+    },
+    { type: 'done', reason: 'tool_calls' },
+  ])
+  const tools: Client = {
+    async call(method: string) {
+      if (method === 'list') {
+        return [{ name: 'read', kind: 'read', description: '读', parameters: {} }]
+      }
+      if (method === 'call') controller.abort()
+      return 'FILE'
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const loop = createTurn(model, tools, fakePolicy('allow'), session, fakeEvents())
+  await collect(loop.turn({ text: '读两个文件' }, { signal: controller.signal }))
+
+  const assistant = appended.find((record) => record['role'] === 'assistant')
+  assert.ok(assistant)
+  const assistantIndex = appended.indexOf(assistant)
+  const results = appended.slice(assistantIndex + 1)
+  assert.deepEqual(
+    results.map((record) => [record['role'], record['toolCallId']]),
+    [
+      ['tool', 'c1'],
+      ['tool', 'c2'],
+    ],
+  )
+})
+
+test('恢复含旧版纠偏穿插的会话时，发请求前自动补齐并清理 tool_calls 配对', async () => {
+  const legacy: Array<Record<string, unknown>> = [
+    { role: 'user', content: '读文件', at: 1 },
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [
+        { id: 'c1', name: 'read', args: { path: 'a' } },
+        { id: 'c2', name: 'read', args: { path: 'b' } },
+      ],
+      at: 2,
+    },
+    { role: 'tool', content: 'A', toolCallId: 'c1', toolName: 'read', at: 3 },
+    { role: 'user', content: '[执行中纠偏] 改主意', at: 4 },
+    { role: 'tool', content: 'B', toolCallId: 'c2', toolName: 'read', at: 5 },
+  ]
+  const session: Client = {
+    async call(method: string) {
+      if (method === 'load') return { id: 's-legacy', records: legacy }
+      if (method === 'append') return { seq: 0 }
+      return null
+    },
+    stream() {
+      throw new Error('not used')
+    },
+    close() {},
+  }
+  const requests: ModelRequest[] = []
+  const model = fakeModel((request) => {
+    requests.push(request)
+    return [
+      { type: 'text', text: '继续' },
+      { type: 'done', reason: 'stop' },
+    ]
+  })
+  const previous = process.env['XATION_RESUME']
+  process.env['XATION_RESUME'] = 's-legacy'
+  try {
+    const loop = createTurn(model, fakeTools([]), fakePolicy('allow'), session, fakeEvents())
+    await collect(loop.turn({ text: '继续' }, { signal: new AbortController().signal }))
+  } finally {
+    if (previous === undefined) delete process.env['XATION_RESUME']
+    else process.env['XATION_RESUME'] = previous
+  }
+
+  const request = requests[0]
+  assert.ok(request)
+  const roles = request.messages.map((message) => message.role)
+  const assistantAt = roles.indexOf('assistant')
+  assert.deepEqual(
+    roles.slice(assistantAt, assistantAt + 4),
+    ['assistant', 'tool', 'tool', 'user'],
+  )
+  const toolIds = request.messages
+    .slice(assistantAt + 1, assistantAt + 3)
+    .map((message) => message.toolCallId)
+  assert.deepEqual(toolIds, ['c1', 'c2'])
+})
