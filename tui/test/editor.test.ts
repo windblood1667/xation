@@ -73,3 +73,32 @@ test('cursor-aware editing inserts and deletes at the cursor', () => {
   editor = applyKey(editor, { type: 'delete' }).editor
   assert.equal(editor.text, 'c')
 })
+
+test('上箭头翻历史后下箭头恢复未提交草稿', () => {
+  let editor = type(createEditor(['旧的']), '正在编辑的草稿')
+  editor = applyKey(editor, { type: 'left' }).editor
+  editor = applyKey(editor, { type: 'left' }).editor
+  const cursor = editor.cursor
+
+  const up = applyKey(editor, { type: 'up' }).editor
+  assert.equal(up.text, '旧的')
+  assert.equal(up.historyIndex, 0)
+
+  const down = applyKey(up, { type: 'down' }).editor
+  assert.equal(down.text, '正在编辑的草稿')
+  assert.equal(down.cursor, cursor)
+  assert.equal(down.historyIndex, -1)
+  assert.equal(down.draft, null)
+})
+
+test('多条历史间上下移动后仍能回到草稿', () => {
+  let editor = type(createEditor(['旧一', '旧二']), '草稿内容')
+  editor = applyKey(editor, { type: 'up' }).editor
+  assert.equal(editor.text, '旧二')
+  editor = applyKey(editor, { type: 'up' }).editor
+  assert.equal(editor.text, '旧一')
+  editor = applyKey(editor, { type: 'down' }).editor
+  assert.equal(editor.text, '旧二')
+  editor = applyKey(editor, { type: 'down' }).editor
+  assert.equal(editor.text, '草稿内容')
+})

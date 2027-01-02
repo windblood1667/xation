@@ -934,6 +934,7 @@ export function createPanels(
             text: result.editorText,
             cursor: result.editorText.length,
             historyIndex: -1,
+            draft: null,
           }
           ctx.set({ type: 'input', text: result.editorText })
           ctx.set({ type: 'cursor', cursor: result.editorText.length })

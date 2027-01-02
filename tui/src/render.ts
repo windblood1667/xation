@@ -69,6 +69,7 @@ export interface Renderer {
   hitComponent(x: number, y: number): UiComponentHit | null
   hitVoice(x: number, y: number): boolean
   dragScrollbar(target: ScrollbarTarget, y: number, grabOffset: number): number | null
+  moveInputCursor(state: ViewState, direction: 'up' | 'down'): number | null
   scrollLimit(): number
   close(): void
 }
@@ -348,6 +349,7 @@ export function createRenderer(
   let inputRow = 0
   let inputInset = 0
   let inputText = ''
+  let composerInputGeometry: { readonly width: number; readonly prompt: string } | null = null
   let frameWidth = 0
   let frameHeight = 0
   let cursorHidden = false
@@ -534,6 +536,9 @@ export function createRenderer(
     readonly prompt: string
     readonly promptWidth: number
     readonly tokenLength: number
+    readonly scrollbar: boolean
+    readonly thumbStart: number
+    readonly thumbSize: number
   }
 
   const MAX_COMPOSER_INPUT_LINES = 8
@@ -580,8 +585,12 @@ export function createRenderer(
   ): ComposerInputLayout {
     const normalized = normalizeComposerInput(state.input, state.cursor)
     const promptWidth = textWidth(stripAnsi(prompt))
-    const capacity = Math.max(1, width - promptWidth)
-    const lines = wrapComposerInput(normalized.text, capacity)
+    const baseCapacity = Math.max(1, width - promptWidth - 1)
+    let lines = wrapComposerInput(normalized.text, baseCapacity)
+    const scrollbar = lines.length > MAX_COMPOSER_INPUT_LINES && width - promptWidth > 2
+    if (scrollbar) {
+      lines = wrapComposerInput(normalized.text, Math.max(1, width - promptWidth - 2))
+    }
     let activeLine = lines.findIndex(
       (line) => normalized.cursor >= line.start && normalized.cursor < line.end,
     )
@@ -591,6 +600,16 @@ export function createRenderer(
         ? Math.max(0, Math.min(activeLine - MAX_COMPOSER_INPUT_LINES + 1, lines.length - MAX_COMPOSER_INPUT_LINES))
         : 0
     const visible = lines.slice(first, first + MAX_COMPOSER_INPUT_LINES)
+    const track = visible.length
+    const total = lines.length
+    let thumbStart = 0
+    let thumbSize = 0
+    if (scrollbar && track > 0) {
+      thumbSize = Math.max(1, Math.min(track, Math.round((track * track) / Math.max(1, total))))
+      const maxOffset = Math.max(1, total - track)
+      const travel = Math.max(0, track - thumbSize)
+      thumbStart = clamp(Math.round((first / maxOffset) * travel), 0, travel)
+    }
     const command = /^(\/[A-Za-z]+)(?=$|\s|↵)/.exec(normalized.text)
     const tokenLength =
       command !== null && isKnownCommand(command[1] ?? '') ? (command[1]?.length ?? 0) : 0
@@ -603,6 +622,9 @@ export function createRenderer(
       prompt,
       promptWidth,
       tokenLength,
+      scrollbar,
+      thumbStart,
+      thumbSize,
     }
   }
 
@@ -625,7 +647,8 @@ export function createRenderer(
     const layoutInput = layoutComposerInput(state, width, prompt)
     inputText = layoutInput.visible[0]?.value ?? ''
     const output: string[] = []
-    layoutInput.visible.forEach((line) => {
+    const lineWidthBudget = Math.max(0, width - (layoutInput.scrollbar ? 1 : 0))
+    layoutInput.visible.forEach((line, visibleIndex) => {
       const lineIndex = layoutInput.lines.indexOf(line)
       const hasCursor = cursorVisible && lineIndex === layoutInput.activeLine
       const localCursor = clamp(layoutInput.cursor - line.start, 0, line.value.length)
@@ -647,10 +670,52 @@ export function createRenderer(
         lineIndex === 0 ? theme.accent(prompt) : ' '.repeat(layoutInput.promptWidth)
       const cursorBlank = hasCursor && localCursor >= line.value.length
       const visibleWidth = layoutInput.promptWidth + line.width + (cursorBlank ? 1 : 0)
-      const padding = Math.max(0, width - visibleWidth)
-      output.push(`${prefix}${content}${' '.repeat(padding)}`)
+      const padding = Math.max(0, lineWidthBudget - visibleWidth)
+      let scrollCell = ''
+      if (layoutInput.scrollbar) {
+        const isThumb =
+          visibleIndex >= layoutInput.thumbStart &&
+          visibleIndex < layoutInput.thumbStart + layoutInput.thumbSize
+        scrollCell = isThumb ? theme.muted('█') : theme.faint('│')
+      }
+      output.push(`${prefix}${content}${' '.repeat(padding)}${scrollCell}`)
     })
     return output
+  }
+
+  function displayIndexToInputIndex(input: string, displayIndex: number): number {
+    let display = 0
+    for (let index = 0; index < input.length; index += 1) {
+      const character = input.charCodeAt(index)
+      if (character === 13 && input.charCodeAt(index + 1) === 10) continue
+      if (display === displayIndex) return index
+      display += 1
+    }
+    return input.length
+  }
+
+  function moveComposerInputCursor(state: ViewState, direction: 'up' | 'down'): number | null {
+    if (composerInputGeometry === null) return null
+    const layoutInput = layoutComposerInput(
+      state,
+      composerInputGeometry.width,
+      composerInputGeometry.prompt,
+    )
+    if (layoutInput.lines.length <= 1) return null
+    const current = layoutInput.lines[layoutInput.activeLine]
+    const target = layoutInput.lines[layoutInput.activeLine + (direction === 'up' ? -1 : 1)]
+    if (current === undefined || target === undefined) return null
+    const localCursor = clamp(layoutInput.cursor - current.start, 0, current.value.length)
+    const column = textWidth(current.value.slice(0, localCursor))
+    let localIndex = 0
+    let used = 0
+    for (const glyph of target.value) {
+      const glyphWidth = textWidth(glyph)
+      if (used + glyphWidth > column) break
+      used += glyphWidth
+      localIndex += glyph.length
+    }
+    return displayIndexToInputIndex(state.input, target.start + localIndex)
   }
 
   function welcome(state: ViewState, width: number): string[] {
@@ -1742,6 +1807,7 @@ export function createRenderer(
     const style = themeLayout.style
     const width = componentWidth(box)
     const composition = composerComposition(state, width)
+    composerInputGeometry = { width: composition.inputWidth, prompt: composition.prompt }
     const composerStyle = composition.style
     const prompt = composition.prompt
     const ruleChar = style?.ruleChar ?? '─'
@@ -3099,6 +3165,10 @@ export function createRenderer(
   }
 
   return {
+    moveInputCursor(state, direction) {
+      return moveComposerInputCursor(state, direction)
+    },
+
     scrollLimit() {
       return maxWheelScroll
     },

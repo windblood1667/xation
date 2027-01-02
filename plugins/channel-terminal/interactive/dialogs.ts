@@ -248,7 +248,7 @@ export function createDialogs(ctx: InteractiveContext) {
     command = '',
   ): Promise<string | null> {
     if (command.length > 0) {
-      ctx.editor = { ...ctx.editor, text: command, cursor: command.length, historyIndex: -1 }
+      ctx.editor = { ...ctx.editor, text: command, cursor: command.length, historyIndex: -1, draft: null }
       ctx.set({ type: 'input', text: command })
       ctx.set({ type: 'cursor', cursor: command.length })
     }

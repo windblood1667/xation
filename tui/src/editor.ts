@@ -1,10 +1,16 @@
 import type { Key } from './keys.ts'
 
+export interface EditorDraft {
+  readonly text: string
+  readonly cursor: number
+}
+
 export interface EditorState {
   readonly text: string
   readonly cursor: number
   readonly history: readonly string[]
   readonly historyIndex: number
+  readonly draft: EditorDraft | null
 }
 
 export interface KeyResult {
@@ -13,7 +19,7 @@ export interface KeyResult {
 }
 
 export function createEditor(history: readonly string[] = []): EditorState {
-  return { text: '', cursor: 0, history: [...history], historyIndex: -1 }
+  return { text: '', cursor: 0, history: [...history], historyIndex: -1, draft: null }
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -63,20 +69,30 @@ export function applyKey(editor: EditorState, key: Key): KeyResult {
     case 'up': {
       if (editor.history.length === 0) return { editor }
       const nextIndex = Math.min(editor.historyIndex + 1, editor.history.length - 1)
+      if (nextIndex === editor.historyIndex) return { editor }
       const recalled = editor.history[editor.history.length - 1 - nextIndex] ?? ''
-      return { editor: { ...editor, historyIndex: nextIndex, text: recalled, cursor: recalled.length } }
+      const draft =
+        editor.historyIndex < 0 ? { text: editor.text, cursor: editor.cursor } : editor.draft
+      return {
+        editor: { ...editor, historyIndex: nextIndex, text: recalled, cursor: recalled.length, draft },
+      }
     }
 
     case 'down': {
       if (editor.historyIndex < 0) return { editor }
       const nextIndex = editor.historyIndex - 1
-      const recalled = nextIndex < 0 ? '' : editor.history[editor.history.length - 1 - nextIndex] ?? ''
+      if (nextIndex < 0) {
+        const draft = editor.draft ?? { text: '', cursor: 0 }
+        const cursor = clamp(draft.cursor, 0, draft.text.length)
+        return { editor: { ...editor, historyIndex: -1, text: draft.text, cursor, draft: null } }
+      }
+      const recalled = editor.history[editor.history.length - 1 - nextIndex] ?? ''
       return { editor: { ...editor, historyIndex: nextIndex, text: recalled, cursor: recalled.length } }
     }
 
     case 'enter': {
       const text = editor.text.trim()
-      if (text.length === 0) return { editor: { ...editor, text: '', cursor: 0, historyIndex: -1 } }
+      if (text.length === 0) return { editor: { ...editor, text: '', cursor: 0, historyIndex: -1, draft: null } }
 
       return {
         editor: {
@@ -84,6 +100,7 @@ export function applyKey(editor: EditorState, key: Key): KeyResult {
           cursor: 0,
           history: [...editor.history, text],
           historyIndex: -1,
+          draft: null,
         },
         submit: text,
       }

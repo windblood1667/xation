@@ -29,7 +29,7 @@ export function inlineInputKey(input: InlineInput, key: Key): InlineResult {
   if (key.type === 'up' || key.type === 'down') return { input }
 
   const result = applyKey(
-    { text: input.value, cursor: input.cursor, history: [], historyIndex: -1 },
+    { text: input.value, cursor: input.cursor, history: [], historyIndex: -1, draft: null },
     key,
   )
   return {

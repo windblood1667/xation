@@ -138,7 +138,7 @@ export function runInteractive(shared: SharedState): void {
 
   async function submitInner(text: string): Promise<void> {
     if (ctx.modelSwitch && !(await ctx.modelSwitch)) {
-      ctx.editor = { ...ctx.editor, text, cursor: text.length }
+      ctx.editor = { ...ctx.editor, text, cursor: text.length, historyIndex: -1, draft: null }
       ctx.set({ type: 'input', text })
       ctx.set({ type: 'cursor', cursor: text.length })
       return
@@ -727,7 +727,7 @@ export function runInteractive(shared: SharedState): void {
     const list = currentSuggestions()
     const picked = list[clampSelect(index, list.length)]
     if (picked === undefined) return
-    ctx.editor = { ...ctx.editor, text: picked.name, cursor: picked.name.length, historyIndex: -1 }
+    ctx.editor = { ...ctx.editor, text: picked.name, cursor: picked.name.length, historyIndex: -1, draft: null }
     ctx.set({ type: 'input', text: picked.name })
     ctx.set({ type: 'cursor', cursor: picked.name.length })
     ctx.set({ type: 'completion.index', index: 0 })
@@ -1452,7 +1452,7 @@ export function runInteractive(shared: SharedState): void {
       }
       const completed = completeCommand(ctx.state.input)
       if (completed !== null) {
-        ctx.editor = { ...ctx.editor, text: completed, cursor: completed.length, historyIndex: -1 }
+        ctx.editor = { ...ctx.editor, text: completed, cursor: completed.length, historyIndex: -1, draft: null }
         ctx.set({ type: 'input', text: completed })
         ctx.set({ type: 'cursor', cursor: completed.length })
         ctx.set({ type: 'completion.index', index: 0 })
@@ -1481,6 +1481,15 @@ export function runInteractive(shared: SharedState): void {
       if (key.type === 'ctrl-home') ctx.set({ type: 'scroll', scroll: 99999 })
       if (key.type === 'ctrl-end') ctx.set({ type: 'scroll', scroll: 0 })
       return
+    }
+
+    if (key.type === 'up' || key.type === 'down') {
+      const moved = ctx.renderer.moveInputCursor(ctx.state, key.type)
+      if (moved !== null) {
+        ctx.editor = { ...ctx.editor, cursor: moved }
+        ctx.set({ type: 'cursor', cursor: moved })
+        return
+      }
     }
 
     const result = applyKey(ctx.editor, key)

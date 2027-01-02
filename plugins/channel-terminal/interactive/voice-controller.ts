@@ -52,7 +52,7 @@ export function createVoiceController(ctx: InteractiveContext): VoiceController 
     const wrapped = wrapVoiceTranscript(rawText)
     if (wrapped.length === 0) return
     const next = insertTextAtCursor(ctx.editor.text, ctx.editor.cursor, wrapped)
-    ctx.editor = { ...ctx.editor, text: next.text, cursor: next.cursor, historyIndex: -1 }
+    ctx.editor = { ...ctx.editor, text: next.text, cursor: next.cursor, historyIndex: -1, draft: null }
     ctx.set({ type: 'input', text: next.text })
     ctx.set({ type: 'cursor', cursor: next.cursor })
   }

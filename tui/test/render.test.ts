@@ -3330,3 +3330,39 @@ test('fullscreen: 输入框长内容按宽度换行，行尾补齐且不截断�
   assert.ok(compact.includes(input))
   renderer.close()
 })
+
+test('fullscreen: 多行输入上下方向键按显示行移动光标，首行向上返回 null', () => {
+  const terminal = fakeTerminal(40, 20)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  const input = 'abcdefghij'.repeat(8)
+  const state = { ...initialState('fullscreen'), input, cursor: input.length }
+  renderer.render(state)
+
+  const up = renderer.moveInputCursor(state, 'up')
+  assert.notEqual(up, null)
+  assert.ok((up ?? 0) < input.length)
+  const down = renderer.moveInputCursor({ ...state, cursor: up ?? 0 }, 'down')
+  assert.equal(down, input.length)
+
+  const atStart = { ...state, cursor: 0 }
+  renderer.render(atStart)
+  assert.equal(renderer.moveInputCursor(atStart, 'up'), null)
+  assert.equal(renderer.moveInputCursor({ ...state, cursor: 0 }, 'up'), null)
+  renderer.close()
+})
+
+test('fullscreen: 输入超过 8 行显示滚动条并保持 8 行高度', () => {
+  const terminal = fakeTerminal(40, 24)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'en' } })
+  const input = 'x'.repeat(400)
+  renderer.render({ ...initialState('fullscreen'), input, cursor: input.length })
+  const rawRows = terminal.output().split(/\x1b\[\d+;1H\x1b\[K/).slice(1)
+  const bodyRows = rawRows.filter(
+    (row) => row.startsWith('│') && row.includes('│') && !row.includes('╭') && !row.includes('╰'),
+  )
+  assert.equal(bodyRows.length, 8)
+  const trimmed = bodyRows.map((row) => row.trimEnd())
+  assert.ok(trimmed.some((row) => row.endsWith('█│')), trimmed.join('\n'))
+  assert.ok(trimmed.some((row) => row.endsWith('││')), trimmed.join('\n'))
+  renderer.close()
+})
