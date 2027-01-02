@@ -17,14 +17,14 @@ function source(
   return {
     name,
     async list() {
-      if (options.failList === true) throw new Error(`${name} 列工具失败检查服务器`)
+      if (options.failList === true) throw new Error(`${name} 列工具失败`)
       return tools
     },
     async call(toolName) {
       return `${name}:${toolName}`
     },
     async setWorkspace(path) {
-      if (options.failSet === true) throw new Error(`${name} 切换失败检查服务器`)
+      if (options.failSet === true) throw new Error(`${name} 切换失败`)
       return {
         workspace: path,
         ...(options.warnings === undefined ? {} : { warnings: options.warnings }),

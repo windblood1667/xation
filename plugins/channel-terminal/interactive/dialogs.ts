@@ -494,7 +494,7 @@ export function createDialogs(ctx: InteractiveContext) {
     publishPreferences()
   }
 
-  async function savePreferences(): Promise<void> {
+  async function savePreferences(after?: () => void): Promise<void> {
     if (clients.setup !== undefined) {
       try {
         await clients.setup.call('savePreferences', {
@@ -507,10 +507,13 @@ export function createDialogs(ctx: InteractiveContext) {
         ctx.setError(messageOf(error))
       }
     }
+    ctx.settingsValues['session.defaultStorage'] = ctx.prefDraft.sessionStorage
+    ctx.settingsValues['jobs.onClose'] = ctx.prefDraft.jobsOnClose
     ctx.set({ type: 'setup', setup: null })
+    after?.()
   }
 
-  function skipPreferences(): void {
+  function skipPreferences(after?: () => void): void {
     if (clients.setup !== undefined) {
       void clients.setup
         .call('savePreferences', {
@@ -523,7 +526,10 @@ export function createDialogs(ctx: InteractiveContext) {
           // 跳过引导时保存默认偏好失败不阻塞进入界面
         })
     }
+    ctx.settingsValues['session.defaultStorage'] = 'jsonl'
+    ctx.settingsValues['jobs.onClose'] = 'stop'
     ctx.set({ type: 'setup', setup: null })
+    after?.()
   }
 
   function showTrust(): void {

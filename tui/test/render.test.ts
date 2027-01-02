@@ -1746,6 +1746,31 @@ test('setup: 失败页显示原因和重试提示', () => {  const terminal = fa
   assert.ok(visible.includes('↑↓ 选择'))
 })
 
+test('setup: 首次引导的验证确认页保持显示 6 步进度条', () => {
+  const terminal = fakeTerminal(96, 18)
+  const renderer = createRenderer(terminal, { color: false, layout: { language: 'zh-CN' } })
+
+  const state = applyEvent(initialState('fullscreen'), {
+    type: 'setup',
+    setup: {
+      phase: 'review',
+      presets: [],
+      presetIndex: 0,
+      fields: [{ key: 'name', label: '提供商名称', value: 'OpenAI', secret: false }],
+      fieldIndex: 0,
+      message: '找到 2 个模型',
+    },
+  })
+  renderer.render(state)
+
+  const visible = stripControl(terminal.output())
+  assert.ok(visible.includes('✓ 语言'))
+  assert.ok(visible.includes('✓ 偏好'))
+  assert.ok(visible.includes('✓ 信任'))
+  assert.ok(visible.includes('6 验证'))
+  renderer.close()
+})
+
 test('fullscreen: 内容从顶部开始向下排列，不贴底', () => {
   const terminal = fakeTerminal(50, 16)
   const renderer = createRenderer(terminal)

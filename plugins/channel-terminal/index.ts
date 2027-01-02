@@ -140,15 +140,36 @@ if (modeClient !== undefined) {
     const listed = (await modeClient.call('list', {})) as ModeListResult
     applyModeList(shared, listed)
   } catch {
-    shared.modes = [shared.mode]
+    try {
+      const modes = (await policy.call('modes', {})) as unknown
+      shared.modes =
+        Array.isArray(modes) &&
+        modes.every((item): item is string => typeof item === 'string') &&
+        modes.length > 0
+          ? modes
+          : [shared.mode]
+    } catch {
+      shared.modes = [shared.mode]
+    }
   }
 } else {
   shared.mode = String(await policy.call('getMode', {}))
   shared.planModeActive = Boolean(await policy.call('isPlanMode', {}))
-  shared.modes = [shared.mode]
+  try {
+    const modes = (await policy.call('modes', {})) as unknown
+    shared.modes =
+      Array.isArray(modes) &&
+      modes.every((item): item is string => typeof item === 'string') &&
+      modes.length > 0
+        ? modes
+        : [shared.mode]
+  } catch {
+    shared.modes = [shared.mode]
+  }
 }
 
 const storedSettings = (await settings.call('all', {})) as Record<string, string>
+shared.initialSettings = { ...storedSettings }
 shared.effort = parseEffort(process.env['XATION_EFFORT'] ?? storedSettings['model.effort'])
 applyModelState(shared, initialModelSnapshot(storedSettings, process.env), false)
 shared.needsSetupHint = needsInitialSetup(storedSettings, process.env)

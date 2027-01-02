@@ -163,7 +163,7 @@ const DESCRIPTORS: readonly ToolDescriptor[] = [
     name: 'plugin_manage',
     kind: 'execute',
     description:
-      'Ask xation to install (from a local directory or git URL), hot reload, or remove a plugin via the market capability. Always requires user approval.',
+      'Ask xation to install (from a local directory or git URL), hot reload, or remove a plugin via the market-local plugin. Always requires user approval.',
     parameters: {
       type: 'object',
       properties: {
@@ -334,7 +334,7 @@ function validateStatusLine(changes: Record<string, unknown>): Record<string, un
       /[\u0000-\u001f\u007f]/.test(changes['separator'])
     ) {
       throw new ConfigToolError(
-        'tool-config 拒绝修改 statusLine.separator：必须是长度 ≤ 8 且无控制字符的字符串" · " 或 " | "',
+        'tool-config 拒绝修改 statusLine.separator：必须是长度 ≤ 8 且无控制字符的字符串',
       )
     }
     out['separator'] = changes['separator']
@@ -358,7 +358,7 @@ function validateStatusLine(changes: Record<string, unknown>): Record<string, un
 function normalizeThemeColors(raw: unknown): Record<string, string> {
   if (!isRecord(raw)) {
     throw new ConfigToolError(
-      'tool-config 拒绝修改主题 colors：必须是对象"#a5a8ff", ... }',
+      'tool-config 拒绝修改主题 colors：必须是颜色键值对象',
     )
   }
   const out: Record<string, string> = {}
@@ -487,7 +487,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
     }
     if (target === 'plugins') {
       if (options.market === undefined) {
-        throw new ConfigToolError('tool-config 当前没有连接到市场能力')
+        throw new ConfigToolError('tool-config 未连接到 market-local 插件')
       }
       const listed = await options.market.call('list', {})
       return JSON.stringify(listed, null, 2)
@@ -698,7 +698,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
       ? args['backupId'].trim()
       : undefined
     if (requested !== undefined && !BACKUP_ID.test(requested)) {
-      throw new ConfigToolError('tool-config 拒绝回滚：备份编号格式不合法"backups" 复制编号')
+      throw new ConfigToolError('tool-config 拒绝回滚：备份编号格式不合法')
     }
     const backups = listBackups(home)
     const entry = requested === undefined
@@ -727,7 +727,7 @@ export function createConfigTools(options: ConfigToolsOptions = {}): Tools {
 
   async function handlePluginManage(args: Record<string, unknown>): Promise<string> {
     if (options.market === undefined) {
-      throw new ConfigToolError('tool-config 当前没有连接到市场能力')
+      throw new ConfigToolError('tool-config 未连接到 market-local 插件')
     }
     const action = typeof args['action'] === 'string' ? args['action'] : ''
     if (action === 'install') {

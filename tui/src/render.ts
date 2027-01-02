@@ -781,7 +781,10 @@ export function createRenderer(
             { phase: 'credentials', label: isZh ? '凭据' : 'Credentials' },
             { phase: 'testing', label: isZh ? '验证' : 'Verify' },
           ]
-    const currentPhase = setup.phase === 'failed' ? 'testing' : setup.phase
+    const currentPhase =
+      setup.phase === 'failed' || (!setup.editingProvider && setup.phase === 'review')
+        ? 'testing'
+        : setup.phase
     const stepIdx = steps.findIndex((s) => s.phase === currentPhase)
     const stepBar =
       stepIdx >= 0

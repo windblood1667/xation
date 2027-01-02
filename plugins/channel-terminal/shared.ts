@@ -164,6 +164,7 @@ export interface SharedState {
   prices: Prices
   planModeActive: boolean
   startPlugins: string[]
+  initialSettings?: Record<string, string>
 }
 
 export const EMPTY_MODEL_STATE: ModelRegistryState = {

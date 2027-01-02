@@ -1,10 +1,12 @@
 import { serve } from '../../sdk/src/index.ts'
-import type { Client } from '../../sdk/src/index.ts'
+import type { Client, Runtime } from '../../sdk/src/index.ts'
 import type { ToolChunk, ToolDescriptor } from './contracts/tool/types.ts'
 import { createHub } from './hub.ts'
 import type { SourceClient } from './hub.ts'
 import { createToolSourceRegistry } from './registry.ts'
 import type { AttachedSource } from './registry.ts'
+
+let activeRuntime: Runtime | undefined
 
 function clientSource(name: string, client: Client): AttachedSource {
   const source: SourceClient = {
@@ -49,12 +51,17 @@ function clientSource(name: string, client: Client): AttachedSource {
 }
 
 const registry = createToolSourceRegistry(
-  (name, binding) => clientSource(name, runtime.peer(name, binding)),
+  (name, binding) => {
+    if (activeRuntime === undefined) {
+      throw new Error('工具聚合运行时尚未就绪')
+    }
+    return clientSource(name, activeRuntime.peer(name, binding))
+  },
   () => hub.invalidate(),
 )
 const hub = createHub(() => registry.sources())
 
-const runtime = await serve({
+await serve({
   name: 'tool-hub',
   version: '0.1.0',
   methods: {
@@ -103,5 +110,8 @@ const runtime = await serve({
       return hub.reloadSource(String(input.name ?? ''))
     },
     describe: async () => hub.describe(),
+  },
+  onReady(readyRuntime) {
+    activeRuntime = readyRuntime
   },
 })

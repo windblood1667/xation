@@ -159,3 +159,58 @@ test('auto approver: 已保存的 provider/model 走 model-router', async () => 
   assert.equal(verdict.decision, 'allow')
   assert.equal(seenModel, 'anthropic/claude-haiku-4-5')
 })
+
+test('auto approver: 已保存提供商名结合 approver.model 或目录回退走 model-router', async () => {
+  const seen: Array<string | undefined> = []
+  const router: Client = {
+    async call() {
+      throw new Error('not used')
+    },
+    stream(_method: string, payload?: unknown) {
+      seen.push((payload as { model?: string } | undefined)?.model)
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'text', text: 'allow：安全只读操作' }
+          yield { type: 'done', reason: 'stop' }
+        },
+      }
+    },
+    close() {},
+  }
+
+  const explicit = createReviewer(
+    settings({
+      'approver.provider': 'Anthropic',
+      'approver.model': 'claude-haiku-4-5',
+      'model.providers': JSON.stringify([
+        { name: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1', models: ['claude-sonnet-4-5'] },
+      ]),
+    }),
+    router,
+  )
+  assert.equal((await explicit('read', 'read', { path: 'README.md' })).decision, 'allow')
+  assert.equal(seen[0], 'Anthropic/claude-haiku-4-5')
+
+  const catalog = createReviewer(
+    settings({
+      'approver.provider': 'openai',
+      'model.providers': JSON.stringify([
+        { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', models: ['gpt-4o-mini'] },
+      ]),
+    }),
+    router,
+  )
+  assert.equal((await catalog('read', 'read', { path: 'README.md' })).decision, 'allow')
+  assert.equal(seen[1], 'OpenAI/gpt-4o-mini')
+
+  const incomplete = createReviewer(
+    settings({
+      'approver.provider': 'EmptyProvider',
+      'model.providers': JSON.stringify([
+        { name: 'EmptyProvider', baseUrl: 'http://127.0.0.1:9000/v1', models: [] },
+      ]),
+    }),
+    router,
+  )
+  assert.equal((await incomplete('read', 'read', { path: 'README.md' })).decision, 'ask')
+})

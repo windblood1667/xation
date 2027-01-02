@@ -6,8 +6,9 @@
   - 内核与 SDK 移除 `provides` / 能力登记簿，依赖关系全部改为直接声明**插件名 + 语义化版本范围**（`host` 为唯一内核内置服务）；新增控制台插件标识（`console: true`），确保控制台插件在立即启动的门面注册插件就绪后再启动。多实现路由继续由 `model-router`、`tool-hub`、`session-router`、`ui-hub`、`command-hub` 等门面插件开放注册或通过适配插件桥接。
   - `command-hub` 改为开放式命令聚合（零依赖 `diagnostics`、`market-local`、`tool-agent`）；`/events` 迁回 `diagnostics`，`/market` 迁回 `market-local`，`/agents` 迁回 `tool-agent`，各自通过 `attachToHub` 主动登记。
   - 全面梳理 34 个插件依赖：`intro`、`diagnostics`、`market-local`、`mode-file`、`model-registry`、`workspace-ops`、`command-hub`、`usage-calendar`、`ui-hub`、`update-checker`、`job-runner` 等均改为按需可选；不安装引导或诊断/市场插件时，终端可直接使用默认值正常启动并对话（新增无可选插件端到端冒烟验证）。
-  - 设置面板中的自动审批器与会话回顾支持选择已保存的 `<provider>/<model>` 模型档案（经由 `model-router` 跨档案转发），与 `current`、`endpoint` 并存。
-  - 清理 `tools/` 与全部测试夹具/用例中残留的 `下一步` 错误后缀。
+  - 设置面板中的自动审批器与会话回顾支持直接选择已保存的提供商（汇总 `model.providers`、`model.profiles` 与当前连接）及对应模型，并与 `current`、`endpoint` 并存；`/doctor` 同步显示所选回顾模型。
+  - 修复首次启动引导顺序与鼠标悬停状态覆盖问题，串通“语言 → 偏好 → 信任 → 提供商 → 凭据 → 验证”6 步流程并保持进度条显示；`session-router` 接入 `session.defaultStorage` 偏好；补齐无 `mode-file` 时的策略模式轮换与启动配置预载。
+  - 清理 `tools/`、测试夹具、`sdk/` 与插件中残留的 `下一步` 历史拼接错误文本及能力措辞。
   - 通用化守卫 `lint:generic`、`meta:guards` 与打包校验 `bundle-dist.mjs` 升级为拒绝废弃的 `provides` 字段并校验插件硬依赖完整性。
 
 - 执行体验增强（内核零改动）：

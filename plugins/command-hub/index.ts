@@ -1,8 +1,10 @@
 import { serve } from '../../sdk/src/index.ts'
+import type { Runtime } from '../../sdk/src/index.ts'
 import { createCommandHub } from './commands.ts'
 import type { CommandRequest } from './commands.ts'
 import { createCommandRegistry } from './registry.ts'
 
+let activeRuntime: Runtime | undefined
 let hub: ReturnType<typeof createCommandHub> | undefined
 
 function current(): ReturnType<typeof createCommandHub> {
@@ -13,11 +15,14 @@ function current(): ReturnType<typeof createCommandHub> {
 }
 
 const registry = createCommandRegistry((owner, binding) => {
-  const client = runtime.peer(owner, binding)
+  if (activeRuntime === undefined) {
+    throw new Error('命令中心运行时尚未就绪')
+  }
+  const client = activeRuntime.peer(owner, binding)
   return { client, close: () => client.close() }
 })
 
-const runtime = await serve({
+await serve({
   name: 'command-hub',
   version: '0.1.0',
   requires: {
@@ -40,6 +45,7 @@ const runtime = await serve({
     execute: (payload) => current().execute((payload ?? {}) as CommandRequest),
   },
   onReady(readyRuntime) {
+    activeRuntime = readyRuntime
     hub = createCommandHub({
       host: readyRuntime.client('host'),
       registry,

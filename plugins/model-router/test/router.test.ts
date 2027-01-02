@@ -261,7 +261,7 @@ test('model-router: describe 与 discover 正确路由，缺失 discover 回退 
       return {
         backend: makeBackend(name, owner, protocols, 'm', {
           discover: async () => {
-            throw new Error('peer → discover：没有这个方法检查插件状态')
+            throw new Error('peer → discover：没有这个方法')
           },
         }),
         close() {},
@@ -426,5 +426,25 @@ test('model-router: provider/model 按已保存档案路由，未保存的斜杠
   assert.equal(openRouterId.protocol, undefined)
   assert.equal(openRouterId.request.model, 'openai/gpt-4o')
   assert.equal(openRouterId.request.connection, undefined)
+
+  const activeOnly = resolveRequestTarget(
+    { messages: [{ role: 'user', content: 'hi' }], model: 'solo/fast-model' },
+    {
+      'model.provider': 'Solo',
+      'model.baseUrl': 'http://127.0.0.1:11434/v1',
+      'model.apiKey': 'sk-solo',
+      'model.protocol': 'chat-completions',
+      'model.contextWindow': '64000',
+    },
+  )
+  assert.equal(activeOnly.protocol, 'chat-completions')
+  assert.equal(activeOnly.request.model, 'fast-model')
+  assert.deepEqual(activeOnly.request.connection, {
+    provider: 'Solo',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    apiKey: 'sk-solo',
+    protocol: 'chat-completions',
+    contextWindow: 64000,
+  })
 })
 

@@ -153,5 +153,26 @@ export function resolveRequestTarget(
     }
   }
 
+  const activeProvider = (stored['model.provider'] ?? '').trim()
+  const activeBaseUrl = (stored['model.baseUrl'] ?? '').trim()
+  if (activeProvider.length > 0 && activeBaseUrl.length > 0 && activeProvider.toLowerCase() === needle) {
+    const activeApiKey = (stored['model.apiKey'] ?? '').trim()
+    const activeProtocol = (stored['model.protocol'] ?? '').trim()
+    const parsedWindow = Number(stored['model.contextWindow'] ?? '')
+    const contextWindow =
+      Number.isFinite(parsedWindow) && parsedWindow > 0 ? Math.floor(parsedWindow) : undefined
+    const connection: ModelConnection = {
+      provider: activeProvider,
+      baseUrl: activeBaseUrl,
+      apiKey: activeApiKey,
+      ...(activeProtocol.length > 0 ? { protocol: activeProtocol } : {}),
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+    }
+    return {
+      request: { ...request, model: rest, connection },
+      ...(activeProtocol.length > 0 ? { protocol: activeProtocol } : {}),
+    }
+  }
+
   return { request }
 }

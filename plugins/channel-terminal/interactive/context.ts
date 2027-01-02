@@ -677,7 +677,7 @@ export function createInteractiveContext(shared: SharedState): InteractiveContex
     settingsFocus: 'tabs',
     settingsFocusBeforeSearch: 'tabs',
     settingsSearch: '',
-    settingsValues: {},
+    settingsValues: { ...(shared.initialSettings ?? {}) },
     settingsSchema: [],
     settingsEdit: null,
     settingsTab: 0,

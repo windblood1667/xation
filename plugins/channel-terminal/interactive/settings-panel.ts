@@ -12,36 +12,9 @@ import type { Key } from '../../../tui/src/index.ts'
 import { listThemeNames } from '../config.ts'
 import type { TuiConfig } from '../config.ts'
 import { messageOf } from '../message.ts'
+import { findSavedProvider, savedProviderOptions } from '../saved-providers.ts'
 import { pluginStatus } from '../shared.ts'
 import type { InteractiveContext, SettingItem } from './context.ts'
-
-const RESERVED_PROVIDER_CHOICES = new Set(['current', 'endpoint', 'allow-all', 'ask'])
-
-export function savedModelProfiles(raw: string | undefined): string[] {
-  if (typeof raw !== 'string' || raw.trim().length === 0) return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    // 设置文件里的模型档案损坏时按空列表处理，避免阻塞设置面板
-    return []
-  }
-  if (!Array.isArray(parsed)) return []
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const entry of parsed) {
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const record = entry as Record<string, unknown>
-    const provider = typeof record['provider'] === 'string' ? record['provider'].trim() : ''
-    const model = typeof record['model'] === 'string' ? record['model'].trim() : ''
-    if (provider.length === 0 || model.length === 0) continue
-    const key = `${provider}/${model}`
-    if (RESERVED_PROVIDER_CHOICES.has(key) || seen.has(key)) continue
-    seen.add(key)
-    result.push(key)
-  }
-  return result
-}
 
 export function createSettingsPanel(ctx: InteractiveContext) {
   const { clients } = ctx.shared
@@ -50,15 +23,85 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     const c = ctx.copy().settings
     const recapProvider = ctx.settingsValues['recap.provider'] ?? 'current'
     const provider = ctx.settingsValues['approver.provider'] ?? 'current'
-    const profiles = savedModelProfiles(ctx.settingsValues['model.profiles'])
-    const recapChoices = ['current', ...profiles, 'endpoint']
+    const savedProviders = savedProviderOptions(ctx.settingsValues)
+    const providerNames = savedProviders.map((entry) => entry.name)
+    const recapChoices = ['current', ...providerNames, 'endpoint']
     if (recapProvider.length > 0 && !recapChoices.includes(recapProvider)) {
       recapChoices.splice(recapChoices.length - 1, 0, recapProvider)
     }
-    const approverChoices = ['current', ...profiles, 'endpoint', 'allow-all', 'ask']
+    const recapSaved =
+      recapProvider !== 'current' && recapProvider !== 'endpoint' && !recapProvider.includes('/')
+        ? findSavedProvider(savedProviders, recapProvider)
+        : undefined
+    const recapCurrentModel = (ctx.settingsValues['recap.model'] ?? '').trim()
+    const recapModelItem: SettingItem[] =
+      recapProvider === 'endpoint'
+        ? [
+            { key: 'recap.baseUrl', label: c.recapEndpoint, kind: 'text' },
+            { key: 'recap.model', label: c.recapModelName, kind: 'text' },
+            { key: 'recap.apiKey', label: c.recapApiKey, kind: 'secret' },
+          ]
+        : recapProvider !== 'current' && !recapProvider.includes('/')
+          ? recapSaved !== undefined && recapSaved.models.length > 0
+            ? [
+                {
+                  key: 'recap.model',
+                  label: c.recapModelName,
+                  kind: 'choice',
+                  values:
+                    recapCurrentModel.length > 0 && !recapSaved.models.includes(recapCurrentModel)
+                      ? [recapCurrentModel, ...recapSaved.models]
+                      : [...recapSaved.models],
+                  ...(recapSaved.models[0] !== undefined
+                    ? { defaultValue: recapSaved.models[0] }
+                    : {}),
+                },
+              ]
+            : [{ key: 'recap.model', label: c.recapModelName, kind: 'text' }]
+          : []
+
+    const approverChoices = ['current', ...providerNames, 'endpoint', 'allow-all', 'ask']
     if (provider.length > 0 && !approverChoices.includes(provider)) {
       approverChoices.splice(approverChoices.length - 3, 0, provider)
     }
+    const approverSaved =
+      provider !== 'current' &&
+      provider !== 'endpoint' &&
+      provider !== 'allow-all' &&
+      provider !== 'ask' &&
+      !provider.includes('/')
+        ? findSavedProvider(savedProviders, provider)
+        : undefined
+    const approverCurrentModel = (ctx.settingsValues['approver.model'] ?? '').trim()
+    const approverModelItem: SettingItem[] =
+      provider === 'endpoint'
+        ? [
+            { key: 'approver.baseUrl', label: c.approverEndpoint, kind: 'text' },
+            { key: 'approver.model', label: c.approverModel, kind: 'text' },
+            { key: 'approver.apiKey', label: c.approverApiKey, kind: 'secret' },
+          ]
+        : provider !== 'current' &&
+            provider !== 'allow-all' &&
+            provider !== 'ask' &&
+            !provider.includes('/')
+          ? approverSaved !== undefined && approverSaved.models.length > 0
+            ? [
+                {
+                  key: 'approver.model',
+                  label: c.approverModel,
+                  kind: 'choice',
+                  values:
+                    approverCurrentModel.length > 0 &&
+                    !approverSaved.models.includes(approverCurrentModel)
+                      ? [approverCurrentModel, ...approverSaved.models]
+                      : [...approverSaved.models],
+                  ...(approverSaved.models[0] !== undefined
+                    ? { defaultValue: approverSaved.models[0] }
+                    : {}),
+                },
+              ]
+            : [{ key: 'approver.model', label: c.approverModel, kind: 'text' }]
+          : []
     return [
       {
         key: 'theme',
@@ -101,26 +144,14 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         kind: 'choice',
         values: recapChoices,
       },
-      ...(recapProvider === 'endpoint'
-        ? [
-            { key: 'recap.baseUrl' as const, label: c.recapEndpoint, kind: 'text' as const },
-            { key: 'recap.model' as const, label: c.recapModelName, kind: 'text' as const },
-            { key: 'recap.apiKey' as const, label: c.recapApiKey, kind: 'secret' as const },
-          ]
-        : []),
+      ...recapModelItem,
       {
         key: 'approver.provider',
         label: c.approver,
         kind: 'choice',
         values: approverChoices,
       },
-      ...(provider === 'endpoint'
-        ? [
-            { key: 'approver.baseUrl' as const, label: c.approverEndpoint, kind: 'text' as const },
-            { key: 'approver.model' as const, label: c.approverModel, kind: 'text' as const },
-            { key: 'approver.apiKey' as const, label: c.approverApiKey, kind: 'secret' as const },
-          ]
-        : []),
+      ...approverModelItem,
       ...ctx.settingsSchema,
     ]
   }
@@ -173,6 +204,11 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     if (item.key === 'recap.enabled') return ctx.settingsValues['recap.enabled'] ?? 'on'
     if (item.key === 'recap.provider') return ctx.settingsValues['recap.provider'] ?? 'current'
     if (item.key === 'approver.provider') return ctx.settingsValues['approver.provider'] ?? 'current'
+    if (item.key === 'recap.model' || item.key === 'approver.model') {
+      const stored = (ctx.settingsValues[item.key] ?? '').trim()
+      if (stored.length === 0 && item.defaultValue !== undefined) return item.defaultValue
+      return stored
+    }
     return ctx.settingsValues[item.key] ?? item.defaultValue ?? ''
   }
 
@@ -180,6 +216,13 @@ export function createSettingsPanel(ctx: InteractiveContext) {
     const c = ctx.copy().settings
     const value = settingValue(item)
     if (item.kind === 'secret') return value.length > 0 ? c.secretSet : c.valueEmpty
+    if (item.key === 'recap.provider') {
+      const labels: Record<string, string> = {
+        current: c.approverCurrent,
+        endpoint: c.approverEndpointValue,
+      }
+      return labels[value] ?? value
+    }
     if (item.key === 'approver.provider') {
       const labels: Record<string, string> = {
         current: c.approverCurrent,
@@ -404,6 +447,16 @@ export function createSettingsPanel(ctx: InteractiveContext) {
         return
       }
       await saveStored(item.key, next)
+      if (item.key === 'approver.provider' || item.key === 'recap.provider') {
+        const selected = findSavedProvider(savedProviderOptions(ctx.settingsValues), next)
+        if (selected !== undefined && selected.models.length > 0) {
+          const modelKey = item.key === 'approver.provider' ? 'approver.model' : 'recap.model'
+          const existing = (ctx.settingsValues[modelKey] ?? '').trim()
+          if (existing.length === 0 || !selected.models.includes(existing)) {
+            await saveStored(modelKey, selected.models[0] ?? '')
+          }
+        }
+      }
       settingsModal()
     }
   }

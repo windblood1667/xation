@@ -68,6 +68,93 @@ function prompt(tool: string, kind: string, args: unknown, context?: string): st
     .join('\n')
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function parseJsonArray(raw: string | undefined): unknown[] {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    // 设置文件里的列表损坏时按空列表处理，避免审批器直接崩掉
+    return []
+  }
+}
+
+function resolveApproverTarget(
+  provider: string,
+  stored: Readonly<Record<string, string>>,
+): string | null {
+  const trimmedProvider = provider.trim()
+  if (trimmedProvider === 'current') return ''
+  if (trimmedProvider.includes('/')) {
+    const slash = trimmedProvider.indexOf('/')
+    const left = trimmedProvider.slice(0, slash).trim()
+    const right = trimmedProvider.slice(slash + 1).trim()
+    return left.length > 0 && right.length > 0 ? trimmedProvider : null
+  }
+
+  const needle = trimmedProvider.toLowerCase()
+  const explicitModel = (stored['approver.model'] ?? '').trim()
+  let canonicalName: string | undefined
+  const profileModels: string[] = []
+  const activeModels: string[] = []
+  const catalogModels: string[] = []
+
+  for (const raw of parseJsonArray(stored['model.providers'])) {
+    if (!isRecord(raw)) continue
+    const name = typeof raw['name'] === 'string' ? raw['name'].trim() : ''
+    const baseUrl = typeof raw['baseUrl'] === 'string' ? raw['baseUrl'].trim() : ''
+    if (name.length === 0 || baseUrl.length === 0 || name.toLowerCase() !== needle) continue
+    canonicalName ??= name
+    if (Array.isArray(raw['models'])) {
+      for (const item of raw['models']) {
+        if (typeof item !== 'string') continue
+        const trimmed = item.trim()
+        if (trimmed.length > 0) catalogModels.push(trimmed)
+      }
+    }
+  }
+
+  for (const raw of parseJsonArray(stored['model.profiles'])) {
+    if (!isRecord(raw)) continue
+    const name = typeof raw['provider'] === 'string' ? raw['provider'].trim() : ''
+    const baseUrl = typeof raw['baseUrl'] === 'string' ? raw['baseUrl'].trim() : ''
+    const modelName = typeof raw['model'] === 'string' ? raw['model'].trim() : ''
+    if (
+      name.length === 0 ||
+      baseUrl.length === 0 ||
+      modelName.length === 0 ||
+      name.toLowerCase() !== needle
+    ) {
+      continue
+    }
+    canonicalName ??= name
+    profileModels.push(modelName)
+  }
+
+  const activeProvider = (stored['model.provider'] ?? '').trim()
+  const activeBaseUrl = (stored['model.baseUrl'] ?? '').trim()
+  const activeModel = (stored['model.model'] ?? '').trim()
+  if (
+    activeProvider.length > 0 &&
+    activeBaseUrl.length > 0 &&
+    activeProvider.toLowerCase() === needle
+  ) {
+    canonicalName ??= activeProvider
+    if (activeModel.length > 0) activeModels.push(activeModel)
+  }
+
+  const chosenModel =
+    explicitModel.length > 0
+      ? explicitModel
+      : (profileModels[0] ?? activeModels[0] ?? catalogModels[0] ?? '')
+  if (chosenModel.length === 0) return null
+  return `${canonicalName ?? trimmedProvider}/${chosenModel}`
+}
+
 export function createReviewer(
   settings: Client | undefined,
   model: Client | undefined,
@@ -79,8 +166,9 @@ export function createReviewer(
         settings === undefined
           ? {}
           : ((await settings.call('all', {})) as Record<string, string>)
-      const provider =
+      const provider = (
         process.env['XATION_AUTO_PROVIDER'] ?? stored['approver.provider'] ?? 'current'
+      ).trim() || 'current'
 
       if (provider === 'allow-all') {
         return { decision: 'allow', reason: '自动审批器未启用模型审查' }
@@ -89,7 +177,11 @@ export function createReviewer(
 
       const content = prompt(tool, kind, args, context)
 
-      if (provider === 'current' || provider.includes('/')) {
+      if (provider !== 'endpoint') {
+        const targetModel = resolveApproverTarget(provider, stored)
+        if (targetModel === null) {
+          return { decision: 'ask', reason: `自动审批器配置不完整（${provider}），转人工确认` }
+        }
         if (model === undefined) return { decision: 'ask', reason: '没有可用的当前模型，转人工确认' }
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), 15_000)
@@ -98,7 +190,7 @@ export function createReviewer(
           for await (const event of model.stream(
             'stream',
             {
-              ...(provider === 'current' ? {} : { model: provider }),
+              ...(targetModel.length === 0 ? {} : { model: targetModel }),
               messages: [{ role: 'user', content }],
               tools: [],
             },
@@ -115,16 +207,13 @@ export function createReviewer(
         return parseAnswer(text) ?? { decision: 'ask', reason: '自动审批器回答不明确，转人工确认' }
       }
 
-      const endpoint: Endpoint | null =
-        provider === 'endpoint'
-          ? {
-              baseUrl: stored['approver.baseUrl'] ?? '',
-              apiKey: stored['approver.apiKey'] ?? '',
-              model: stored['approver.model'] ?? '',
-            }
-          : null
+      const endpoint: Endpoint = {
+        baseUrl: stored['approver.baseUrl'] ?? '',
+        apiKey: stored['approver.apiKey'] ?? '',
+        model: stored['approver.model'] ?? '',
+      }
 
-      if (endpoint === null || endpoint.baseUrl.length === 0 || endpoint.model.length === 0) {
+      if (endpoint.baseUrl.length === 0 || endpoint.model.length === 0) {
         return { decision: 'ask', reason: `自动审批器配置不完整（${provider}），转人工确认` }
       }
 

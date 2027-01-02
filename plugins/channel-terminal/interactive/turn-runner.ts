@@ -20,6 +20,7 @@ import { appendHistory } from '../history.ts'
 import { paintInfoLine } from '../info-line.ts'
 import { messageOf } from '../message.ts'
 import { profileLabel } from '../model-view.ts'
+import { resolveSavedProviderTarget } from '../saved-providers.ts'
 import { currentWorkspacePath, needsConfig, turn } from '../shared.ts'
 import { parsePlanCommand } from '../workflow-command.ts'
 import { workflowCopy } from '../workflow-copy.ts'
@@ -419,8 +420,10 @@ export function createTurnRunner(
       fs.existsSync(sessions) ? c.sessionDirectory(sessions) : c.sessionDirectoryMissing(sessions),
     )
 
-    const recapProvider = stored['recap.provider'] ?? 'current'
-    if (recapProvider === 'endpoint') {
+    const recapProvider = (stored['recap.provider'] ?? 'current').trim() || 'current'
+    if (recapProvider === 'current') {
+      lines.push(c.recapCurrent)
+    } else if (recapProvider === 'endpoint') {
       const recapBase = stored['recap.baseUrl'] ?? ''
       const recapModel = stored['recap.model'] ?? ''
       lines.push(
@@ -429,7 +432,13 @@ export function createTurnRunner(
           : c.recapIncomplete,
       )
     } else {
-      lines.push(c.recapCurrent)
+      const target = resolveSavedProviderTarget(recapProvider, stored['recap.model'], stored)
+      const zh = ctx.tuiConfig.language === 'zh-CN'
+      lines.push(
+        target !== null
+          ? (zh ? `✓ 回顾模型：${target}` : `✓ Recap model: ${target}`)
+          : c.recapIncomplete,
+      )
     }
 
     const zh = ctx.tuiConfig.language === 'zh-CN'

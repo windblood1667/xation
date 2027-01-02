@@ -192,20 +192,20 @@ export async function serve(definition: PluginDefinition): Promise<Runtime> {
   function audit(endpoint: Client | undefined, event: Record<string, unknown>): void {
     if (!closed && auditSink && auditSink !== endpoint) {
       void auditSink.call('publish', { topic: 'rpc.lifecycle', payload: event }, { timeoutMs: 1500 })
-        .catch(() => process.stderr.write('调用审计投递失败'))
+        .catch(() => process.stderr.write('调用审计投递失败\n'))
     }
   }
 
-  function client(capability: string): Client {
-    const cached = clients.get(capability)
+  function client(plugin: string): Client {
+    const cached = clients.get(plugin)
     if (cached) return cached
-    if (!bindings[capability] && !definition.optionalRequires?.[capability]) {
-      throw new Error(`没有绑定到能力 ${capability}`)
+    if (!bindings[plugin] && !definition.optionalRequires?.[plugin]) {
+      throw new Error(`没有绑定到插件 ${plugin}`)
     }
-    const endpoint = createClient(definition.name, capability, signal => lookup(capability, signal), event => {
+    const endpoint = createClient(definition.name, plugin, signal => lookup(plugin, signal), event => {
       audit(endpoint, event)
     })
-    clients.set(capability, endpoint)
+    clients.set(plugin, endpoint)
     return endpoint
   }
 

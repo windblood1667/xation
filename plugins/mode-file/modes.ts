@@ -287,7 +287,7 @@ export function createModeStore(options: ModeStoreOptions = {}): ModeStore {
       const profile = registry.get(target)
       if (profile === undefined) {
         const names = [...registry.keys()].join(' / ')
-        throw new Error(`未知模式：${name}'custom'}.json 后执行 /mode reload`)
+        throw new Error(`未知模式：${name}（可选：${names}）`)
       }
       if (options.applyPolicy !== undefined) {
         await options.applyPolicy(profile.policy)

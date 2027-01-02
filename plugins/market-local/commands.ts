@@ -137,7 +137,9 @@ export async function executeMarketCommand(
           marketBlocked: { name, dependents: depsList },
           output: copy.removeBlocked(
             name,
-            depsList.map((d) => `${d.plugin}${d.optional ? ' (optional)' : ''}`).join(copy.sep),
+            depsList
+              .map((d) => `${d.plugin}${d.optional ? (language === 'zh-CN' ? '（可选）' : ' (optional)') : ''}`)
+              .join(copy.sep),
           ),
         }
       }

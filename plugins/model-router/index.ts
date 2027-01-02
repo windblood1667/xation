@@ -45,9 +45,12 @@ function clientBackend(
   return { backend, close: () => client.close() }
 }
 
-const registry = createModelBackendRegistry((name, owner, protocols, binding) =>
-  clientBackend(name, owner, protocols, runtime.peer(`model-${name}`, binding)),
-)
+const registry = createModelBackendRegistry((name, owner, protocols, binding) => {
+  if (activeRuntime === undefined) {
+    throw new Error('模型路由运行时尚未就绪')
+  }
+  return clientBackend(name, owner, protocols, activeRuntime.peer(`model-${name}`, binding))
+})
 const router = createModelRouter(() => registry.backends())
 
 async function readSettings(): Promise<Record<string, string>> {
@@ -68,7 +71,7 @@ function activeProtocolFrom(stored: Readonly<Record<string, string>>): string {
   return (stored['model.override.protocol'] || stored['model.protocol'] || '').trim()
 }
 
-const runtime = await serve({
+await serve({
   name: 'model-router',
   version: '0.1.0',
   optionalRequires: { 'settings-file': '^0.0.1' },

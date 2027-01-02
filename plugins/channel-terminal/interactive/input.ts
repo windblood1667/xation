@@ -129,6 +129,14 @@ export function runInteractive(shared: SharedState): void {
   const voice = createVoiceController(ctx)
 
   async function submit(text: string): Promise<void> {
+    try {
+      await submitInner(text)
+    } catch (error) {
+      ctx.setError(ctx.copy().view.failed(messageOf(error)))
+    }
+  }
+
+  async function submitInner(text: string): Promise<void> {
     if (ctx.modelSwitch && !(await ctx.modelSwitch)) {
       ctx.editor = { ...ctx.editor, text, cursor: text.length }
       ctx.set({ type: 'input', text })
@@ -725,6 +733,23 @@ export function runInteractive(shared: SharedState): void {
     ctx.set({ type: 'completion.index', index: 0 })
   }
 
+  function proceedToTrustCheck(): void {
+    if (clients.workspace === undefined || isTrustedOnDisk(currentWorkspacePath())) {
+      void continueStartup()
+    } else {
+      void clients.workspace
+        .call('isTrusted', { path: currentWorkspacePath() })
+        .then((result) => {
+          const trusted = (result as { trusted?: boolean }).trusted === true
+          if (trusted) void continueStartup()
+          else dialogs.showTrust()
+        })
+        .catch(() => {
+          dialogs.showTrust()
+        })
+    }
+  }
+
   function handleListClick(hit: ListHit): void {
     if (hit.area === 'suggestion') {
       chooseSuggestion(hit.index)
@@ -770,8 +795,7 @@ export function runInteractive(shared: SharedState): void {
     if (setup.phase === 'language') {
       ctx.languageIndex = hit.index
       dialogs.confirmLanguage(() => {
-        if (isTrustedOnDisk(currentWorkspacePath())) void continueStartup()
-        else dialogs.showTrust()
+        void dialogs.showPreferences()
       })
       return
     }
@@ -818,17 +842,41 @@ export function runInteractive(shared: SharedState): void {
       return
     }
     if (hit.area === 'setup') {
-      if (ctx.state.setup?.phase === 'language' && (hit.index === 0 || hit.index === 1)) {
+      const setup = ctx.state.setup
+      if (setup === null) return
+      if (setup.phase === 'language' && (hit.index === 0 || hit.index === 1)) {
         if (ctx.languageIndex !== hit.index) {
           ctx.languageIndex = hit.index
           ctx.previewLanguage(hit.index === 1 ? 'zh-CN' : 'en')
-          ctx.set({ type: 'setup', setup: { ...ctx.state.setup, presetIndex: ctx.languageIndex } })
+          ctx.set({ type: 'setup', setup: { ...setup, presetIndex: ctx.languageIndex } })
         }
         return
       }
-      if (ctx.setupPresetIndex !== hit.index) {
-        ctx.setupPresetIndex = hit.index
-        dialogs.publishSetup()
+      if (setup.phase === 'preferences' && hit.index < 3) {
+        if (ctx.prefIndex !== hit.index) {
+          ctx.prefIndex = hit.index
+          dialogs.publishPreferences()
+        }
+        return
+      }
+      if (setup.phase === 'trust' && (hit.index === 0 || hit.index === 1)) {
+        if (ctx.trustIndex !== hit.index) {
+          ctx.trustIndex = hit.index
+          ctx.set({ type: 'setup', setup: { ...setup, presetIndex: ctx.trustIndex } })
+        }
+        return
+      }
+      if (setup.phase === 'failed' && (hit.index === 0 || hit.index === 1)) {
+        if (setup.presetIndex !== hit.index) {
+          ctx.set({ type: 'setup', setup: { ...setup, presetIndex: hit.index } })
+        }
+        return
+      }
+      if (setup.phase === 'provider' && hit.index < ctx.setupPresets.length) {
+        if (ctx.setupPresetIndex !== hit.index) {
+          ctx.setupPresetIndex = hit.index
+          dialogs.publishSetup()
+        }
       }
       return
     }
@@ -1247,15 +1295,14 @@ export function runInteractive(shared: SharedState): void {
         }
         if (key.type === 'enter') {
           dialogs.confirmLanguage(() => {
-            if (isTrustedOnDisk(currentWorkspacePath())) void continueStartup()
-            else dialogs.showTrust()
+            void dialogs.showPreferences()
           })
         }
         return
       }
       if (ctx.state.setup.phase === 'preferences') {
         if (cancel) {
-          dialogs.skipPreferences()
+          dialogs.skipPreferences(proceedToTrustCheck)
           return
         }
         if (key.type === 'up') {
@@ -1272,7 +1319,7 @@ export function runInteractive(shared: SharedState): void {
           dialogs.togglePreference()
           return
         }
-        if (key.type === 'enter') void dialogs.savePreferences()
+        if (key.type === 'enter') void dialogs.savePreferences(proceedToTrustCheck)
         return
       }
       if (ctx.state.setup.phase === 'trust') {
@@ -1499,6 +1546,15 @@ export function runInteractive(shared: SharedState): void {
       }
     }
 
+    if (
+      !openedProviderSetup &&
+      ctx.state.setup === null &&
+      !ctx.providerOpen &&
+      (ctx.settingsValues['session.defaultStorage'] ?? '').trim().length === 0
+    ) {
+      await panels.maybeAskInitialStorage()
+    }
+
     if ((process.env['XATION_RESUME'] ?? '').length > 0) {
       try {
         const info = (await clients.loop.call('sessionInfo', {})) as {
@@ -1547,7 +1603,6 @@ export function runInteractive(shared: SharedState): void {
 
   ctx.hooks.continueStartup = continueStartup
 
-  void panels.maybeAskInitialStorage()
   process.stdout.on('resize', () => {
     ctx.wheel.close()
     ctx.renderer.render(ctx.state)
@@ -1577,23 +1632,6 @@ export function runInteractive(shared: SharedState): void {
   })
 
   ctx.renderer.render(ctx.state)
-
-  function proceedToTrustCheck(): void {
-    if (clients.workspace === undefined || isTrustedOnDisk(currentWorkspacePath())) {
-      void continueStartup()
-    } else {
-      void clients.workspace
-        .call('isTrusted', { path: currentWorkspacePath() })
-        .then((result) => {
-          const trusted = (result as { trusted?: boolean }).trusted === true
-          if (trusted) void continueStartup()
-          else dialogs.showTrust()
-        })
-        .catch(() => {
-          dialogs.showTrust()
-        })
-    }
-  }
 
   void shouldShowLanguageFirst().then((askLanguage) => {
     if (askLanguage) dialogs.showLanguage()

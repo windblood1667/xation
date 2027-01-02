@@ -127,7 +127,7 @@ export function createPolicy(
 
     setMode(next) {
       if (!MODES.includes(next as Mode)) {
-        throw new Error(`未知模式：${next}' / ')} 之一`)
+        throw new Error(`未知模式：${next}（可选：${MODES.join(' / ')}）`)
       }
       if (next === 'plan' && mode !== 'plan') planReturnMode = mode
       if (mode === 'plan' && next !== 'plan') planReturnMode = null

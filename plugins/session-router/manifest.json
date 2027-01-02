@@ -1,5 +1,8 @@
 {
   "name": "session-router",
   "version": "0.1.0",
-  "main": "index.ts"
+  "main": "index.ts",
+  "optionalRequires": {
+    "settings-file": "^0.0.1"
+  }
 }
