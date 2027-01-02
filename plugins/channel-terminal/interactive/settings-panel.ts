@@ -351,7 +351,7 @@ export function createSettingsPanel(ctx: InteractiveContext) {
           const defaultValue = typeof item['default'] === 'string' ? item['default'] : undefined
           ctx.settingsSchema.push({
             key,
-            label: `[${plugin}] ${label}`,
+            label,
             kind,
             ...(values === undefined ? {} : { values }),
             ...(defaultValue === undefined ? {} : { defaultValue }),
